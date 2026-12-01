@@ -108,6 +108,23 @@ describe('flash card game', () => {
     ]);
   });
 
+  it('leaves repeatedAnswer out for a slot with no repeat entry at all', () => {
+    // createGame always sizes repeats to the deck; a hand-built game may not.
+    const game: FlashCardGame = {
+      ...createGame('game-1', 'set-1', 'tier-1', cards),
+      firstPass: [true, true, true],
+      repeats: [],
+      step: cards.length,
+    };
+
+    expect(isFinished(game)).toBe(true);
+    expect(toResults(game)).toStrictEqual([
+      { slot: 0, cardKey: 'a', knewFirstTime: true },
+      { slot: 1, cardKey: 'b', knewFirstTime: true },
+      { slot: 2, cardKey: 'c', knewFirstTime: true },
+    ]);
+  });
+
   it('is not finished until the repeats are played', () => {
     let game = play(start(), true);
     game = play(game, false);

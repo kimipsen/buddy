@@ -58,6 +58,7 @@ export function createGame(
 // The slots played again after the first pass: the ones answered "Not yet", in slot order. Empty
 // until the first pass is over, because only then are all the answers in.
 function repeatSlots(game: FlashCardGame): number[] {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: both callers only reach repeatSlots once step >= cards.length, so this first-pass guard never runs
   if (game.step < game.cards.length) {
     return [];
   }
@@ -68,16 +69,19 @@ function repeatSlots(game: FlashCardGame): number[] {
 export function isFinished(game: FlashCardGame): boolean {
   const total = game.cards.length;
 
+  // Stryker disable next-line ConditionalExpression: in the first pass step - total is negative, so the second operand is already false
   return game.step >= total && game.step - total >= repeatSlots(game).length;
 }
 
 export function current(game: FlashCardGame): CurrentCard | null {
+  // Stryker disable next-line ConditionalExpression,BlockStatement: a finished game falls through to cards[-1], which is undefined, and returns null the same way
   if (isFinished(game)) {
     return null;
   }
 
   const total = game.cards.length;
   const inFirstPass = game.step < total;
+  // Stryker disable next-line UnaryOperator: the -1 fallback is only used for a finished game, which the isFinished check above has already returned for
   const slot = inFirstPass ? game.step : (repeatSlots(game)[game.step - total] ?? -1);
   const card = game.cards[slot];
 
