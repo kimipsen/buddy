@@ -76,6 +76,7 @@ export class GuardianSleepDiary {
       const [from, to] = firstAndLast(this.days());
       return childId ? { childId, from, to } : undefined;
     },
+    // Stryker disable next-line ConditionalExpression: from and to always move together (from is to minus 13), so forcing either clause true changes nothing
     { equal: (a, b) => a?.childId === b?.childId && a?.from === b?.from && a?.to === b?.to },
   );
 
@@ -123,6 +124,7 @@ export class GuardianSleepDiary {
     this.selectedDate.set(date);
     const [from, to] = firstAndLast(this.days());
 
+    // Stryker disable next-line EqualityOperator: at date === to the window already ends on date, so setting rangeEnd to it changes nothing
     if (date < from || date > to) {
       this.rangeEnd.set(date);
     }
@@ -130,6 +132,7 @@ export class GuardianSleepDiary {
 
   protected shiftRange(nights: number): void {
     const end = addDaysIso(this.rangeEnd(), nights);
+    // Stryker disable next-line EqualityOperator: at end === today both branches give today
     this.rangeEnd.set(end > this.today ? this.today : end);
   }
 
