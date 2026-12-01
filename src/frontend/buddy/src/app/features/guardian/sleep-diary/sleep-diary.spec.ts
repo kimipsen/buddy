@@ -5,7 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FeaturesService } from '../../../core/features.service';
 import { ChildSummary, GuardiansService } from '../../../core/guardians.service';
 import { Night, NightDutyService } from '../../../core/night-duty.service';
-import { SleepDiaryService, SleepEntry } from '../../../core/sleep-diary.service';
+import {
+  SleepDiaryEntries,
+  SleepDiaryService,
+  SleepEntry,
+} from '../../../core/sleep-diary.service';
 import { GuardianSleepDiary } from './sleep-diary';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -101,6 +105,8 @@ describe('GuardianSleepDiary', () => {
       })),
       listShareLinks: vi.fn(async () => []),
       logEntry: vi.fn(async (_c: string, date: string) => entry(date, '19:45')),
+      clearEntry: vi.fn(async () => undefined),
+      updateHygieneNotes: vi.fn(async () => undefined),
       ...options.sleepDiary,
     };
 
@@ -130,6 +136,28 @@ describe('GuardianSleepDiary', () => {
   function bedTimeInput(compiled: HTMLElement): HTMLInputElement {
     return compiled.querySelector('app-sleep-entry-form [aria-label="Lies down to sleep"]')!;
   }
+
+  function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  }
+
+  function button(compiled: HTMLElement, text: string): HTMLButtonElement | undefined {
+    return Array.from(compiled.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === text,
+    );
+  }
+
+  async function pickDate(
+    fixture: ComponentFixture<unknown>,
+    compiled: HTMLElement,
+    date: string,
+  ): Promise<void> {
+    type(compiled.querySelector<HTMLInputElement>('[aria-label="Night of"]')!, date);
+    await settle(fixture);
+  }
+
+  const rowsOf = (compiled: HTMLElement) => compiled.querySelectorAll('app-sleep-history tbody tr');
 
   it('loads the first child’s last 14 nights and opens tonight in the form', async () => {
     const { compiled, sleepDiary } = await setup();
@@ -238,6 +266,117 @@ describe('GuardianSleepDiary', () => {
     expect(compiled.querySelectorAll('app-sleep-history tbody tr')[2].textContent).toContain(
       '7:45',
     );
+  });
+
+  describe('picking a night', () => {
+    it('keeps the window for a night on its first or last day', async () => {
+      const { fixture, compiled, sleepDiary } = await setup();
+
+      await pickDate(fixture, compiled, '2026-03-02');
+      expect(sleepDiary.listEntries).toHaveBeenCalledTimes(1);
+      expect(bedTimeInput(compiled).value).toBe('');
+
+      await pickDate(fixture, compiled, '2026-03-15');
+      expect(sleepDiary.listEntries).toHaveBeenCalledTimes(1);
+      expect(bedTimeInput(compiled).value).toBe('21:00');
+    });
+
+    it('moves the window to end on a night before it', async () => {
+      const { fixture, compiled, sleepDiary } = await setup();
+
+      await pickDate(fixture, compiled, '2026-03-01');
+
+      expect(sleepDiary.listEntries).toHaveBeenCalledTimes(2);
+      expect(sleepDiary.listEntries).toHaveBeenLastCalledWith('c1', '2026-02-16', '2026-03-01');
+    });
+
+    it('moves the window to end on a night after it', async () => {
+      const { fixture, compiled, sleepDiary } = await setup();
+
+      await pickDate(fixture, compiled, '2026-03-01');
+      await pickDate(fixture, compiled, '2026-03-16');
+
+      expect(sleepDiary.listEntries).toHaveBeenCalledTimes(3);
+      expect(sleepDiary.listEntries).toHaveBeenLastCalledWith('c1', '2026-03-03', '2026-03-16');
+    });
+  });
+
+  it('never pages past today', async () => {
+    const { fixture, compiled, sleepDiary } = await setup();
+
+    await pickDate(fixture, compiled, '2026-03-01');
+    await pickDate(fixture, compiled, '2026-03-05');
+    button(compiled, 'Next 14 nights')!.click();
+    await settle(fixture);
+
+    expect(sleepDiary.listEntries).toHaveBeenLastCalledWith('c1', '2026-03-02', '2026-03-15');
+    expect(button(compiled, 'Next 14 nights')).toBeUndefined();
+  });
+
+  it('replaces a re-saved night and keeps the others', async () => {
+    const { fixture, compiled, sleepDiary } = await setup();
+
+    button(compiled, 'Save night')!.click();
+    await settle(fixture);
+
+    expect(sleepDiary.listEntries).toHaveBeenCalledTimes(1);
+    expect(rowsOf(compiled)[0].textContent).toContain('7:45');
+    expect(rowsOf(compiled)[1].textContent).toContain('8:30');
+    const loaded = (
+      fixture.componentInstance as unknown as { loaded(): SleepDiaryEntries }
+    ).loaded();
+    expect(loaded.entries).toHaveLength(2);
+    expect(loaded.entries.find((e) => e.date === '2026-03-15')!.bedTime).toBe('19:45');
+  });
+
+  it('removes a cleared night and keeps the others', async () => {
+    const { fixture, compiled, sleepDiary } = await setup();
+
+    (rowsOf(compiled)[1].querySelector('button') as HTMLButtonElement).click();
+    await settle(fixture);
+    button(compiled, 'Clear this night')!.click();
+    await settle(fixture);
+
+    expect(sleepDiary.clearEntry).toHaveBeenCalledWith('c1', '2026-03-14');
+    expect(sleepDiary.listEntries).toHaveBeenCalledTimes(1);
+    expect(rowsOf(compiled)[1].textContent).not.toContain('8:30');
+    expect(rowsOf(compiled)[0].textContent).toContain('9:00');
+  });
+
+  it('keeps the saved notes without reloading', async () => {
+    const { fixture, compiled, sleepDiary } = await setup();
+
+    type(compiled.querySelector<HTMLTextAreaElement>('#sleepHygieneNotes')!, 'Blackout blinds');
+    await settle(fixture);
+    button(compiled, 'Save notes')!.click();
+    await settle(fixture);
+
+    expect(sleepDiary.updateHygieneNotes).toHaveBeenCalledWith('c1', 'Blackout blinds');
+    expect(sleepDiary.listEntries).toHaveBeenCalledTimes(1);
+    expect(compiled.querySelector('[role="status"]')).not.toBeNull();
+    expect(button(compiled, 'Save notes')!.disabled).toBe(true);
+  });
+
+  it('does not reload when the child and window come back the same', async () => {
+    const { fixture, compiled, sleepDiary } = await setup();
+    const select = compiled.querySelector<HTMLSelectElement>('#sleepDiaryChildId')!;
+
+    select.value = select.options[1].value;
+    select.dispatchEvent(new Event('change'));
+    select.value = select.options[0].value;
+    select.dispatchEvent(new Event('change'));
+    await settle(fixture);
+
+    expect(sleepDiary.listEntries).toHaveBeenCalledTimes(1);
+    expect(rowsOf(compiled)).toHaveLength(14);
+  });
+
+  it('shows empty notes while the first load is pending', async () => {
+    const { compiled } = await setup({
+      sleepDiary: { listEntries: vi.fn(() => new Promise<SleepDiaryEntries>(() => undefined)) },
+    });
+
+    expect(compiled.querySelector<HTMLTextAreaElement>('#sleepHygieneNotes')!.value).toBe('');
   });
 
   it('keeps the form mounted but read-only while another window loads', async () => {
