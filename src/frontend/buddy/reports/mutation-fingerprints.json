@@ -34,6 +34,7 @@
   "src/app/features/child/home/child-suggestions/child-suggestions.ts": "398e63ad903f",
   "src/app/features/child/home/feelings-check-in/feelings-check-in.ts": "9425cd926f50",
   "src/app/features/child/home/first-then-card/first-then-card.ts": "d780de2441a5",
+  "src/app/features/child/home/home.ts": "edbb3c271379",
   "src/app/features/child/home/tonight-card/tonight-card.ts": "22116e5f80f8",
   "src/app/features/child/homework/child-homework.ts": "b9e0d059de28",
   "src/app/features/child/rewards/child-rewards.ts": "81b53baa2514",
