@@ -8,5 +8,14 @@
 # keycloak (guava 33.6.0, bundled by quay.io/keycloak/keycloak:26.8.2, the newest release): Guava
 # DoS, fixed in 33.7.2. Swapping a jar inside Keycloak's distribution isn't supported; the fix
 # arrives with the next Keycloak release (a jar swap also breaks `kc.sh build`, see #120).
-# Extended on 2026-11-17 and 2026-11-24: 26.8.2 still bundles 33.6.0. Recheck when this expires.
-CVE-2026-102554 exp:2026-12-01
+# Extended on 2026-11-17, 2026-11-24 and 2026-12-01: 26.8.2-3 still bundles 33.6.0. Recheck on
+# 2026-12-15, or when Dependabot bumps /deploy/azure/keycloak.
+CVE-2026-102554 exp:2026-12-15
+
+# keycloak (sqlite-libs 3.34.1-11.el9_8 in the UBI base of quay.io/keycloak/keycloak:26.8.2-3, the
+# newest tag): fixed in 3.34.1-12.el9_9, which the Keycloak image doesn't ship yet. Keycloak uses
+# Postgres here, not SQLite, so the library isn't on a reachable path. Recheck on 2026-12-15, or
+# when Dependabot bumps /deploy/azure/keycloak.
+CVE-2026-119373 exp:2026-12-15
+CVE-2026-119379 exp:2026-12-15
+CVE-2026-119586 exp:2026-12-15
