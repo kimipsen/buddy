@@ -32,11 +32,14 @@ const entry: SleepEntry = {
 };
 
 describe('SleepHistory', () => {
-  async function setup(nightDuty: Partial<Record<string, NightDutyCell>> | null = null) {
+  async function setup(
+    nightDuty: Partial<Record<string, NightDutyCell>> | null = null,
+    days: string[] = ['2026-03-02', '2026-03-03'],
+  ) {
     await TestBed.configureTestingModule({ imports: [SleepHistory] }).compileComponents();
 
     const fixture = TestBed.createComponent(SleepHistory);
-    fixture.componentRef.setInput('days', ['2026-03-02', '2026-03-03']);
+    fixture.componentRef.setInput('days', days);
     fixture.componentRef.setInput('entries', { '2026-03-03': entry });
     fixture.componentRef.setInput('selectedDate', '2026-03-03');
     fixture.componentRef.setInput('nightDuty', nightDuty);
@@ -112,6 +115,30 @@ describe('SleepHistory', () => {
     });
     expect(nights[0].textContent).toContain('Tired');
     expect(nights[0].textContent).not.toContain('Not logged');
+  });
+
+  it('greys the date of a weekend night, in the table and in the night list', async () => {
+    // 7 March 2026 is a Saturday, 8 March a Sunday and 9 March a Monday.
+    const { host, nights } = await setup(null, ['2026-03-07', '2026-03-08', '2026-03-09']);
+
+    // Newest first: Monday, Sunday, Saturday.
+    const headers = Array.from(host.querySelectorAll('tbody tr th[scope="row"]'));
+    const titles = nights.map((night) => night.querySelector('h4')!);
+    const expected = [
+      { label: 'Mar 9', weekend: false },
+      { label: 'Mar 8', weekend: true },
+      { label: 'Mar 7', weekend: true },
+    ];
+
+    expect(headers).toHaveLength(3);
+    expect(titles).toHaveLength(3);
+    expected.forEach(({ label, weekend }, i) => {
+      for (const element of [headers[i], titles[i]]) {
+        expect(element.textContent).toContain(label);
+        expect(element.classList.contains('text-slate-500')).toBe(weekend);
+        expect(element.classList.contains('dark:text-slate-400')).toBe(weekend);
+      }
+    });
   });
 
   it('shows a night not logged as one line without values', async () => {
