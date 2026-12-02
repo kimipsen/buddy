@@ -62,6 +62,9 @@ describe('clockAriaParams', () => {
     [6, 45, 6, 9],
     [11, 55, 11, 11],
     [0, 5, 12, 1],
+    // Minutes that are not multiples of 5: `/ 5` rounds to 1 and 12, while `* 5` would give 11 and 2.
+    [3, 7, 3, 1],
+    [3, 58, 3, 12],
   ])('%i:%i points to %i and %i', (hour, minute, h, m) => {
     expect(clockAriaParams({ hour, minute })).toEqual({ hour: h, minute: m });
   });
@@ -91,5 +94,7 @@ describe('sameAfterNormalising', () => {
   it('tells different words apart', () => {
     expect(sameAfterNormalising('hund', 'kat')).toBe(false);
     expect(sameAfterNormalising('A', 'Å')).toBe(false);
+    // Lower-casing keeps these apart; upper-casing would turn both into 'SS'.
+    expect(sameAfterNormalising('ß', 'ss')).toBe(false);
   });
 });
