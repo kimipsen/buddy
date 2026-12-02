@@ -139,7 +139,9 @@ each by digest, then join them into one multi-arch tag with `docker buildx image
 - Emulating arm64 with QEMU on an amd64 runner makes `dotnet publish` and `ng build` several times
   slower. Native arm64 runners are free for public repositories.
 - Buildx caches with `type=gha`, one scope per image and architecture, so an unchanged `npm ci` or
-  `dotnet restore` layer is reused.
+  `dotnet restore` layer is reused. The frontend's `apk upgrade` layer is the exception, because it
+  must follow Alpine's repository rather than the base image, so the workflow passes a daily UTC
+  stamp as `APK_CACHE_BUST` and only that layer and the ones after it rebuild.
 
 Considered and rejected: **amd64 only.** The VM would still have to build its own images, and it
 is the main deployment.

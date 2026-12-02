@@ -47,6 +47,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       commit: ${{ steps.version.outputs.commit }}
       registry: ${{ steps.version.outputs.registry }}
+      apk_stamp: ${{ steps.version.outputs.apk_stamp }}
     steps:
       # Full history and tags: deploy/version.sh counts commits since the last tag, the same way
       # MinVer does, and a shallow clone gets that wrong (docs/versioning.md).
@@ -62,6 +63,9 @@ jobs:
             echo "version=$(deploy/version.sh)"
             echo "commit=$(deploy/version.sh --commit)"
             echo "registry=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+            # Changes at least daily, so the frontend's `apk upgrade` layer is rebuilt when Alpine
+            # has published fixes. Computed once, so every build of the run uses the same value.
+            echo "apk_stamp=$(date -u +%Y-%m-%d)"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -118,7 +122,8 @@ jobs:
 
       # Pushed by digest only, untagged, so nothing pullable by tag exists before the scan passes.
       # Each Dockerfile reads only the arguments it declares: BUDDY_VERSION (api, frontend),
-      # BUDDY_COMMIT (api) and HEALTH_ENABLED (keycloak, on for both deployments' probes).
+      # BUDDY_COMMIT (api), HEALTH_ENABLED (keycloak, on for both deployments' probes) and
+      # APK_CACHE_BUST (frontend, which busts the cached `apk upgrade` layer).
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -131,6 +136,7 @@ jobs:
             BUDDY_VERSION=${{ needs.version.outputs.version }}
             BUDDY_COMMIT=${{ needs.version.outputs.commit }}
             HEALTH_ENABLED=true
+            APK_CACHE_BUST=${{ needs.version.outputs.apk_stamp }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           provenance: mode=max
           sbom: true
