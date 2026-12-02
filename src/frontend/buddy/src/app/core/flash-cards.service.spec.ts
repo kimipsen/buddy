@@ -4,10 +4,14 @@ import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  CONCURRENCY_CONFLICT,
   FinishFlashCardGameRequest,
   FinishFlashCardGameResponse,
   FlashCardSet,
   FlashCardsService,
+  GAME_ID_REUSED,
+  GAME_NO_LONGER_AVAILABLE,
+  IDEMPOTENCY_KEY_IN_PROGRESS,
   isConflict,
 } from './flash-cards.service';
 import { RuntimeConfigService } from './runtime-config.service';
@@ -255,6 +259,24 @@ describe('FlashCardsService', () => {
       expect((error as HttpErrorResponse).status).toBe(422);
       httpMock.expectNone(finishUrl);
     });
+
+    it('does not retry a 422 game_id_reused', async () => {
+      const promise = service.finishGame(finishRequest);
+      const outcome = promise.then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+      httpMock
+        .expectOne(finishUrl)
+        .flush({ code: 'game_id_reused' }, { status: 422, statusText: 'Unprocessable' });
+
+      const error = await outcome;
+      expect(error).toBeInstanceOf(HttpErrorResponse);
+      expect((error as HttpErrorResponse).status).toBe(422);
+      expect(((error as HttpErrorResponse).error as { code: string }).code).toBe(GAME_ID_REUSED);
+      httpMock.expectNone(finishUrl);
+    });
   });
 
   describe('isConflict', () => {
@@ -267,6 +289,27 @@ describe('FlashCardsService', () => {
       expect(isConflict(conflict(422, 'x'), 'x')).toBe(false);
       expect(isConflict(conflict(409, null), 'x')).toBe(false);
       expect(isConflict(new Error('x'), 'x')).toBe(false);
+    });
+
+    it('matches each 409 code of the contract through its constant, and not the other', () => {
+      const concurrency = conflict(409, 'concurrency_conflict');
+      const inProgress = conflict(409, 'idempotency_key_in_progress');
+
+      expect(isConflict(concurrency, CONCURRENCY_CONFLICT)).toBe(true);
+      expect(isConflict(concurrency, IDEMPOTENCY_KEY_IN_PROGRESS)).toBe(false);
+      expect(isConflict(inProgress, IDEMPOTENCY_KEY_IN_PROGRESS)).toBe(true);
+      expect(isConflict(inProgress, CONCURRENCY_CONFLICT)).toBe(false);
+    });
+  });
+
+  describe('error codes', () => {
+    // The wire values of the backend contract: `FinishFlashCardGameOutcome` and the 409 codes
+    // (`GameIdReusedCode` in FinishFlashCardGame.Command.cs), listed in docs/backend/openapi/buddy.json.
+    it('are pinned to the backend contract values', () => {
+      expect(GAME_ID_REUSED).toBe('game_id_reused');
+      expect(GAME_NO_LONGER_AVAILABLE).toBe('game_no_longer_available');
+      expect(CONCURRENCY_CONFLICT).toBe('concurrency_conflict');
+      expect(IDEMPOTENCY_KEY_IN_PROGRESS).toBe('idempotency_key_in_progress');
     });
   });
 });
