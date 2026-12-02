@@ -31,6 +31,7 @@ export class SleepHistory {
 
   readonly days = input.required<string[]>();
   readonly entries = input.required<Partial<Record<string, SleepEntry>>>();
+  // Stryker disable next-line StringLiteral: no row date can equal the default, so it is never observable
   readonly selectedDate = input<string>('');
   // Night duty per date; null hides the column (feature off, or night duty couldn't be read).
   readonly nightDuty = input<Partial<Record<string, NightDutyCell>> | null>(null);
