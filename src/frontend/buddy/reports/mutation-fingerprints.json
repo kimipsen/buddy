@@ -37,6 +37,7 @@
   "src/app/features/child/home/home.ts": "edbb3c271379",
   "src/app/features/child/home/tonight-card/tonight-card.ts": "22116e5f80f8",
   "src/app/features/child/homework/child-homework.ts": "b9e0d059de28",
+  "src/app/features/child/mealplan/child-mealplan.ts": "ae21db47af51",
   "src/app/features/child/rewards/child-rewards.ts": "81b53baa2514",
   "src/app/features/child/rules/child-rules.ts": "4676cf23b9ec",
   "src/app/features/child/timer/child-timer-page.ts": "ba6ddff5535c",
