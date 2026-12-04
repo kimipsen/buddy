@@ -16,14 +16,14 @@
     <PackageVersion Include="Marten" Version="9.64.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0" />
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
-    <PackageVersion Include="WolverineFx" Version="6.66.1" />
-    <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.66.1" />
+    <PackageVersion Include="WolverineFx" Version="6.67.0" />
+    <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.67.0" />
   </ItemGroup>
   <ItemGroup Label="Transitive security pins">
     <!-- MailKit -> MimeKit pulls in 10.0.0: CVE-2026-84008 and CVE-2026-70162 (GHSA-846f-f764-76mx,
