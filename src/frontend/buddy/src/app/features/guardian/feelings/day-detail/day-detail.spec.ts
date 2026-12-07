@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { FeelingCheckIn, FeelingsService } from '../../../../core/feelings.service';
+import { TranslationService } from '../../../../core/i18n/translation.service';
 import { FeelingsDayDetail } from './day-detail';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -31,6 +32,7 @@ describe('FeelingsDayDetail', () => {
       imports: [FeelingsDayDetail],
       providers: [{ provide: FeelingsService, useValue: { removeCheckIn } }],
     }).compileComponents();
+    await TestBed.inject(TranslationService).setLanguage('en');
 
     const fixture = TestBed.createComponent(FeelingsDayDetail);
     fixture.componentRef.setInput('childId', 'child-1');
@@ -42,6 +44,19 @@ describe('FeelingsDayDetail', () => {
     ]);
     await settle(fixture);
     return { fixture, el: fixture.nativeElement as HTMLElement, removeCheckIn };
+  }
+
+  function failRemove() {
+    return vi.fn(async () => Promise.reject(new Error('down')));
+  }
+
+  async function clickRemove(fixture: ComponentFixture<unknown>, el: HTMLElement): Promise<void> {
+    (
+      Array.from(items(el)[0].querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Remove',
+      ) as HTMLButtonElement
+    ).click();
+    await settle(fixture);
   }
 
   function items(el: HTMLElement): HTMLElement[] {
@@ -99,5 +114,45 @@ describe('FeelingsDayDetail', () => {
     await settle(fixture);
 
     expect(el.textContent).toContain('Unable to remove the check-in.');
+  });
+
+  it('titles the day with a long date in English', async () => {
+    const { el } = await setup();
+
+    expect(el.querySelector('h3')?.textContent?.trim()).toBe('Check-ins on Tuesday, October 13');
+  });
+
+  it('titles the day in the active language', async () => {
+    const { fixture, el } = await setup();
+
+    await TestBed.inject(TranslationService).setLanguage('da');
+    await settle(fixture);
+
+    const title = el.querySelector('h3')?.textContent ?? '';
+    expect(title).toContain('Registreringer');
+    expect(title).toContain('tirsdag');
+    expect(title).toContain('oktober');
+  });
+
+  it('clears a remove error when the date changes', async () => {
+    const { fixture, el } = await setup(failRemove());
+    await clickRemove(fixture, el);
+    expect(el.textContent).toContain('Unable to remove the check-in.');
+
+    fixture.componentRef.setInput('date', '2026-10-12');
+    await settle(fixture);
+
+    expect(el.textContent).not.toContain('Unable to remove the check-in.');
+  });
+
+  it('clears a remove error when the child changes', async () => {
+    const { fixture, el } = await setup(failRemove());
+    await clickRemove(fixture, el);
+    expect(el.textContent).toContain('Unable to remove the check-in.');
+
+    fixture.componentRef.setInput('childId', 'child-2');
+    await settle(fixture);
+
+    expect(el.textContent).not.toContain('Unable to remove the check-in.');
   });
 });
