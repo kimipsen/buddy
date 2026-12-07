@@ -57,6 +57,7 @@ export class FeelingsShareLinks {
     source: this.childId,
     computation: () => null,
   });
+  // Stryker disable next-line BooleanLiteral: equivalent -- the copy button only renders with a new link, and create() resets copied before one exists
   protected readonly copied = linkedSignal({ source: this.childId, computation: () => false });
 
   protected async create(): Promise<void> {

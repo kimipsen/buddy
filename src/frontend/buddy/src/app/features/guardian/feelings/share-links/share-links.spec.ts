@@ -151,4 +151,93 @@ describe('FeelingsShareLinks', () => {
 
     expect(compiled.textContent).not.toContain('secret-token');
   });
+
+  it('offers the four expiry options in order', async () => {
+    const { compiled } = await setup();
+
+    const labels = Array.from(compiled.querySelectorAll('[role="radio"]')).map((r) =>
+      r.textContent?.trim(),
+    );
+    expect(labels).toEqual(['7 days', '30 days', '90 days', 'Never']);
+  });
+
+  it('hides the previous link while the next one is being created', async () => {
+    let finish: (value: CreatedFeelingsShareLink) => void = () => undefined;
+    const createShareLink = vi
+      .fn<FeelingsService['createShareLink']>()
+      .mockResolvedValueOnce({
+        id: 'link-3',
+        token: 'first-token',
+        createdAt: '2026-03-05T10:00:00Z',
+        expiresAt: null,
+      })
+      .mockImplementationOnce(() => new Promise<CreatedFeelingsShareLink>((r) => (finish = r)));
+    const { fixture, compiled } = await setup({ createShareLink });
+
+    button(compiled, 'Create link')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('first-token');
+
+    button(compiled, 'Create link')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).not.toContain('first-token');
+
+    finish({
+      id: 'link-4',
+      token: 'second-token',
+      createdAt: '2026-03-06T10:00:00Z',
+      expiresAt: null,
+    });
+    await settle(fixture);
+    expect(compiled.textContent).toContain('second-token');
+  });
+
+  it('shows the revoke error, and clears it when a link is created', async () => {
+    const { fixture, compiled } = await setup({
+      revokeShareLink: vi.fn(async () => Promise.reject(new Error('boom'))),
+    });
+
+    (compiled.querySelector('li button') as HTMLButtonElement).click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Unable to revoke the link.');
+
+    button(compiled, 'Create link')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).not.toContain('Unable to revoke the link.');
+  });
+
+  it('does not say Copied when the clipboard write fails', async () => {
+    const writeText = vi.fn(async () => Promise.reject(new Error('denied')));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { fixture, compiled } = await setup();
+
+    button(compiled, 'Create link')!.click();
+    await settle(fixture);
+    button(compiled, 'Copy')!.click();
+    await settle(fixture);
+
+    expect(writeText).toHaveBeenCalled();
+    expect(button(compiled, 'Copied')).toBeUndefined();
+    expect(button(compiled, 'Copy')).toBeDefined();
+  });
+
+  it('resets Copied to Copy after a failed copy that follows a successful one', async () => {
+    const writeText = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { fixture, compiled } = await setup();
+
+    button(compiled, 'Create link')!.click();
+    await settle(fixture);
+    button(compiled, 'Copy')!.click();
+    await settle(fixture);
+    expect(button(compiled, 'Copied')).toBeDefined();
+
+    button(compiled, 'Copied')!.click();
+    await settle(fixture);
+    expect(button(compiled, 'Copy')).toBeDefined();
+    expect(button(compiled, 'Copied')).toBeUndefined();
+  });
 });
