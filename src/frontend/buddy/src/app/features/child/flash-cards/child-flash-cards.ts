@@ -103,6 +103,7 @@ export class ChildFlashCards {
   protected readonly progress = computed(() => {
     const game = this.game();
 
+    // Stryker disable next-line ConditionalExpression: progress is only read inside @if (now()), so it is never evaluated while now() is null
     return game === null || this.now() === null
       ? null
       : { position: game.step + 1, total: this.totalTurns(game) };
@@ -154,6 +155,7 @@ export class ChildFlashCards {
     const next = answer(game, knew);
     this.game.set(next);
 
+    // Stryker disable next-line ConditionalExpression: finish() returns early when toFinishRequest(game) is null, which it is for an unfinished game, so the extra call is a no-op
     if (isFinished(next)) {
       await this.finish();
     }
@@ -169,6 +171,7 @@ export class ChildFlashCards {
     }
 
     this.finishing.set(true);
+    // Stryker disable next-line CallExpression: playAgain also clears finishProblem, and the template hides it while finishing() is true, so neither clear is observable on its own
     this.finishProblem.set(null);
 
     try {
@@ -179,7 +182,8 @@ export class ChildFlashCards {
       this.finishProblem.set(
         code === GAME_NO_LONGER_AVAILABLE
           ? 'unavailable'
-          : code === IDEMPOTENCY_KEY_IN_PROGRESS || isConflict(error, IDEMPOTENCY_KEY_IN_PROGRESS)
+          : // Stryker disable next-line ConditionalExpression,LogicalOperator: isConflict(error, code) is true only for a 409 with the code errorCode already read, so that operand is redundant
+            code === IDEMPOTENCY_KEY_IN_PROGRESS || isConflict(error, IDEMPOTENCY_KEY_IN_PROGRESS)
             ? 'busy'
             : 'error',
       );
@@ -191,6 +195,7 @@ export class ChildFlashCards {
   protected playAgain(): void {
     this.game.set(null);
     this.result.set(null);
+    // Stryker disable next-line CallExpression: finish() also clears finishProblem, and the template hides it once result() is cleared and the game is reset, so neither clear is observable alone
     this.finishProblem.set(null);
     this.selectedTierId.set(null);
     void this.sets.reload();

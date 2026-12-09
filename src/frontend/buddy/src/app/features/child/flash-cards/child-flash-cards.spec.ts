@@ -96,6 +96,21 @@ describe('ChildFlashCards', () => {
     await click(f, 'Start');
   }
 
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  const deckError = (f: ComponentFixture<unknown>) =>
+    root(f).textContent?.includes('Could not get the cards.') ?? false;
+  const pressedTiers = (f: ComponentFixture<unknown>) =>
+    root(f).querySelectorAll('button[aria-pressed="true"]');
+
   it('shows the loading error when the sets cannot be loaded', async () => {
     service.listMySets.mockRejectedValue(new Error('offline'));
     const fixture = await setup();
@@ -299,6 +314,138 @@ describe('ChildFlashCards', () => {
 
     expect(testId(fixture, 'flash-cards-finish-problem')?.textContent).toContain('Still saving');
     expect(button(fixture, 'Try again')).toBeDefined();
+  });
+
+  it('shows no deck error before anything has failed', async () => {
+    const fixture = await setup();
+
+    expect(deckError(fixture)).toBe(false);
+    expect(root(fixture).querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('clears the picked tier when another set is picked', async () => {
+    service.listMySets.mockResolvedValue([sums, words]);
+    const fixture = await setup();
+
+    await click(fixture, 'Sums');
+    await click(fixture, '3 cards');
+    expect(button(fixture, 'Start')?.disabled).toBe(false);
+
+    await click(fixture, 'Words');
+
+    expect(button(fixture, 'Start')?.disabled).toBe(true);
+    expect(pressedTiers(fixture).length).toBe(1); // only the picked set button
+    expect(button(fixture, '3 cards')?.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('drops the deck error when another set is picked', async () => {
+    service.listMySets.mockResolvedValue([sums, words]);
+    service.getDeck.mockRejectedValue(new Error('offline'));
+    const fixture = await setup();
+
+    await click(fixture, 'Sums');
+    await startGame(fixture);
+    expect(deckError(fixture)).toBe(true);
+
+    await click(fixture, 'Words');
+
+    expect(deckError(fixture)).toBe(false);
+  });
+
+  it('drops the deck error when another tier is picked', async () => {
+    service.getDeck.mockRejectedValue(new Error('offline'));
+    const fixture = await setup();
+    await startGame(fixture);
+    expect(deckError(fixture)).toBe(true);
+
+    await click(fixture, '5 cards');
+
+    expect(deckError(fixture)).toBe(false);
+  });
+
+  it('disables Start while the deck is being fetched', async () => {
+    const deck = deferred<{ cards: typeof cards }>();
+    service.getDeck.mockReturnValue(deck.promise);
+    const fixture = await setup();
+    await startGame(fixture);
+
+    expect(button(fixture, 'Start')?.disabled).toBe(true);
+    await click(fixture, 'Start');
+    expect(service.getDeck).toHaveBeenCalledTimes(1);
+
+    deck.resolve({ cards });
+    await settle(fixture);
+
+    expect(testId(fixture, 'flash-cards-question')?.textContent?.trim()).toBe('1 + 1');
+  });
+
+  it('clears the deck error as soon as Start is pressed again', async () => {
+    service.getDeck.mockRejectedValueOnce(new Error('offline'));
+    const fixture = await setup();
+    await startGame(fixture);
+    expect(deckError(fixture)).toBe(true);
+
+    const deck = deferred<{ cards: typeof cards }>();
+    service.getDeck.mockReturnValueOnce(deck.promise);
+    await click(fixture, 'Start');
+
+    expect(deckError(fixture)).toBe(false);
+
+    deck.resolve({ cards });
+    await settle(fixture);
+  });
+
+  it('shows the saving message and sends the game once while saving', async () => {
+    const save = deferred<FinishFlashCardGameResponse>();
+    service.finishGame.mockReturnValue(save.promise);
+    const fixture = await setup();
+    await playToFinish(fixture);
+
+    expect(root(fixture).querySelector('[role="status"]')).not.toBeNull();
+    expect(service.finishGame).toHaveBeenCalledTimes(1);
+
+    const component = fixture.componentInstance as unknown as { finish(): Promise<void> };
+    await component.finish();
+    await settle(fixture);
+    expect(service.finishGame).toHaveBeenCalledTimes(1);
+
+    save.resolve(finished(1));
+    await settle(fixture);
+
+    expect(testId(fixture, 'flash-cards-result')).not.toBeNull();
+  });
+
+  it('needs a new tier pick after Play again', async () => {
+    const fixture = await setup();
+    await playToFinish(fixture);
+    await click(fixture, 'Play again');
+
+    expect(button(fixture, '3 cards')).toBeDefined();
+    expect(button(fixture, 'Start')?.disabled).toBe(true);
+    expect(pressedTiers(fixture).length).toBe(0);
+
+    await click(fixture, '3 cards');
+    expect(button(fixture, 'Start')?.disabled).toBe(false);
+  });
+
+  it('counts the repeat turns only after the first pass is over', async () => {
+    service.getDeck.mockResolvedValue({
+      cards: [...cards, { key: 'c', question: '3 + 3', answer: '6', math: null }],
+    });
+    const fixture = await setup();
+    await startGame(fixture);
+
+    await click(fixture, 'Show the answer');
+    await click(fixture, 'Not yet');
+    expect(testId(fixture, 'flash-cards-progress')?.textContent).toContain('Card 2 of 3');
+
+    await click(fixture, 'Show the answer');
+    await click(fixture, 'I knew it');
+    await click(fixture, 'Show the answer');
+    await click(fixture, 'I knew it');
+
+    expect(testId(fixture, 'flash-cards-progress')?.textContent).toContain('Card 4 of 4');
+    expect(testId(fixture, 'flash-cards-repeat')).not.toBeNull();
   });
 
   describe('built-in sets', () => {
