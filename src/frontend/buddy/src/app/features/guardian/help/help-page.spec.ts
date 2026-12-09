@@ -15,11 +15,14 @@ class Blank {}
 
 // jsdom has no layout, so scrollIntoView doesn't exist; record calls on the prototype instead.
 const scrolled: string[] = [];
+const scrollOptions: unknown[] = [];
 
 beforeEach(() => {
   scrolled.length = 0;
-  Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+  scrollOptions.length = 0;
+  Element.prototype.scrollIntoView = vi.fn(function (this: Element, options?: unknown) {
     scrolled.push(this.id);
+    scrollOptions.push(options);
   });
 });
 
@@ -76,6 +79,7 @@ describe('GuardianHelp', () => {
     const page = await open('/help?topic=calendar');
 
     expect(scrolled).toEqual(['help-topic-calendar']);
+    expect(scrollOptions).toEqual([{ block: 'start' }]);
     expect(document.activeElement).toBe(page.querySelector('#help-topic-calendar'));
   });
 
@@ -100,6 +104,7 @@ describe('GuardianHelp', () => {
     entry?.click();
 
     expect(scrolled).toEqual(['help-topic-medicine']);
+    expect(scrollOptions).toEqual([{ block: 'start' }]);
   });
 
   it('points to the family operator and the project repository', async () => {
