@@ -27,7 +27,11 @@ function childRule(id: string, title: string, body = ''): ChildRule {
 }
 
 describe('HouseRulesPrintPage', () => {
-  async function setup(scope: PrintScope, houseRules: Partial<HouseRulesService> = {}) {
+  async function setup(
+    scope: PrintScope,
+    houseRules: Partial<HouseRulesService> = {},
+    params: Record<string, string> = scope === 'child' ? { childId: 'emil' } : { groupId: 'mum' },
+  ) {
     const stub: Partial<HouseRulesService> = {
       getChildRules: vi.fn(async () => ({
         childId: 'emil',
@@ -100,9 +104,7 @@ describe('HouseRulesPrintPage', () => {
           useValue: {
             snapshot: {
               data: { printScope: scope },
-              paramMap: convertToParamMap(
-                scope === 'child' ? { childId: 'emil' } : { groupId: 'mum' },
-              ),
+              paramMap: convertToParamMap(params),
             },
           },
         },
@@ -175,6 +177,19 @@ describe('HouseRulesPrintPage', () => {
     // A draft the children can't see yet stays off the fridge copy.
     expect(compiled.querySelectorAll('h3')).toHaveLength(1);
     expect(compiled.textContent).not.toContain('Sleepovers');
+  });
+
+  it('defensively falls back to an empty id when a child printout has no childId param', async () => {
+    const { houseRules } = await setup('child', {}, {});
+
+    expect(houseRules.getChildRules).toHaveBeenCalledWith('');
+  });
+
+  it('defensively falls back to an empty id when a household printout has no groupId param', async () => {
+    const { houseRules, groups } = await setup('group', {}, {});
+
+    expect(houseRules.listRules).toHaveBeenCalledWith({ kind: 'Group', id: '' });
+    expect(groups.getGroup).toHaveBeenCalledWith('');
   });
 
   it('keeps the toolbar off paper and prints with the browser', async () => {
