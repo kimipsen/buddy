@@ -1983,6 +1983,39 @@ describe('CalendarAgenda', () => {
       );
     });
 
+    it('sends the chosen weekdays in week order, not click order', async () => {
+      const { fixture, calendars } = await setup();
+      await settle(fixture);
+      await chooseRepeat(fixture, 2);
+
+      const buttons = () => weekdayButtons(fixture.nativeElement as HTMLElement);
+      // Switch the seed weekday (today) off first, so the result doesn't depend on today's date.
+      buttons()[todayIndex].click();
+      await settle(fixture);
+      // Click Saturday, Friday, Monday: descending week order.
+      buttons()[5].click();
+      await settle(fixture);
+      buttons()[4].click();
+      await settle(fixture);
+      buttons()[0].click();
+      await settle(fixture);
+
+      createForm(fixture.nativeElement as HTMLElement).dispatchEvent(new Event('submit'));
+      await settle(fixture);
+
+      expect(calendars.createItem).toHaveBeenCalledWith(
+        'cal-1',
+        expect.objectContaining({
+          recurrence: {
+            frequency: 'Weekly',
+            intervalCount: 1,
+            until: null,
+            weekdays: ['Monday', 'Friday', 'Saturday'],
+          },
+        }),
+      );
+    });
+
     it('forgets the chosen weekdays when the repeat choice changes', async () => {
       const { fixture } = await setup();
       await settle(fixture);
