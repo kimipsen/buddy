@@ -26,14 +26,14 @@ FROM caddy:2.11.9-alpine AS runtime
 # Alpine publishes package fixes (e.g. brotli-libs 1.2.1 for CVE-2026-111497) before the caddy
 # image is rebuilt, so the upgrade picks up what the Trivy gate reports as fixable.
 # BuildKit keys this layer on the base image and the instruction text only, so a cached layer would
-# keep the old packages for as long as the base stays the same. APK_CACHE_BUST is part of the
+# keep the old packages for as long as the base stays the same. PKG_CACHE_BUST is part of the
 # instruction, so a new value reruns the upgrade against the current Alpine repository;
 # publish-images.yml sets it from a daily (UTC) stamp, and a local build without it keeps its cache.
 # Nothing here uses curl (the healthcheck is busybox wget), so it goes, and its CVEs with it.
 # Caddy writes its state under /data and /config (XDG_DATA_HOME/XDG_CONFIG_HOME in the base
 # image), so the non-root user must own them.
-ARG APK_CACHE_BUST=none
-RUN echo "Alpine package stamp: ${APK_CACHE_BUST}" \
+ARG PKG_CACHE_BUST=none
+RUN echo "Alpine package stamp: ${PKG_CACHE_BUST}" \
     && apk upgrade --no-cache \
     && apk del --no-cache curl \
     && if ! id -u caddy >/dev/null 2>&1; then \
