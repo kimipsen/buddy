@@ -335,6 +335,94 @@ describe('DosesToday', () => {
     expect(compiled.textContent).toContain('Taken');
   });
 
+  function doseRows(compiled: HTMLElement): HTMLElement[] {
+    return Array.from(compiled.querySelectorAll<HTMLElement>('ul > li'));
+  }
+
+  function buttonIn(row: HTMLElement | undefined, text: string): HTMLButtonElement | undefined {
+    return Array.from(row?.querySelectorAll('button') ?? []).find(
+      (button) => button.textContent?.trim() === text,
+    );
+  }
+
+  it('only disables and updates the acted-on dose when several doses are listed', async () => {
+    const first = dose({ medicineId: 'med-1', name: 'Morning med', time: '08:00:00' });
+    const second = dose({ medicineId: 'med-2', name: 'Noon med', time: '12:00:00' });
+    let resolveUpdate!: (value: MedicineDoseOccurrence) => void;
+    const setDoseStatus = vi.fn(
+      () =>
+        new Promise<MedicineDoseOccurrence>((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+
+    const { fixture } = await setup({
+      medicines: { listDoses: vi.fn(async () => [first, second]), setDoseStatus },
+    });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    buttonIn(doseRows(compiled)[0], 'Mark taken')!.click();
+    fixture.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.detectChanges();
+
+    expect(buttonIn(doseRows(compiled)[0], 'Mark taken')?.disabled).toBe(true);
+    expect(buttonIn(doseRows(compiled)[0], 'Skip')?.disabled).toBe(true);
+    expect(buttonIn(doseRows(compiled)[1], 'Mark taken')?.disabled).toBe(false);
+    expect(buttonIn(doseRows(compiled)[1], 'Skip')?.disabled).toBe(false);
+
+    resolveUpdate({ ...first, status: 'Taken' });
+    await settle(fixture);
+
+    expect(doseRows(compiled)[0].textContent).toContain('Taken');
+    expect(buttonIn(doseRows(compiled)[0], 'Undo')).toBeTruthy();
+    expect(buttonIn(doseRows(compiled)[0], 'Mark taken')).toBeUndefined();
+    expect(buttonIn(doseRows(compiled)[1], 'Mark taken')?.disabled).toBe(false);
+    expect(buttonIn(doseRows(compiled)[1], 'Skip')?.disabled).toBe(false);
+    expect(buttonIn(doseRows(compiled)[1], 'Undo')).toBeUndefined();
+  });
+
+  it('keeps doses with the same medicine and time apart when they belong to different children', async () => {
+    const childA = child({ id: 'child-a', name: { givenName: 'Alice', familyName: 'A' } });
+    const childB = child({ id: 'child-b', name: { givenName: 'Bob', familyName: 'B' } });
+    const sameDose = dose({ medicineId: 'med-1', time: '08:00:00' });
+    const listDoses = vi.fn(async () => [sameDose]);
+    let resolveUpdate!: (value: MedicineDoseOccurrence) => void;
+    const setDoseStatus = vi.fn(
+      () =>
+        new Promise<MedicineDoseOccurrence>((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+
+    const { fixture } = await setup({
+      guardians: { listMyChildren: vi.fn(async () => [childA, childB]) },
+      medicines: { listDoses, setDoseStatus },
+    });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(doseRows(compiled)).toHaveLength(2);
+    expect(doseRows(compiled)[0].textContent).toContain('Alice');
+    expect(doseRows(compiled)[1].textContent).toContain('Bob');
+
+    buttonIn(doseRows(compiled)[0], 'Mark taken')!.click();
+    fixture.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.detectChanges();
+
+    expect(buttonIn(doseRows(compiled)[0], 'Mark taken')?.disabled).toBe(true);
+    expect(buttonIn(doseRows(compiled)[1], 'Mark taken')?.disabled).toBe(false);
+
+    resolveUpdate({ ...sameDose, status: 'Taken' });
+    await settle(fixture);
+
+    expect(buttonIn(doseRows(compiled)[0], 'Undo')).toBeTruthy();
+    expect(buttonIn(doseRows(compiled)[1], 'Mark taken')?.disabled).toBe(false);
+    expect(buttonIn(doseRows(compiled)[1], 'Undo')).toBeUndefined();
+  });
+
   it('keeps the dose list visible alongside the error message when updating a dose fails', async () => {
     const pendingDose = dose({ medicineId: 'med-5', name: 'Still pending', status: 'Pending' });
     const setDoseStatus = vi.fn(async () => Promise.reject(new Error('boom')));

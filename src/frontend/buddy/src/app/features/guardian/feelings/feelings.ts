@@ -38,7 +38,11 @@ interface Window {
 }
 
 const sameWindow = (a: Window | undefined, b: Window | undefined) =>
-  a?.childId === b?.childId && a?.from === b?.from && a?.to === b?.to;
+  a?.childId === b?.childId &&
+  // Stryker disable next-line ConditionalExpression: from is derived from to, so they differ together.
+  a?.from === b?.from &&
+  // Stryker disable next-line ConditionalExpression: to follows from (from is to minus a constant).
+  a?.to === b?.to;
 
 /**
  * The guardian's feelings page (docs/backend/analysis/feelings-check-in.md, Question 7 and
@@ -177,6 +181,7 @@ export class GuardianFeelings {
 
   protected shiftRange(days: number): void {
     const end = addDaysIso(this.rangeEnd(), days);
+    // Stryker disable next-line EqualityOperator: at end === today both branches return today.
     this.rangeEnd.set(end > this.today ? this.today : end);
   }
 
