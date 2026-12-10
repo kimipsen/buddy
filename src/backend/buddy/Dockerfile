@@ -5,7 +5,7 @@
 
 # Pinned by version tag. The SDK tag matches global.json at the repo root (which this build context
 # can't see): bump both together, and the runtime tag with them.
-FROM mcr.microsoft.com/dotnet/sdk:11.0.100 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101 AS build
 WORKDIR /src
 
 # .editorconfig carries the analyzer exceptions; without it the analyzers (warnings as errors) fail
@@ -19,7 +19,7 @@ ARG BUDDY_COMMIT=unknown
 RUN dotnet publish buddy/buddy.csproj -c Release -o /app \
       -p:MinVerVersionOverride="$BUDDY_VERSION" -p:SourceRevisionId="$BUDDY_COMMIT"
 
-FROM mcr.microsoft.com/dotnet/aspnet:11.0.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.1 AS runtime
 
 # Ubuntu publishes package fixes before the aspnet image is rebuilt, so the upgrade picks up what
 # the Trivy gate reports as fixable. BuildKit keys this layer on the base image and the instruction
