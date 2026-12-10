@@ -21,6 +21,19 @@ RUN dotnet publish buddy/buddy.csproj -c Release -o /app \
 
 FROM mcr.microsoft.com/dotnet/aspnet:11.0.1 AS runtime
 
+# Ubuntu publishes package fixes before the aspnet image is rebuilt, so the upgrade picks up what
+# the Trivy gate reports as fixable. BuildKit keys this layer on the base image and the instruction
+# text only, so a cached layer would keep the old packages for as long as the base stays the same.
+# PKG_CACHE_BUST is part of the instruction, so a new value reruns the upgrade against the current
+# Ubuntu repository; publish-images.yml sets it from a daily (UTC) stamp, and a local build without
+# it keeps its cache. Keep this upgrade when the base image tags are bumped; the .NET 11 GA bump
+# once dropped its predecessor and the Trivy gate then failed on every new Ubuntu fix.
+ARG PKG_CACHE_BUST=none
+RUN echo "Ubuntu package stamp: ${PKG_CACHE_BUST}" \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-confold \
+    && rm -rf /var/lib/apt/lists/*
+
 # A home directory, because Data Protection (MealplansFeature) keeps its key ring under
 # ~/.aspnet when nothing else is configured; without one the keys would live only in memory.
 RUN if ! id -u aspnet >/dev/null 2>&1; then \
