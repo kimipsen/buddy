@@ -8,8 +8,8 @@ namespace buddy.Common.Concurrency;
 public static class StreamStart
 {
     // Saves a session that started a stream. A second start on an existing id throws
-    // ExistingStreamIdCollisionException (Marten's, thrown by SaveChangesAsync; JasperFx.Events has a
-    // same-named one, covered too), which derive from System.Exception and not from
+    // JasperFx.Events' ExistingStreamIdCollisionException (thrown by SaveChangesAsync; Marten 10 dropped
+    // its own Marten.Exceptions copy in favor of it), which derives from System.Exception and not from
     // ConcurrencyException, so ConcurrencyConflictMiddleware would let it surface as a 500. Two
     // requests creating the same lazily created stream are a lost race like any other, so it becomes
     // a ConcurrencyException (409 concurrency_conflict).
@@ -19,7 +19,7 @@ public static class StreamStart
         {
             await session.SaveChangesAsync(cancellationToken);
         }
-        catch (Exception exception) when (exception is Marten.Exceptions.ExistingStreamIdCollisionException or ExistingStreamIdCollisionException)
+        catch (Exception exception) when (exception is ExistingStreamIdCollisionException)
         {
             throw new ConcurrencyException($"The {stream} stream was created by another request.", exception);
         }
