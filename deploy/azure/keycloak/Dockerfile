@@ -33,11 +33,13 @@ RUN echo "UBI package stamp: ${PKG_CACHE_BUST}" \
     && cd /mnt/rootfs \
     && find . -path ./proc -prune -o -print | sort > /tmp/before \
     && touch /tmp/marker && sleep 1 \
-    && dnf -q --disableplugin=subscription-manager repoquery --installroot /mnt/rootfs --releasever 9 --upgrades --latest-limit 1 \
+    && dnf -q --disableplugin=subscription-manager repoquery \
+      --installroot /mnt/rootfs --releasever 9 --upgrades --latest-limit 1 \
       --qf '%{name}' > /tmp/upgrades \
     && if [ -s /tmp/upgrades ]; then \
       mkdir /tmp/rpms \
-      && xargs dnf -q --disableplugin=subscription-manager download --installroot /mnt/rootfs --releasever 9 --destdir /tmp/rpms \
+      && xargs dnf -q --disableplugin=subscription-manager download \
+        --installroot /mnt/rootfs --releasever 9 --destdir /tmp/rpms \
         < /tmp/upgrades \
       && rpm --root /mnt/rootfs -Uvh --nodeps --excludedocs /tmp/rpms/*.rpm; \
     fi \
