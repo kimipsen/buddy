@@ -124,7 +124,7 @@ jobs:
       # Pushed by digest only, untagged, so nothing pullable by tag exists before the scan passes.
       # Each Dockerfile reads only the arguments it declares: BUDDY_VERSION (api, frontend),
       # BUDDY_COMMIT (api), HEALTH_ENABLED (keycloak, on for both deployments' probes) and
-      # PKG_CACHE_BUST (api and frontend, which bust the cached package upgrade layer).
+      # PKG_CACHE_BUST (api, frontend and keycloak, which bust the cached package upgrade layer).
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
