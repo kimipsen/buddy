@@ -267,7 +267,7 @@ public sealed class AwardFlashCardStarsTests(BuddyApiFixture fixture) : IAsyncLi
         ConcurrentWriterProgressEventStore.InterleaveNextReads(child.Value, 1, _ => [Started(child), Concurrent(child, set, 5)]);
 
         // The collision of the two stream starts must surface as a ConcurrencyException (409), never
-        // as Marten's ExistingStreamIdCollisionException (500).
+        // as an ExistingStreamIdCollisionException (500).
         await AssertConflictAsync(() => AwardAsync(child, set, 5));
 
         Assert.Equal(0, await AwardAsync(child, set, 5));
