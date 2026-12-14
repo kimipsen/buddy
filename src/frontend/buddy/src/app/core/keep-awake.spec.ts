@@ -41,6 +41,10 @@ describe('keepAwakeWhile', () => {
   function create() {
     const fixture = TestBed.createComponent(Host);
     TestBed.tick();
+    // Attaching the host makes jsdom schedule its ~16 ms rendering update, under the fake clock
+    // when none is pending yet, and the timer counts below would count it. keepAwakeWhile holds
+    // no timer while `wanted` is still false, so running what's pending only flushes jsdom's.
+    vi.runOnlyPendingTimers();
     return fixture;
   }
 
