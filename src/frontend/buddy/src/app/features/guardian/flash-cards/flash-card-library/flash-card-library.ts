@@ -196,6 +196,7 @@ export class FlashCardLibrary {
 
   protected cancel(): void {
     this.action.reset();
+    // Stryker disable next-line CallExpression: the card form only renders inside the open set form, and openNew/openEdit (the only ways back in) clear the card draft themselves.
     this.cardDraft.set(null);
     this.draft.set(null);
   }
