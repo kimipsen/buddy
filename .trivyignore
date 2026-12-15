@@ -8,6 +8,6 @@
 # keycloak (guava 33.6.0, bundled by quay.io/keycloak/keycloak:26.8.2, the newest release): Guava
 # DoS, fixed in 33.7.2. Swapping a jar inside Keycloak's distribution isn't supported; the fix
 # arrives with the next Keycloak release (a jar swap also breaks `kc.sh build`, see #120).
-# Extended on 2026-11-17, 2026-11-24 and 2026-12-01: 26.8.2-3 still bundles 33.6.0. Recheck on
-# 2026-12-15, or when Dependabot bumps /deploy/azure/keycloak.
-CVE-2026-102554 exp:2026-12-15
+# Extended on 2026-11-17, 2026-11-24, 2026-12-01 and 2026-12-15: 26.8.2-5 still bundles 33.6.0.
+# Recheck on 2026-12-22, or when Dependabot bumps /deploy/azure/keycloak.
+CVE-2026-102554 exp:2026-12-22
