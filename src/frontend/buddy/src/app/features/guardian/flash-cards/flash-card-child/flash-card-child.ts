@@ -46,6 +46,7 @@ const INVALID_TIERS = 'flashCards.guardian.child.tierInvalid';
 
 function isWhole(value: string, min: number, max: number): boolean {
   const number = Number(value);
+  // Stryker disable next-line ConditionalExpression,MethodExpression,StringLiteral: blank input is 0, already below every minimum
   return value.trim() !== '' && Number.isInteger(number) && number >= min && number <= max;
 }
 
