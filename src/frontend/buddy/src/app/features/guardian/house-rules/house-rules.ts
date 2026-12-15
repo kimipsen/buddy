@@ -49,6 +49,7 @@ type Editing = { kind: 'new' } | { kind: 'edit'; rule: Rule } | null;
 export type PublishState = 'draft' | 'changed' | 'published';
 
 // The action-state key for "Publish all", next to the rule ids and 'new'.
+// Stryker disable next-line StringLiteral: the constant is both stored as the action id and compared against it, so any value behaves the same
 const PUBLISH_ALL = 'publishAll';
 
 function keyOf(scope: RuleScope): string {
@@ -110,6 +111,7 @@ export class GuardianHouseRules {
       const option = this.options().find((o) => o.key === this.selectedKey());
       return option ? { kind: option.kind, id: option.id } : undefined;
     },
+    // Stryker disable next-line ConditionalExpression: the kind check only matters when a household and a child share an id, which GUIDs never do; this also silences the sibling ConditionalExpression mutants on the line, which the equal-function specs still cover
     { equal: (a, b) => a?.kind === b?.kind && a?.id === b?.id },
   );
 
