@@ -21,6 +21,7 @@
   "src/app/core/pictograms.ts": "0ac546ff0dcf",
   "src/app/core/print-page-style.ts": "9398ee41fda0",
   "src/app/core/print-templates.service.ts": "f84d0e16d832",
+  "src/app/core/runtime-config.service.ts": "1a969397c9ac",
   "src/app/core/screen-wake-lock.service.ts": "b814956d867d",
   "src/app/core/session-expired.ts": "d72adeda2d80",
   "src/app/core/time-up-chime.service.ts": "78bd4eeec315",
