@@ -15,13 +15,14 @@ RUN npm run build -- --configuration production \
     && rm dist/buddy/browser/config/runtime-config.json
 
 # The project owns this Caddy build: the upstream runtime image bundles golang.org/x/net 0.60.0
-# (CVE-2026-78661, fixed in 0.62.0) and github.com/klauspost/compress 1.20.1 (CVE-2026-116591,
-# fixed in 1.20.2), so the modules are replaced at build time. Drop a --replace once an upstream
+# (CVE-2026-78661, fixed in 0.62.0; CVE-2026-97044 and CVE-2026-97047, fixed in 0.64.0) and
+# github.com/klauspost/compress 1.20.1 (CVE-2026-116591, fixed in 1.20.2), so the modules are
+# replaced at build time. Drop a --replace once an upstream
 # runtime image bundles the fixed version, and this stage and the COPY below once none is left.
 # The builder and runtime tags must move together.
 FROM caddy:2.11.9-builder-alpine AS caddy-build
 RUN xcaddy build v2.11.9 \
-      --replace golang.org/x/net=golang.org/x/net@v0.62.0 \
+      --replace golang.org/x/net=golang.org/x/net@v0.64.0 \
       --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.2 \
       --output /usr/bin/caddy
 
