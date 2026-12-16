@@ -34,6 +34,12 @@ RUN echo "Ubuntu package stamp: ${PKG_CACHE_BUST}" \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::=--force-confold \
     && rm -rf /var/lib/apt/lists/*
 
+# The Ubuntu 26.04 base ships Canonical's pebble service manager (/usr/bin/pebble, not from a
+# package, so the upgrade above can't fix it). Nothing here runs it (the entrypoint is dotnet),
+# and its bundled Go stdlib and golang.org/x/net fail the Trivy gate (CVE-2026-97044 and others,
+# 2026-12-16), so it's removed. Drop this once the aspnet image no longer bundles it.
+RUN rm -rf /usr/bin/pebble /var/lib/pebble
+
 # A home directory, because Data Protection (MealplansFeature) keeps its key ring under
 # ~/.aspnet when nothing else is configured; without one the keys would live only in memory.
 RUN if ! id -u aspnet >/dev/null 2>&1; then \
