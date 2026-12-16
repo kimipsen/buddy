@@ -479,6 +479,52 @@ describe('ChildCalendar', () => {
     expect(compiled.textContent).not.toContain('Something went wrong updating that task.');
   });
 
+  it('drops a task-update error as soon as the child moves week, before that week has loaded', async () => {
+    const task = occurrence({
+      itemId: 'task-1',
+      kind: 'Task',
+      title: 'Feed the cat',
+      startsAt: null,
+      endsAt: null,
+      dueAt: `${today}T17:00:00Z`,
+    });
+    const errorText = 'Something went wrong updating that task.';
+    let resolveNextWeek!: (occurrences: CalendarOccurrence[]) => void;
+    const listOccurrencesInRange = vi
+      .fn()
+      .mockResolvedValueOnce([task])
+      .mockReturnValueOnce(
+        new Promise<CalendarOccurrence[]>((resolve) => (resolveNextWeek = resolve)),
+      );
+    const { fixture } = await setup({
+      calendars: {
+        listOccurrencesInRange,
+        setTaskCompletion: vi.fn(async () => Promise.reject(new Error('boom'))),
+      },
+    });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByAriaLabel(compiled, 'Mark done')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain(errorText);
+
+    Array.from(compiled.querySelectorAll('button'))
+      .find((button) => button.textContent?.includes('Next week'))
+      ?.click();
+    await settle(fixture);
+
+    // The next week is still loading, so only the week change itself can have cleared the error.
+    expect(compiled.textContent).toContain('Loading your calendar…');
+    expect(compiled.textContent).not.toContain(errorText);
+
+    resolveNextWeek([]);
+    await settle(fixture);
+
+    expect(compiled.textContent).not.toContain('Loading your calendar…');
+    expect(compiled.textContent).not.toContain(errorText);
+  });
+
   it('clears a previous load error once a later week loads successfully', async () => {
     const listOccurrencesInRange = vi
       .fn<CalendarsService['listOccurrencesInRange']>()
