@@ -58,10 +58,11 @@
     "vitest": "^5.0.3"
   },
   "overrides": {
+    "domutils": "4.1.2",
     "katex": "0.19.0",
     "minimatch": "11.0.10",
     "re2js": "2.8.7",
     "smol-toml": "1.9.1",
-    "vite": "8.3.5"
+    "vite": "8.3.8"
   }
 }
