@@ -12,7 +12,7 @@
 
 # The same version as .devcontainer/docker-compose.yml and the integration tests' fixture
 # (KeycloakParityTests checks it). The final stage below repeats the tag: keep them in step.
-FROM quay.io/keycloak/keycloak:26.8.2 AS keycloak-base
+FROM quay.io/keycloak/keycloak:26.8.3 AS keycloak-base
 
 # Red Hat publishes UBI package fixes (e.g. glibc 2.34-290.el9_9.2 for CVE-2026-136270, OpenJDK
 # 21.0.13.1.2 for CVE-2026-114938..114942) before Keycloak rebuilds its image, and that image is
@@ -50,7 +50,7 @@ RUN echo "UBI package stamp: ${PKG_CACHE_BUST}" \
       | tar -cf - --no-recursion -T - | tar -xf - -C /out/root \
     && comm -23 /tmp/before /tmp/after | sed 's|^\.||' > /out/removed
 
-FROM quay.io/keycloak/keycloak:26.8.2
+FROM quay.io/keycloak/keycloak:26.8.3
 
 USER 0
 COPY --from=package-fixes /out/root/ /
