@@ -143,6 +143,25 @@ export const calendar = {
     },
   },
   subscribe: {
+    showButton: 'Subscribe to {calendar}',
+    hideButton: 'Close {calendar}',
+    title: 'Subscribe to {calendar}',
+    description:
+      'Generate a private link to subscribe to this calendar in an external calendar app (e.g. Google Calendar, Apple Calendar, Outlook).',
+    memberExplanation:
+      'Your link shows all events, plus the tasks assigned to you and tasks nobody is assigned to.',
+    loading: 'Loading links…',
+    loadError: 'Unable to load subscription links.',
+    empty: 'You have no subscription links of your own for this calendar yet.',
+    issuedOn: 'Created',
+    createButton: 'Generate new link',
+    creating: 'Generating…',
+    createError: 'Unable to generate a subscription link.',
+    newUrlHint: 'Copy this link now -- it will not be shown again.',
+    copyButton: 'Copy',
+    copiedButton: 'Copied',
+    revokeButton: 'Revoke',
+    revokeError: 'Unable to revoke this link.',
     kindLabel: 'What the link shows',
     kindTokenLabel: 'Shows',
     kind: {

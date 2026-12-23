@@ -56,6 +56,7 @@ import { Stepper } from '../../../../shared/stepper/stepper';
 import { TimeSelect } from '../../../../shared/time-select/time-select';
 import { Toggle } from '../../../../shared/toggle/toggle';
 import { MonthGrid } from './month-grid/month-grid';
+import { CalendarSubscribe } from '../calendar-subscribe/calendar-subscribe';
 import { TaskPicker } from '../../task-library/task-picker/task-picker';
 import { Card } from '../../../../shared/card/card';
 import { AlarmPicker, keepAlarmPresets, sameAlarms } from './alarm-picker/alarm-picker';
@@ -211,6 +212,7 @@ function formatDuration(totalMinutes: number): string {
     TaskPicker,
     Card,
     AlarmPicker,
+    CalendarSubscribe,
   ],
   templateUrl: './agenda.html',
 })
