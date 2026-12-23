@@ -3982,6 +3982,9 @@ export interface components {
     CreateGroupRequest: {
       name: string;
     };
+    CreateIcalTokenRequest: {
+      kind?: null | components['schemas']['IcalFeedKind'];
+    };
     CreateItemRequest: {
       title: string;
       color: string;
@@ -4493,6 +4496,8 @@ export interface components {
     };
     /** @enum {string} */
     HouseRulesAccessTier: 'None' | 'View' | 'Acknowledge' | 'Manage';
+    /** @enum {string} */
+    IcalFeedKind: 'Everything' | 'MineAndUnassigned';
     IcalTokenResponse: {
       /** Format: uuid */
       tokenId: string;
@@ -4504,6 +4509,7 @@ export interface components {
       tokenId: string;
       /** Format: date-time */
       issuedAt: string;
+      kind: components['schemas']['IcalFeedKind'];
     };
     /** @enum {string} */
     ImportGroupAction: 'Existing' | 'New' | 'Skip';
@@ -10869,7 +10875,11 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody?: {
+      content: {
+        'application/json': null | components['schemas']['CreateIcalTokenRequest'];
+      };
+    };
     responses: {
       /** @description OK */
       200: {
@@ -10880,7 +10890,7 @@ export interface operations {
           'application/json': components['schemas']['IcalTokenResponse'];
         };
       };
-      /** @description Bad Request. ErrorEnvelope code: `invalid_idempotency_key`. */
+      /** @description Bad Request. ErrorEnvelope code: `invalid_idempotency_key`, `validation_error`. */
       400: {
         headers: {
           [name: string]: unknown;
