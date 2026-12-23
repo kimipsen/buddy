@@ -1,5 +1,7 @@
 import { SEEDED_USERS, expect, test } from './support/auth-fixture';
-import { createCalendar, createGroup } from './support/guardian-data';
+import { createCalendar, createGroup, uniqueName } from './support/guardian-data';
+import { getAccessToken } from './support/keycloak-client';
+import { readRuntimeConfig } from './support/runtime-config';
 
 // Covers two ManageCalendars flows beyond plain creation: generating/revoking an iCal
 // subscription link (GetIcalFeedEndpoint, AllowAnonymous -- the token itself is the secret), and
@@ -84,4 +86,107 @@ test('guardian generates and revokes an iCal subscription link, then moves the c
   const calendarRowAfterMove = section.locator('li', { hasText: calendarName });
   await expect(calendarRowAfterMove).toBeVisible();
   await expect(calendarRowAfterMove.getByRole('button', { name: 'Move to group' })).toBeVisible();
+});
+
+// A Contributor can't pick "Everything": their Subscribe link is always "Mine + unassigned", so the
+// feed they paste into a calendar app leaves out tasks assigned to other members. Group members
+// and tasks are set up through the API (the invite and assign UIs have their own specs); the
+// subscribe flow itself runs through the real UI as the Contributor.
+test('a Contributor subscribes with Mine + unassigned and the feed leaves out a task assigned to someone else', async ({
+  page,
+  context,
+  loginAs,
+}) => {
+  const { apiBaseUrl } = readRuntimeConfig();
+  const bearer = async (user: { username: string; password: string }) => ({
+    Authorization: `Bearer ${(await getAccessToken(user.username, user.password)).accessToken}`,
+  });
+  const aliceHeaders = await bearer(SEEDED_USERS.alice);
+  const carolHeaders = await bearer(SEEDED_USERS.carol);
+
+  const carolMe = (await (
+    await page.request.get(`${apiBaseUrl}/users/me`, { headers: carolHeaders })
+  ).json()) as { id: string; email: { value: string } };
+  const aliceMe = (await (
+    await page.request.get(`${apiBaseUrl}/users/me`, { headers: aliceHeaders })
+  ).json()) as { id: string };
+
+  await loginAs(SEEDED_USERS.alice);
+  const groupName = await createGroup(page, 'E2eIcalGroup');
+  const calendarName = await createCalendar(page, groupName);
+
+  const groups = (await (
+    await page.request.get(`${apiBaseUrl}/groups`, { headers: aliceHeaders })
+  ).json()) as { id: string; name: string }[];
+  const groupId = groups.find((g) => g.name === groupName)!.id;
+  const calendars = (await (
+    await page.request.get(`${apiBaseUrl}/calendars`, { headers: aliceHeaders })
+  ).json()) as { id: string; name: string }[];
+  const calendarId = calendars.find((c) => c.name === calendarName)!.id;
+
+  // Carol joins as an Admin, which the default calendar policy maps to Contributor.
+  const inviteResponse = await page.request.post(`${apiBaseUrl}/groups/${groupId}/invites`, {
+    headers: aliceHeaders,
+    data: { email: carolMe.email.value, role: 'Admin' },
+  });
+  expect(inviteResponse.ok()).toBe(true);
+  const { inviteUrl } = (await inviteResponse.json()) as { inviteUrl: string };
+  const inviteToken = inviteUrl.split('/').filter(Boolean).pop()!;
+  const acceptResponse = await page.request.post(`${apiBaseUrl}/invites/${inviteToken}/accept`, {
+    headers: carolHeaders,
+  });
+  expect(acceptResponse.ok()).toBe(true);
+
+  const dueDate = {
+    date: new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10),
+    time: '09:00:00',
+  };
+  const createTask = async (title: string, assignedTo: string | null) => {
+    const response = await page.request.post(`${apiBaseUrl}/calendars/${calendarId}/items`, {
+      headers: aliceHeaders,
+      data: {
+        title,
+        color: '#10b981',
+        schedule: { kind: 1, dueDate, isAllDay: false, assignedTo },
+        recurrence: null,
+      },
+    });
+    expect(response.ok()).toBe(true);
+  };
+  const aliceTask = uniqueName('E2E AliceTask');
+  const carolTask = uniqueName('E2E CarolTask');
+  const openTask = uniqueName('E2E OpenTask');
+  await createTask(aliceTask, aliceMe.id);
+  await createTask(carolTask, carolMe.id);
+  await createTask(openTask, null);
+
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await loginAs(SEEDED_USERS.carol);
+  await page.goto('/guardian/calendar');
+
+  await page.getByRole('button', { name: `Subscribe to ${calendarName}` }).click();
+  await expect(page.getByText('Your link shows all events', { exact: false })).toBeVisible();
+
+  const [createResponse] = await Promise.all([
+    page.waitForResponse(
+      (res) => res.request().method() === 'POST' && res.url().includes('/ical-tokens'),
+    ),
+    page.getByRole('button', { name: 'Generate new link' }).click(),
+  ]);
+  expect(createResponse.ok()).toBe(true);
+  expect(createResponse.request().postDataJSON()).toEqual({ kind: 'MineAndUnassigned' });
+
+  const feedUrl = (await page.locator('span.font-mono').first().textContent())?.trim();
+  expect(feedUrl).toBeTruthy();
+
+  await page.getByRole('button', { name: 'Copy', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(feedUrl);
+
+  const feedResponse = await page.request.get(feedUrl!);
+  expect(feedResponse.ok()).toBe(true);
+  const feed = await feedResponse.text();
+  expect(feed).toContain(carolTask);
+  expect(feed).toContain(openTask);
+  expect(feed).not.toContain(aliceTask);
 });

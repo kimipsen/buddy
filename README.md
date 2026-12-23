@@ -100,6 +100,8 @@ in real time.
 - [x] Print a child's sleep diary for a chosen period of up to 92 nights on A4, with the clinic
       form's columns and who was on duty each night (see
       [Sleep diary printing](docs/frontend/analysis/sleep-diary-printing.md))
+- [x] Calendar iCal links can be limited to my tasks, so every member can subscribe (see
+      [Calendar iCal feed: mine + unassigned](docs/backend/analysis/calendar-ical-feed-mine-and-unassigned.md))
 
 ### Child
 
@@ -297,6 +299,7 @@ deploy/      Production Docker Compose and Caddy deployment
 - [Mealie integration](docs/backend/analysis/mealie-integration.md)
 - [Pickup and drop-off schedules](docs/backend/analysis/pickup-schedules.md)
 - [Pickup iCal feed](docs/backend/analysis/pickup-ical-feed.md)
+- [Calendar iCal feed: mine + unassigned](docs/backend/analysis/calendar-ical-feed-mine-and-unassigned.md)
 - [Night duty iCal feed](docs/backend/analysis/night-duty-ical-feed.md)
 - [Babysitters](docs/backend/analysis/babysitters.md)
 - [Gamified progress](docs/backend/analysis/gamified-progress.md)

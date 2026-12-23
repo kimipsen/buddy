@@ -6,6 +6,15 @@
 
 ## Open
 
+### Calendar iCal feed: mine + unassigned tokens (2026-12-23)
+
+Plan in [Calendar iCal feed: mine + unassigned](docs/backend/analysis/calendar-ical-feed-mine-and-unassigned.md)
+(issue #256). The code and specs are done; these runs need the devcontainer stack (Postgres, Keycloak).
+
+- [ ] **Run `task docs:screenshots`** and commit the changed images: Subscribe on the guardian calendar and the
+      "Mine + unassigned" label on the settings page.
+- [ ] **Run `task test:e2e`**: `calendar-ical-and-transfer.spec.ts` (the existing test and the new Contributor test).
+
 ### Built-in flash-card sets: human review (2026-11-27)
 
 Plan in [Flash cards](docs/backend/analysis/flash-cards.md#built-in-sets) (issue #133). The code and tests are
@@ -952,3 +961,9 @@ assigned to, across all their children, so the slots show up in their own calend
       on-demand heavy profiles (2026-10-24).
 - [x] **Calibrate.** Regression thresholds for `load`/`soak` from five runs (four `load` runs and
       the `soak`), capacity thresholds kept for `stress`/`spike`/`breakpoint` (2026-10-26).
+
+### Calendar iCal feed: mine + unassigned tokens (2026-12-23)
+
+- [x] Feed kind per token, filter, create/list/revoke per user, auto-revoke and feed backstop (backend)
+- [x] Kind picker and labels in manage calendars, Subscribe action on the guardian calendar (frontend, en + da)
+- [x] Demo seed, Playwright Contributor scenario, analysis doc, README, deploy notes
