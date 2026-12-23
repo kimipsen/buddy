@@ -1,4 +1,7 @@
+using buddy.Features.Calendars;
 using buddy.Features.Groups;
+using buddy.Features.Users;
+using buddy.IntegrationTests.Features.Calendars;
 using buddy.IntegrationTests.Features.Groups;
 using buddy.IntegrationTests.Fixtures;
 
@@ -45,6 +48,47 @@ public sealed class SnapshotRebuildTests(BuddyApiFixture fixture)
         Assert.NotNull(replayed);
         Assert.NotNull(snapshot);
         Assert.Equivalent(replayed, snapshot, strict: true);
+    }
+
+    // Old-shape token events (no Kind) go in, the rebuilt calendar snapshot has Kind = Everything
+    // and keeps IssuedBy (docs: requirement 9 of #256).
+    [Fact]
+    public async Task A_rebuilt_calendar_snapshot_has_the_creator_and_kind_of_legacy_and_new_tokens()
+    {
+        var (_, ownerToken, ownerId) = await fixture.CreateAuthenticatedUserAsync();
+        var calendarId = await CalendarTestHelpers.CreateCalendarAsync(fixture, ownerToken, "Rebuild Tokens");
+        var id = new CalendarId(calendarId);
+        var owner = new UserId(ownerId);
+        var legacyToken = IcalTokenId.New();
+        var mineToken = IcalTokenId.New();
+
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<IcalTokenIssued>(
+            $$"""{"CalendarId":"{{calendarId}}","TokenId":"{{legacyToken.Value}}","TokenHash":"legacy-hash","IssuedBy":"{{ownerId}}","OccurredAt":"2025-01-01T12:00:00+00:00"}""",
+            EventShapeTests.EventShapeTestSupport.CreateEventSerializerOptions())!;
+
+        var calendars = fixture.Host.Services.GetRequiredService<ICalendarEventStore>();
+        await calendars.AppendAsync(
+            id,
+            [legacy, new IcalTokenIssued(id, mineToken, "mine-hash", owner, IcalFeedKind.MineAndUnassigned, DateTimeOffset.UnixEpoch)],
+            CancellationToken.None);
+
+        var store = fixture.Host.Services.GetRequiredService<ICalendarsStore>();
+        await using (var session = store.LightweightSession())
+        {
+            session.Delete<CalendarSnapshot>(calendarId);
+            await session.SaveChangesAsync();
+        }
+
+        using var daemon = await store.BuildProjectionDaemonAsync();
+        await daemon.RebuildProjectionAsync<CalendarSnapshotProjection>(RebuildTimeout, CancellationToken.None);
+
+        var snapshot = await calendars.FindSnapshotAsync(id, CancellationToken.None);
+
+        Assert.NotNull(snapshot);
+        Assert.Equal(IcalFeedKind.Everything, snapshot.Tokens[legacyToken].Kind);
+        Assert.Equal(owner, snapshot.Tokens[legacyToken].IssuedBy);
+        Assert.Equal(IcalFeedKind.MineAndUnassigned, snapshot.Tokens[mineToken].Kind);
+        Assert.Equal(owner, snapshot.Tokens[mineToken].IssuedBy);
     }
 
     // Every registered projection, in every store, over whatever streams the test run has written

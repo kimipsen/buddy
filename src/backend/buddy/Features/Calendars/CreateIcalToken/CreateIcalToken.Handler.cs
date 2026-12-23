@@ -30,7 +30,7 @@ public static class CreateIcalTokenHandler
 
         await calendars.AppendAsync(
             command.CalendarId,
-            [new IcalTokenIssued(command.CalendarId, tokenId, hash, userId, time.GetUtcNow())],
+            [new IcalTokenIssued(command.CalendarId, tokenId, hash, userId, IcalFeedKind.Everything, time.GetUtcNow())],
             cancellationToken);
 
         logger.IcalTokenIssued(tokenId.Value, command.CalendarId.Value, userId.Value);

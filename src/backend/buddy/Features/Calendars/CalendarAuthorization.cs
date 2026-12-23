@@ -66,6 +66,25 @@ public static class CalendarAuthorization
         return role == CalendarRole.Owner ? CalendarAccess.Allowed : CalendarAccess.Forbidden;
     }
 
+    // Who may create an iCal token of a given kind: any member for MineAndUnassigned, owners only
+    // for Everything (it exposes other people's items). No role at all -> NotFound.
+    public static async Task<CalendarAccess> CheckIcalToken(Calendar calendar, UserId userId, IcalFeedKind kind, IGroupEventStore groups, CancellationToken cancellationToken)
+    {
+        var role = await ResolveRole(calendar, userId, groups, cancellationToken);
+
+        if (role is null)
+        {
+            return CalendarAccess.NotFound;
+        }
+
+        return kind switch
+        {
+            IcalFeedKind.Everything => role == CalendarRole.Owner ? CalendarAccess.Allowed : CalendarAccess.Forbidden,
+            IcalFeedKind.MineAndUnassigned => CalendarAccess.Allowed,
+            _ => throw new UnreachableException($"Unrecognized IcalFeedKind value: {kind}."),
+        };
+    }
+
     private static async Task<CalendarRole?> ResolveRole(Calendar calendar, UserId userId, IGroupEventStore groups, CancellationToken cancellationToken)
     {
         if (calendar.IsDeleted)
