@@ -49,7 +49,11 @@ test('guardian generates and revokes an iCal subscription link, then moves the c
     calendarRow.getByRole('button', { name: 'Revoke' }).click(),
   ]);
   expect(revokeResponse.ok()).toBe(true);
-  await expect(calendarRow.getByText('No subscription links yet.', { exact: true })).toBeVisible();
+  await expect(
+    calendarRow.getByText('You have no subscription links of your own for this calendar yet.', {
+      exact: true,
+    }),
+  ).toBeVisible();
 
   const revokedFeedResponse = await page.request.get(feedUrl!);
   expect(revokedFeedResponse.status()).toBe(404);
