@@ -13,7 +13,8 @@ public sealed class CalendarsPersonalDataEraser(
     ICalendarsStore store,
     ICalendarEventStore calendars,
     ICalendarItemEventStore items,
-    TimeProvider time) : IPersonalDataEraser
+    TimeProvider time,
+    ILogger<CalendarsPersonalDataEraser> logger) : IPersonalDataEraser
 {
     public Type Store => typeof(ICalendarsStore);
 
@@ -55,7 +56,18 @@ public sealed class CalendarsPersonalDataEraser(
         foreach (var membership in await calendars.ListForUserAsync(userId, cancellationToken))
         {
             var calendarId = new CalendarId(membership.CalendarId);
-            await calendars.AppendAsync(calendarId, [new MemberRoleRevoked(calendarId, userId, userId, time.GetUtcNow())], cancellationToken);
+            var now = time.GetUtcNow();
+
+            // Read the events, not the snapshot: revoking access must not depend on a projection.
+            var calendar = Calendar.Rehydrate(await calendars.ReadAsync(calendarId, cancellationToken));
+            var tokenRevocations = calendar?.RevocationsFor(userId, userId, now).ToList() ?? [];
+
+            await calendars.AppendAsync(calendarId, [new MemberRoleRevoked(calendarId, userId, userId, now), .. tokenRevocations], cancellationToken);
+
+            if (tokenRevocations.Count > 0)
+            {
+                logger.IcalTokensAutoRevoked(calendarId.Value, userId.Value, tokenRevocations.Count);
+            }
         }
     }
 

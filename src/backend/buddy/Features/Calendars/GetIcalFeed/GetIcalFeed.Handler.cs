@@ -1,5 +1,6 @@
 using buddy.Common.Security;
 using buddy.Common;
+using buddy.Features.Groups;
 using buddy.Features.TaskLibrary;
 
 namespace buddy.Features.Calendars;
@@ -17,6 +18,8 @@ public static class GetIcalFeedHandler
         ICalendarEventStore calendars,
         ICalendarItemEventStore items,
         ITaskTemplateEventStore templates,
+        IGroupEventStore groups,
+        ILogger<GetIcalFeed> logger,
         TimeProvider time,
         CancellationToken cancellationToken)
     {
@@ -30,8 +33,22 @@ public static class GetIcalFeedHandler
             return new Result<string>.NotFound();
         }
 
-        if (calendar.FindMatchingToken(ShareSecret.Hash(query.Token)) is null)
+        // Hash match first: an unknown token never causes a group read.
+        if (calendar.FindMatchingToken(ShareSecret.Hash(query.Token)) is not { } tokenId)
         {
+            return new Result<string>.NotFound();
+        }
+
+        var token = calendar.Tokens[tokenId];
+
+        // Backstop: a "mine" feed only lives while its creator can still view the calendar, even if
+        // an explicit revocation never ran (e.g. a role that came from a group). Same answer as an
+        // unknown token. Everything feeds are unchanged.
+        if (token.Kind == IcalFeedKind.MineAndUnassigned
+            && await CalendarAuthorization.CheckView(calendar, token.IssuedBy, groups, cancellationToken) != CalendarAccess.Allowed)
+        {
+            logger.IcalFeedDeniedCreatorLostAccess(tokenId.Value, query.CalendarId.Value);
+
             return new Result<string>.NotFound();
         }
 
@@ -40,6 +57,8 @@ public static class GetIcalFeedHandler
         var to = today.AddDays(LookAhead.Days);
 
         var occurrences = await CalendarOccurrenceExpansion.ExpandAsync(query.CalendarId, calendar.TimeZoneId, calendar.Icon, from, to, items, templates, includeSkipped: false, cancellationToken);
+
+        occurrences = IcalFeedFilter.Apply(token, occurrences);
 
         return new Result<string>.Success(IcalFeedWriter.Write(calendar.Name, occurrences, time));
     }

@@ -6,7 +6,7 @@ public static class IcalFeedFilter
 {
     // Everything returns the input list instance untouched, so those feeds stay byte-identical.
     // MineAndUnassigned keeps occurrences with no assignee or assigned to the token's creator.
-    public static IReadOnlyList<CalendarItemOccurrence> Apply(IcalTokenInfo token, IReadOnlyList<CalendarItemOccurrence> occurrences) =>
+    public static IReadOnlyCollection<CalendarItemOccurrence> Apply(IcalTokenInfo token, IReadOnlyCollection<CalendarItemOccurrence> occurrences) =>
         token.Kind switch
         {
             IcalFeedKind.Everything => occurrences,

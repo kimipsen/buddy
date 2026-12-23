@@ -21,4 +21,10 @@ internal static partial class CalendarsLog
 
     [LoggerMessage(EventId = 4006, Level = LogLevel.Warning, Message = "Recording the star change for child {ChildId} on item {ItemId} failed; their star count stays stale until the next completion change")]
     public static partial void StarChangeFailed(this ILogger logger, Exception exception, Guid childId, Guid itemId);
+
+    [LoggerMessage(EventId = 4007, Level = LogLevel.Information, Message = "Revoked {Count} iCal feed token(s) issued by {MemberId} on calendar {CalendarId} because the member lost access")]
+    public static partial void IcalTokensAutoRevoked(this ILogger logger, Guid calendarId, Guid memberId, int count);
+
+    [LoggerMessage(EventId = 4008, Level = LogLevel.Information, Message = "iCal feed token {TokenId} for calendar {CalendarId} denied: its creator no longer has access")]
+    public static partial void IcalFeedDeniedCreatorLostAccess(this ILogger logger, Guid tokenId, Guid calendarId);
 }
