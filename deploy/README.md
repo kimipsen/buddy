@@ -453,7 +453,7 @@ now subscribe, and a link can be limited to "mine + unassigned" tasks. Owners no
 longer see other members' links in the list, and revoking an unknown link id is
 now `404` instead of `204`. Release the API and the frontend together: a stale
 browser tab (or cached PWA) creates a link without the new `kind` field and gets
-`400` until it reloads.
+`415` or `400` until it reloads.
 
 ## 10. Moving from Azure
 

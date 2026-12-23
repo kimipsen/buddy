@@ -60,7 +60,7 @@ later.
 - Owners no longer see other users' tokens in the list.
 - Revoking an unknown token id (or one that isn't yours) is `404`, not `204`.
 - `POST /calendars/{id}/ical-tokens` requires a body, `{ "kind": "Everything" | "MineAndUnassigned" }`.
-  A stale browser tab that posts no body gets `400` until it reloads.
+  A stale browser tab that posts no body gets `415` or `400` until it reloads.
 
 ## Risks
 
