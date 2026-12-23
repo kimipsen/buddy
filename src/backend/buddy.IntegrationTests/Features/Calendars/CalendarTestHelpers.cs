@@ -157,15 +157,29 @@ internal static class CalendarTestHelpers
         return expectedStatus == 200 ? response.ReadAsJson<AssignableMemberDto[]>() : [];
     }
 
-    public static async Task<IcalTokenResponseDto> CreateIcalTokenAsync(BuddyApiFixture fixture, string ownerToken, Guid calendarId)
+    public const string EverythingKind = "Everything";
+    public const string MineAndUnassignedKind = "MineAndUnassigned";
+
+    public static async Task<IcalTokenResponseDto> CreateIcalTokenAsync(BuddyApiFixture fixture, string token, Guid calendarId, string kind = EverythingKind)
     {
         var response = await fixture.Host.Scenario(_ =>
         {
-            _.WithRequestHeader("Authorization", $"Bearer {ownerToken}");
-            _.Post.Url($"/calendars/{calendarId}/ical-tokens");
+            _.WithRequestHeader("Authorization", $"Bearer {token}");
+            _.Post.Json(new { Kind = kind }).ToUrl($"/calendars/{calendarId}/ical-tokens");
             _.StatusCodeShouldBeOk();
         });
 
         return response.ReadAsJson<IcalTokenResponseDto>();
+    }
+
+    // Grants memberId an explicit role on the calendar (owner token required).
+    public static async Task SetMemberRoleAsync(BuddyApiFixture fixture, string ownerToken, Guid calendarId, Guid memberId, CalendarRole role)
+    {
+        await fixture.Host.Scenario(_ =>
+        {
+            _.WithRequestHeader("Authorization", $"Bearer {ownerToken}");
+            _.Put.Json(new { Role = role }).ToUrl($"/calendars/{calendarId}/members/{memberId}");
+            _.StatusCodeShouldBe(204);
+        });
     }
 }

@@ -13,8 +13,8 @@ internal static partial class CalendarsLog
     [LoggerMessage(EventId = 4003, Level = LogLevel.Information, Message = "Calendar {CalendarId} deleted by {UserId}")]
     public static partial void CalendarDeleted(this ILogger logger, Guid calendarId, Guid userId);
 
-    [LoggerMessage(EventId = 4004, Level = LogLevel.Information, Message = "iCal feed token {TokenId} for calendar {CalendarId} issued by {UserId}")]
-    public static partial void IcalTokenIssued(this ILogger logger, Guid tokenId, Guid calendarId, Guid userId);
+    [LoggerMessage(EventId = 4004, Level = LogLevel.Information, Message = "iCal feed token {TokenId} ({Kind}) for calendar {CalendarId} issued by {UserId}")]
+    public static partial void IcalTokenIssued(this ILogger logger, Guid tokenId, IcalFeedKind kind, Guid calendarId, Guid userId);
 
     [LoggerMessage(EventId = 4005, Level = LogLevel.Information, Message = "iCal feed token {TokenId} for calendar {CalendarId} revoked by {UserId}")]
     public static partial void IcalTokenRevoked(this ILogger logger, Guid tokenId, Guid calendarId, Guid userId);
