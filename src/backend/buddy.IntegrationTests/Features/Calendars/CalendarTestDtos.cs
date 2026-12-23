@@ -51,7 +51,7 @@ internal sealed record AssignableMemberDto(Guid UserId, string GivenName, string
 
 internal sealed record IcalTokenResponseDto(Guid TokenId, string Token, string SubscriptionPath);
 
-internal sealed record IcalTokenSummaryDto(Guid TokenId, DateTimeOffset IssuedAt);
+internal sealed record IcalTokenSummaryDto(Guid TokenId, DateTimeOffset IssuedAt, string Kind);
 
 internal sealed record TaskCompletionResponseDto(Guid ItemId, DateOnly OccurrenceDate, bool IsCompleted);
 

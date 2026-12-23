@@ -90,6 +90,14 @@
       </div>
     }
 
+    <div class="mb-5 space-y-3">
+      @for (calendar of myCalendars(); track calendar.id) {
+        <div>
+          <app-calendar-subscribe [calendar]="calendar" />
+        </div>
+      }
+    </div>
+
     @if (viewMode() === 'month') {
       <app-month-grid
         [days]="days()"

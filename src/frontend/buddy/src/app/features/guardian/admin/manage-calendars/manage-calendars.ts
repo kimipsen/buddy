@@ -1,4 +1,5 @@
 import { DatePipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, linkedSignal, resource, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
@@ -6,6 +7,7 @@ import {
   CalendarRole,
   CalendarSummary,
   CalendarsService,
+  IcalFeedKind,
 } from '../../../../core/calendars.service';
 import { browserTimeZoneId, listTimeZoneIds } from '../../../../core/date-utils';
 import { GroupSummary, GroupsService } from '../../../../core/groups.service';
@@ -14,12 +16,29 @@ import { createAction } from '../../../../shared/action-state/action-state';
 import { IcalSubscribeLinks } from '../../../../shared/ical-subscribe-links/ical-subscribe-links';
 import { Card } from '../../../../shared/card/card';
 import { Icon } from '../../../../shared/icon/icon';
+import {
+  SegmentedControl,
+  SegmentedControlOption,
+} from '../../../../shared/segmented-control/segmented-control';
+import { TranslationService } from '../../../../core/i18n/translation.service';
 
 const ROLE_LABELS: Record<CalendarRole, string> = {
   Owner: 'admin.manageCalendars.roles.owner',
   Contributor: 'admin.manageCalendars.roles.contributor',
   Viewer: 'admin.manageCalendars.roles.viewer',
 };
+
+const ICAL_KIND_LABELS: Record<IcalFeedKind, string> = {
+  Everything: 'calendar.subscribe.kind.everything',
+  MineAndUnassigned: 'calendar.subscribe.kind.mineAndUnassigned',
+};
+
+const ICAL_KIND_DESCRIPTIONS: Record<IcalFeedKind, string> = {
+  Everything: 'calendar.subscribe.kindDescription.everything',
+  MineAndUnassigned: 'calendar.subscribe.kindDescription.mineAndUnassigned',
+};
+
+const DEFAULT_ICAL_KIND: IcalFeedKind = 'Everything';
 
 // Matches the backend's Calendar.DefaultIcon -- what a new calendar gets if this field is left as-is.
 const DEFAULT_ICON = '📅';
@@ -36,14 +55,17 @@ function resolveDefaultTimeZoneId(candidates: readonly string[]): string {
 
 @Component({
   selector: 'app-manage-calendars',
-  imports: [Icon, FormsModule, DatePipe, TranslatePipe, IcalSubscribeLinks, Card],
+  imports: [Icon, FormsModule, DatePipe, TranslatePipe, IcalSubscribeLinks, Card, SegmentedControl],
   templateUrl: './manage-calendars.html',
 })
 export class ManageCalendars {
   private readonly calendars = inject(CalendarsService);
   private readonly groupsService = inject(GroupsService);
+  private readonly translation = inject(TranslationService);
 
   protected readonly roleLabels = ROLE_LABELS;
+  protected readonly icalKindLabels = ICAL_KIND_LABELS;
+  protected readonly icalKindDescriptions = ICAL_KIND_DESCRIPTIONS;
   protected readonly timeZoneIds = listTimeZoneIds();
 
   protected readonly items = resource({
@@ -82,6 +104,18 @@ export class ManageCalendars {
     params: () => this.icalCalendarId() ?? undefined,
     loader: ({ params }) => this.calendars.listIcalTokens(params),
   });
+  // The kind the next link is created with. It falls back to Everything whenever the open panel
+  // closes or changes calendar, however that happens, so a previous choice never carries over.
+  protected readonly icalKind = linkedSignal<string | null, IcalFeedKind>({
+    source: () => this.icalCalendarId(),
+    computation: () => DEFAULT_ICAL_KIND,
+  });
+  protected readonly icalKindOptions = computed((): SegmentedControlOption<IcalFeedKind>[] =>
+    (Object.keys(ICAL_KIND_LABELS) as IcalFeedKind[]).map((value) => ({
+      value,
+      label: this.translation.translate(ICAL_KIND_LABELS[value]),
+    })),
+  );
   protected readonly icalCreating = createAction();
   protected readonly icalRevoking = createAction<string>();
   // The plaintext URL is only ever available right after creation -- once this panel closes or a
@@ -226,7 +260,7 @@ export class ManageCalendars {
     await this.icalCreating.run(
       true,
       async () => {
-        const issued = await this.calendars.createIcalToken(calendarId);
+        const issued = await this.calendars.createIcalToken(calendarId, this.icalKind());
         this.newIcalUrl.set(this.calendars.icalFeedUrl(issued.subscriptionPath));
         // The reload replaces whatever the last revoke reported.
         this.icalRevoking.clearError();
@@ -240,7 +274,16 @@ export class ManageCalendars {
     await this.icalRevoking.run(
       tokenId,
       async () => {
-        await this.calendars.revokeIcalToken(calendarId, tokenId);
+        try {
+          await this.calendars.revokeIcalToken(calendarId, tokenId);
+        } catch (error) {
+          // A 404 means the link is already gone (revoked elsewhere, or access was lost), so the
+          // list on screen is stale: reload it, then still report the failure.
+          if (error instanceof HttpErrorResponse && error.status === 404) {
+            this.icalTokens.reload();
+          }
+          throw error;
+        }
         this.icalTokens.reload();
       },
       'admin.manageCalendars.ical.revokeError',

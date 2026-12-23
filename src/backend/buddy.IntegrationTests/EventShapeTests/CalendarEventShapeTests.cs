@@ -65,8 +65,63 @@ public sealed class CalendarEventShapeTests
 
     [Fact]
     public void IcalTokenIssued() => EventShapeTestSupport.AssertMatchesGoldenFile(
-        new IcalTokenIssued(FixedCalendarId, FixedTokenId, "sha256-hash-of-token", FixedUserId, FixedInstant),
+        new IcalTokenIssued(FixedCalendarId, FixedTokenId, "sha256-hash-of-token", FixedUserId, IcalFeedKind.MineAndUnassigned, FixedInstant),
         "Calendars/IcalTokenIssued.json");
+
+    [Fact]
+    public void IcalTokenIssued_Everything() => EventShapeTestSupport.AssertMatchesGoldenFile(
+        new IcalTokenIssued(FixedCalendarId, FixedTokenId, "sha256-hash-of-token", FixedUserId, IcalFeedKind.Everything, FixedInstant),
+        "Calendars/IcalTokenIssued_Everything.json");
+
+    // Events written before Kind existed have no "Kind" property: they must read back as
+    // Everything (the enum's zero value), the behavior those tokens always had.
+    [Fact]
+    public void An_IcalTokenIssued_without_a_kind_reads_back_as_Everything() =>
+        EventShapeTestSupport.AssertGoldenFileReadsBackAs(
+            new IcalTokenIssued(FixedCalendarId, FixedTokenId, "sha256-hash-of-token", FixedUserId, IcalFeedKind.Everything, FixedInstant),
+            "Calendars/IcalTokenIssued_Legacy.json");
+
+    [Fact]
+    public void A_calendar_replayed_with_a_kind_less_token_event_keeps_an_Everything_token_with_its_creator()
+    {
+        var legacy = EventShapeTestSupport.ReadGoldenFile<IcalTokenIssued>("Calendars/IcalTokenIssued_Legacy.json");
+        var calendar = Calendar.Replay(
+        [
+            new CalendarCreatedForGroup(FixedCalendarId, FixedGroupId, "Team Calendar", Icon.New("star"), FixedTimeZone, FixedInstant),
+            legacy
+        ]);
+
+        var token = Assert.Single(calendar.Tokens).Value;
+        Assert.Equal(IcalFeedKind.Everything, token.Kind);
+        Assert.Equal(FixedUserId, token.IssuedBy);
+    }
+
+    [Fact]
+    public void RevocationsFor_returns_one_revocation_per_token_the_member_issued_whatever_its_kind()
+    {
+        var otherToken = new IcalTokenId(Guid.Parse("00000000-0000-0000-0000-000000000041"));
+        var thirdToken = new IcalTokenId(Guid.Parse("00000000-0000-0000-0000-000000000042"));
+        var calendar = Calendar.Replay(
+        [
+            new CalendarCreatedForGroup(FixedCalendarId, FixedGroupId, "Team Calendar", Icon.New("star"), FixedTimeZone, FixedInstant),
+            new IcalTokenIssued(FixedCalendarId, FixedTokenId, "h1", FixedUserId, IcalFeedKind.Everything, FixedInstant),
+            new IcalTokenIssued(FixedCalendarId, otherToken, "h2", FixedUserId, IcalFeedKind.MineAndUnassigned, FixedInstant),
+            new IcalTokenIssued(FixedCalendarId, thirdToken, "h3", OtherUserId, IcalFeedKind.Everything, FixedInstant)
+        ]);
+
+        var revocations = calendar.RevocationsFor(FixedUserId, OtherUserId, FixedInstant).ToList();
+
+        Assert.Equal(2, revocations.Count);
+        Assert.Contains(revocations, r => r.TokenId == FixedTokenId);
+        Assert.Contains(revocations, r => r.TokenId == otherToken);
+        Assert.All(revocations, r =>
+        {
+            Assert.Equal(FixedCalendarId, r.CalendarId);
+            Assert.Equal(OtherUserId, r.RevokedBy);
+            Assert.Equal(FixedInstant, r.OccurredAt);
+        });
+        Assert.Empty(calendar.RevocationsFor(new UserId(Guid.NewGuid()), OtherUserId, FixedInstant));
+    }
 
     [Fact]
     public void IcalTokenRevoked() => EventShapeTestSupport.AssertMatchesGoldenFile(

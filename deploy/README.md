@@ -409,6 +409,12 @@ task deploy
 Either way, run the checks in step 6 afterwards. Old images take disk space;
 remove ones you won't roll back to with `docker image rm buddy-api:<sha> ...`.
 
+> **Before rolling back across the calendar "mine + unassigned" release, revoke
+> every `MineAndUnassigned` calendar link.** Older code ignores a link's kind and
+> would serve the whole calendar on those URLs. Find them with
+> `task db:marten:streams SCHEMA=calendars`: look for `IcalTokenIssued` events
+> with `"Kind":"MineAndUnassigned"` and append an `IcalTokenRevoked` for each.
+>
 > **Warning: events don't roll back.** The API stores its data as Marten
 > event streams. Rolling back the code doesn't remove events the newer
 > version appended. If the release you're rolling back added new event types
@@ -441,6 +447,13 @@ To upgrade, read the release notes, take a backup (step 7), check out the tag
 run `task deploy:pull` (the published images) or `task deploy` (a build on
 the VM; the way for a fork without published images). Events don't roll back (step 8), so a release that adds
 event types is a one-way step unless you restore the backup.
+
+**Release note: calendar iCal links.** Every member with access to a calendar can
+now subscribe, and a link can be limited to "mine + unassigned" tasks. Owners no
+longer see other members' links in the list, and revoking an unknown link id is
+now `404` instead of `204`. Release the API and the frontend together: a stale
+browser tab (or cached PWA) creates a link without the new `kind` field and gets
+`415` or `400` until it reloads.
 
 ## 10. Moving from Azure
 

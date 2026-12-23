@@ -7822,6 +7822,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CreateIcalTokenRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -7832,6 +7848,20 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Bad Request. ErrorEnvelope code: \u0060invalid_idempotency_key\u0060, \u0060validation_error\u0060.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "x-error-codes": [
+              "invalid_idempotency_key",
+              "validation_error"
+            ]
           },
           "404": {
             "description": "Not Found"
@@ -7852,19 +7882,6 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
-          },
-          "400": {
-            "description": "Bad Request. ErrorEnvelope code: \u0060invalid_idempotency_key\u0060.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "x-error-codes": [
-              "invalid_idempotency_key"
-            ]
           },
           "409": {
             "description": "Conflict. ErrorEnvelope code: \u0060concurrency_conflict\u0060, \u0060idempotency_key_in_progress\u0060, \u0060idempotency_key_reused\u0060, \u0060idempotency_response_unavailable\u0060.",
@@ -29531,6 +29548,21 @@
           }
         }
       },
+      "CreateIcalTokenRequest": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/IcalFeedKind"
+              }
+            ]
+          }
+        }
+      },
       "CreateItemRequest": {
         "required": [
           "title",
@@ -31232,6 +31264,13 @@
         ],
         "type": "string"
       },
+      "IcalFeedKind": {
+        "enum": [
+          "Everything",
+          "MineAndUnassigned"
+        ],
+        "type": "string"
+      },
       "IcalTokenResponse": {
         "required": [
           "tokenId",
@@ -31255,7 +31294,8 @@
       "IcalTokenSummary": {
         "required": [
           "tokenId",
-          "issuedAt"
+          "issuedAt",
+          "kind"
         ],
         "type": "object",
         "properties": {
@@ -31266,6 +31306,9 @@
           "issuedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/IcalFeedKind"
           }
         }
       },

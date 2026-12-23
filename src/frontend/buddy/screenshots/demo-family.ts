@@ -488,6 +488,9 @@ export async function seedDemoFamily(): Promise<DemoFamily> {
       groupId: group.id,
       icon: '🎒',
     });
+    // Sara's own subscription to the family calendar limited to her tasks, so manage calendars
+    // shows a link with its "Mine + unassigned" kind label (docs/backend/analysis/calendar-ical-feed-mine-and-unassigned.md).
+    await api.post(`/calendars/${family.id}/ical-tokens`, { kind: 'MineAndUnassigned' });
 
     const event = (
       calendarId: string,

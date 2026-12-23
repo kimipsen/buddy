@@ -305,9 +305,11 @@ export function seedFamily(index: number): SeededFamily {
     seedChild(api, index, c, group.id, calendar.id, me.id),
   );
 
-  const calendarFeed = api.post<Feed>('/calendars/{calendarId}/ical-tokens', {
-    calendarId: calendar.id,
-  });
+  const calendarFeed = api.post<Feed>(
+    '/calendars/{calendarId}/ical-tokens',
+    { calendarId: calendar.id },
+    { kind: 'Everything' },
+  );
   const mealplanFeed = api.post<Feed>('/mealplans/children/{childId}/ical-tokens', {
     childId: children[0].id,
   });

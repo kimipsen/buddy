@@ -200,7 +200,9 @@
                     >
                       <span class="text-slate-600 dark:text-slate-300"
                         >{{ 'admin.manageCalendars.ical.issuedOn' | translate }}
-                        {{ token.issuedAt | date: 'mediumDate' }}</span
+                        {{ token.issuedAt | date: 'mediumDate' }}
+                        &middot; {{ 'calendar.subscribe.kindTokenLabel' | translate }}
+                        {{ icalKindLabels[token.kind] | translate }}</span
                       >
                       <button
                         type="button"
@@ -218,6 +220,23 @@
                   {{ 'admin.manageCalendars.ical.empty' | translate }}
                 </p>
               }
+
+              <div class="mt-3">
+                <span class="text-sm font-medium text-slate-700 dark:text-slate-300">{{
+                  'calendar.subscribe.kindLabel' | translate
+                }}</span>
+                <div class="mt-1">
+                  <app-segmented-control
+                    [options]="icalKindOptions()"
+                    [selected]="icalKind()"
+                    [ariaLabel]="'calendar.subscribe.kindLabel' | translate"
+                    (selectedChange)="icalKind.set($event)"
+                  />
+                </div>
+                <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {{ icalKindDescriptions[icalKind()] | translate }}
+                </p>
+              </div>
 
               @if (newIcalUrl(); as url) {
                 <div

@@ -214,7 +214,7 @@ export const admin = {
         'Generate a private link to subscribe to this calendar in an external calendar app (e.g. Google Calendar, Apple Calendar, Outlook).',
       loading: 'Loading links…',
       loadError: 'Unable to load subscription links.',
-      empty: 'No subscription links yet.',
+      empty: 'You have no subscription links of your own for this calendar yet.',
       issuedOn: 'Created',
       createButton: 'Generate new link',
       creating: 'Generating…',
