@@ -142,4 +142,17 @@ export const calendar = {
       createError: 'Unable to create this event. Check the details and try again.',
     },
   },
+  subscribe: {
+    kindLabel: 'What the link shows',
+    kindTokenLabel: 'Shows',
+    kind: {
+      everything: 'Everything',
+      mineAndUnassigned: 'Mine + unassigned',
+    },
+    kindDescription: {
+      everything: 'Every event and task in the calendar.',
+      mineAndUnassigned:
+        'All events, plus the tasks assigned to you and tasks nobody is assigned to.',
+    },
+  },
 };

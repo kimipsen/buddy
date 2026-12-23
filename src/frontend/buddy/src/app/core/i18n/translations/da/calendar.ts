@@ -142,4 +142,17 @@ export const calendar = {
       createError: 'Kunne ikke oprette denne begivenhed. Kontrollér oplysningerne, og prøv igen.',
     },
   },
+  subscribe: {
+    kindLabel: 'Hvad linket viser',
+    kindTokenLabel: 'Viser',
+    kind: {
+      everything: 'Alt',
+      mineAndUnassigned: 'Mine + ikke tildelt',
+    },
+    kindDescription: {
+      everything: 'Alle begivenheder og opgaver i kalenderen.',
+      mineAndUnassigned:
+        'Alle begivenheder samt de opgaver, der er tildelt dig, og opgaver uden en tildelt person.',
+    },
+  },
 };
