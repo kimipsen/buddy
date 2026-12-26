@@ -6,6 +6,16 @@
 
 ## Open
 
+### Subscribe in Manage calendars: run the e2e spec (2026-12-26)
+
+Issue #273. `e2e/calendar-ical-and-transfer.spec.ts` was typechecked and linted but not run, because the
+devcontainer stack (Postgres, Keycloak, Mailpit, API, frontend) was not reachable.
+
+- [ ] **Run `task test:e2e`** for `calendar-ical-and-transfer.spec.ts`: the new Viewer test, the
+      fragment-landing assertions (heading in viewport, focused, not under the sticky header) for the
+      Owner, Contributor and Viewer paths, the Revoke assertions and the one-link assertion on the
+      calendar page.
+
 ### Calendar iCal feed: mine + unassigned tokens (2026-12-23)
 
 Plan in [Calendar iCal feed: mine + unassigned](docs/backend/analysis/calendar-ical-feed-mine-and-unassigned.md)
