@@ -58,6 +58,16 @@ Shared family calendars with events and tasks.
 
 <img src="mobile/guardian-calendar.png" alt="Calendar on a phone" width="320">
 
+## New task or event
+
+The page for adding a task or an event to a calendar.
+
+![New task or event](guardian-calendar-new.png)
+
+<img src="tablet/guardian-calendar-new.png" alt="New task or event on a tablet" width="384">
+
+<img src="mobile/guardian-calendar-new.png" alt="New task or event on a phone" width="320">
+
 ## Task library
 
 Reusable routines broken into small, timed steps, and packing lists whose items can apply on some weekdays only. A child’s suggestions wait above the list for a guardian to approve.
