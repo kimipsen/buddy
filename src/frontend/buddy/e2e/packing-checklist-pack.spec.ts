@@ -1,5 +1,11 @@
 import { expect, test } from './support/auth-fixture';
-import { createCalendar, createChild, createGroup, uniqueName } from './support/guardian-data';
+import {
+  addCalendarItem,
+  createCalendar,
+  createChild,
+  createGroup,
+  uniqueName,
+} from './support/guardian-data';
 import { makeChildLoginUsable } from './support/keycloak-admin-client';
 
 // A packing list end to end (docs/backend/analysis/packing-checklists.md), against the real API,
@@ -67,20 +73,20 @@ test('a child packs today’s list from a weekday-aware packing list and earns o
   await expect(listRow.getByText('(2 items)')).toBeVisible();
 
   // Scheduled for today from the calendar; a packing list's time reads "Leave by".
-  await page.goto('/guardian/calendar');
-  await expect(page.getByRole('heading', { name: 'This week' })).toBeVisible();
-  const calendarSelect = page.locator('#itemCalendar');
-  await expect(calendarSelect).toContainText(calendarName);
-  await calendarSelect.selectOption({ label: calendarName });
-  await page.getByRole('radio', { name: 'Task', exact: true }).click();
-  await page.getByLabel('Assign to').selectOption({ label: childLabel });
-  await page.getByRole('button', { name: 'From template' }).click();
-  const picker = page.getByLabel('No template');
-  await picker.click();
-  await picker.fill(listName);
-  await page.getByRole('button', { name: new RegExp(`${listName}.*2 items`) }).click();
-  await expect(page.getByText('Leave by', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Add to calendar' }).click();
+  await addCalendarItem(page, {
+    calendarName,
+    kind: 'Task',
+    title: listName,
+    fillExtra: async (p) => {
+      await p.getByLabel('Assign to').selectOption({ label: childLabel });
+      await p.getByRole('button', { name: 'From template' }).click();
+      const picker = p.getByLabel('No template');
+      await picker.click();
+      await picker.fill(listName);
+      await p.getByRole('button', { name: new RegExp(`${listName}.*2 items`) }).click();
+      await expect(p.getByText('Leave by', { exact: true })).toBeVisible();
+    },
+  });
   await expect(page.getByText(listName).first()).toBeVisible();
 
   // The child sees only today's item, packs it, and the packed list earns one star.

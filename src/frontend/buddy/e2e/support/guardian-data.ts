@@ -147,3 +147,54 @@ export async function createCalendar(
 
   return name;
 }
+
+// Opens the create page the way a guardian does: from the calendar page's "New task or event"
+// button (the toolbar link on desktop, the floating + on a phone), never by typing the URL, so
+// every spec that creates an item also proves the entry point works. Returns once the form's
+// calendar select has the calendar's name, i.e. the page has loaded its calendar list.
+export async function openNewCalendarItemPage(page: Page, calendarName: string): Promise<void> {
+  await page.goto('/guardian/calendar');
+  await expect(page.getByRole('heading', { name: 'This week' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'New task or event' }).click();
+  await expect(page.getByRole('heading', { name: 'New task or event' })).toBeVisible();
+
+  // #itemCalendar has no accessible name of its own beyond the shared "Calendar" label text.
+  const calendarSelect = page.locator('#itemCalendar');
+  await expect(calendarSelect).toContainText(calendarName);
+  await calendarSelect.selectOption({ label: calendarName });
+}
+
+export interface AddCalendarItemOptions {
+  calendarName: string;
+  // The page defaults to a task; "Event" is only clicked when asked for.
+  kind?: 'Event' | 'Task';
+  title?: string;
+  // Runs after the title is filled and before Save, for the fields only some specs touch (repeat,
+  // weekdays, alarm chip, assignee, template picker, times, colour).
+  fillExtra?: (page: Page) => Promise<void>;
+}
+
+// Adds a calendar item through the real create page: the New button, the form with role-based
+// locators, then Save, which returns to the calendar page. Returns the title it used.
+export async function addCalendarItem(
+  page: Page,
+  options: AddCalendarItemOptions,
+): Promise<string> {
+  const title = options.title ?? uniqueName('E2E Item');
+
+  await openNewCalendarItemPage(page, options.calendarName);
+
+  if (options.kind) {
+    await page.getByRole('radio', { name: options.kind, exact: true }).click();
+  }
+  await page.getByLabel('Title').fill(title);
+  await options.fillExtra?.(page);
+
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+  // Save navigates back to the calendar page, which is where every caller keeps asserting.
+  await expect(page.getByRole('heading', { name: 'This week' })).toBeVisible();
+
+  return title;
+}
