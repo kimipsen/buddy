@@ -326,7 +326,6 @@ describe('ManageTasks', () => {
   }
 
   // A promise the test settles by hand, to hold an action in its busy state.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- used by the later hardening blocks (copy picker, subtasks, reorder)
   function deferred<T = void>() {
     let resolve!: (value: T) => void;
     let reject!: (reason?: unknown) => void;
@@ -1643,6 +1642,348 @@ describe('ManageTasks', () => {
           .querySelector('app-color-swatch-picker [role="radio"][aria-label="#6366f1"]')!
           .getAttribute('aria-checked'),
       ).toBe('true');
+    });
+  });
+
+  describe('subtasks (hardening)', () => {
+    async function setupExpanded(
+      templates: TaskTemplate[] = [template({ subtasks: [subtask()] })],
+      taskLibrary: Partial<TaskLibraryService> = {},
+    ) {
+      const result = await setup({ initialTemplates: templates, taskLibrary });
+      await settle(result.fixture);
+      const compiled = result.fixture.nativeElement as HTMLElement;
+      findButtonByText(compiled, 'Edit subtasks')!.click();
+      await settle(result.fixture);
+      return { ...result, compiled };
+    }
+
+    function addForm(compiled: HTMLElement): HTMLFormElement {
+      return subtaskTitleInput(compiled).closest('form')!;
+    }
+
+    function subtaskIconInput(compiled: HTMLElement): HTMLInputElement {
+      return compiled.querySelector('input[name="newSubtaskIcon"]')!;
+    }
+
+    function editTitleInput(compiled: HTMLElement, id: string): HTMLInputElement | null {
+      return compiled.querySelector(`input[name="editSubtaskTitle-${id}"]`);
+    }
+
+    function editIconInput(compiled: HTMLElement, id: string): HTMLInputElement {
+      return compiled.querySelector(`input[name="editSubtaskIcon-${id}"]`)!;
+    }
+
+    function buttonsByText(compiled: HTMLElement, text: string): HTMLButtonElement[] {
+      return Array.from(compiled.querySelectorAll<HTMLButtonElement>('button')).filter(
+        (button) => button.textContent?.trim() === text,
+      );
+    }
+
+    describe('adding a subtask', () => {
+      it('submits the trimmed title and icon', async () => {
+        const { fixture, compiled, taskLibrary } = await setupExpanded([
+          template({ id: 'template-1' }),
+        ]);
+
+        setInputValue(subtaskTitleInput(compiled), '  Floss  ');
+        setInputValue(subtaskIconInput(compiled), ' 🧵 ');
+        fixture.detectChanges();
+        findButtonByText(compiled, 'Add subtask')!.click();
+        await settle(fixture);
+
+        expect(taskLibrary.addSubtask).toHaveBeenCalledExactlyOnceWith(
+          'template-1',
+          'Floss',
+          '🧵',
+          5,
+          null,
+          [],
+        );
+      });
+
+      it('does not add a whitespace-only title', async () => {
+        const { fixture, compiled, taskLibrary } = await setupExpanded([template()]);
+
+        setInputValue(subtaskTitleInput(compiled), '   ');
+        fixture.detectChanges();
+        addForm(compiled).dispatchEvent(new Event('submit'));
+        await settle(fixture);
+
+        expect(taskLibrary.addSubtask).not.toHaveBeenCalled();
+      });
+
+      it.each([0, -1])('does not add a routine step with a duration of %i', async (duration) => {
+        const tpl = template({ id: 'template-1' });
+        const { fixture, compiled, taskLibrary } = await setupExpanded([tpl]);
+
+        setInputValue(subtaskTitleInput(compiled), 'Floss');
+        internals(fixture).newSubtaskDuration.set(duration);
+        fixture.detectChanges();
+        expect(findButtonByText(compiled, 'Add subtask')!.disabled).toBe(true);
+
+        // The disabled button blocks a click, so reach the guard through the handler and the form.
+        await internals(fixture).addSubtask(tpl);
+        addForm(compiled).dispatchEvent(new Event('submit'));
+        await settle(fixture);
+
+        expect(taskLibrary.addSubtask).not.toHaveBeenCalled();
+      });
+
+      it('adds a packing-list item with a duration of 0 whatever the duration holds', async () => {
+        const { fixture, compiled, taskLibrary } = await setupExpanded([checklist()]);
+
+        internals(fixture).newSubtaskDuration.set(7);
+        setInputValue(subtaskTitleInput(compiled), 'Water bottle');
+        fixture.detectChanges();
+        findButtonByText(compiled, 'Add item')!.click();
+        await settle(fixture);
+
+        expect(taskLibrary.addSubtask).toHaveBeenCalledExactlyOnceWith(
+          'bag-1',
+          'Water bottle',
+          null,
+          0,
+          null,
+          [],
+        );
+      });
+
+      it('disables its own add button while the add is pending', async () => {
+        const pending = deferred<TaskTemplate>();
+        const { fixture, compiled } = await setupExpanded([template({ id: 'template-1' })], {
+          addSubtask: vi.fn(() => pending.promise),
+        });
+
+        setInputValue(subtaskTitleInput(compiled), 'Floss');
+        fixture.detectChanges();
+        expect(findButtonByText(compiled, 'Add subtask')!.disabled).toBe(false);
+        findButtonByText(compiled, 'Add subtask')!.click();
+        await settle(fixture);
+
+        expect(findButtonByText(compiled, 'Add subtask')!.disabled).toBe(true);
+
+        pending.resolve(template({ id: 'template-1' }));
+        await settle(fixture);
+      });
+
+      it('resets the title, icon and duration after a successful add', async () => {
+        const { fixture, compiled } = await setupExpanded([template({ id: 'template-1' })]);
+
+        setInputValue(subtaskTitleInput(compiled), 'Floss');
+        setInputValue(subtaskIconInput(compiled), '🧵');
+        setInputValue(subtaskDurationInput(compiled), '12');
+        fixture.detectChanges();
+        expect(subtaskDurationInput(compiled).value).toBe('12');
+        findButtonByText(compiled, 'Add subtask')!.click();
+        await settle(fixture);
+
+        expect(subtaskTitleInput(compiled).value).toBe('');
+        expect(subtaskIconInput(compiled).value).toBe('');
+        expect(subtaskDurationInput(compiled).value).toBe('5');
+      });
+    });
+
+    describe('editing a subtask', () => {
+      async function startEdit(
+        templates?: TaskTemplate[],
+        taskLibrary?: Partial<TaskLibraryService>,
+      ) {
+        const result = await setupExpanded(templates, taskLibrary);
+        findButtonByText(result.compiled, 'Edit')!.click();
+        await settle(result.fixture);
+        return result;
+      }
+
+      it('saves the trimmed title and icon', async () => {
+        const { fixture, compiled, taskLibrary } = await startEdit();
+
+        setInputValue(editTitleInput(compiled, 'subtask-1')!, '  Brush well  ');
+        setInputValue(editIconInput(compiled, 'subtask-1'), ' 🧼 ');
+        fixture.detectChanges();
+        findButtonByText(compiled, 'Save')!.click();
+        await settle(fixture);
+
+        expect(taskLibrary.updateSubtask).toHaveBeenCalledExactlyOnceWith(
+          'template-1',
+          'subtask-1',
+          'Brush well',
+          '🧼',
+          5,
+          [],
+        );
+        expect(editTitleInput(compiled, 'subtask-1')).toBeNull();
+      });
+
+      it('saves a cleared icon as null', async () => {
+        const { fixture, compiled, taskLibrary } = await startEdit();
+
+        setInputValue(editIconInput(compiled, 'subtask-1'), '  ');
+        fixture.detectChanges();
+        findButtonByText(compiled, 'Save')!.click();
+        await settle(fixture);
+
+        expect(taskLibrary.updateSubtask).toHaveBeenCalledExactlyOnceWith(
+          'template-1',
+          'subtask-1',
+          'Brush teeth',
+          null,
+          5,
+          [],
+        );
+      });
+
+      it('does not save a blank title', async () => {
+        const tpl = template({ subtasks: [subtask()] });
+        const { fixture, compiled, taskLibrary } = await startEdit([tpl]);
+
+        setInputValue(editTitleInput(compiled, 'subtask-1')!, '   ');
+        fixture.detectChanges();
+        expect(findButtonByText(compiled, 'Save')!.disabled).toBe(true);
+        await internals(fixture).saveSubtask(tpl, 'subtask-1');
+        await settle(fixture);
+
+        expect(taskLibrary.updateSubtask).not.toHaveBeenCalled();
+        expect(editTitleInput(compiled, 'subtask-1')).not.toBeNull();
+      });
+
+      it.each([0, -1])('does not save a routine step with a duration of %i', async (duration) => {
+        const { fixture, compiled, taskLibrary } = await startEdit();
+
+        internals(fixture).editSubtaskDuration.set(duration);
+        fixture.detectChanges();
+        // Unlike the add button, Save is not disabled on the duration, so the click reaches the guard.
+        expect(findButtonByText(compiled, 'Save')!.disabled).toBe(false);
+        findButtonByText(compiled, 'Save')!.click();
+        await settle(fixture);
+
+        expect(taskLibrary.updateSubtask).not.toHaveBeenCalled();
+        expect(editTitleInput(compiled, 'subtask-1')).not.toBeNull();
+      });
+
+      it('saves a packing-list item with a duration of 0 and its weekdays', async () => {
+        const { fixture, compiled, taskLibrary } = await setupExpanded([checklist()]);
+        buttonsByText(compiled, 'Edit')[1].click();
+        await settle(fixture);
+
+        internals(fixture).editSubtaskDuration.set(9);
+        fixture.detectChanges();
+        findButtonByText(compiled, 'Save')!.click();
+        await settle(fixture);
+
+        expect(taskLibrary.updateSubtask).toHaveBeenCalledExactlyOnceWith(
+          'bag-1',
+          'item-2',
+          'Gym clothes',
+          null,
+          0,
+          ['Tuesday', 'Thursday'],
+        );
+      });
+
+      it('disables its own save button while the save is pending', async () => {
+        const pending = deferred<TaskTemplate>();
+        const { fixture, compiled } = await startEdit(undefined, {
+          updateSubtask: vi.fn(() => pending.promise),
+        });
+
+        expect(findButtonByText(compiled, 'Save')!.disabled).toBe(false);
+        findButtonByText(compiled, 'Save')!.click();
+        await settle(fixture);
+
+        expect(findButtonByText(compiled, 'Save')!.disabled).toBe(true);
+
+        pending.resolve(template({ subtasks: [subtask()] }));
+        await settle(fixture);
+      });
+
+      it('shows a translated error when saving fails and keeps the edit open', async () => {
+        const { fixture, compiled } = await startEdit(undefined, {
+          updateSubtask: vi.fn(async () => Promise.reject(new Error('boom'))),
+        });
+
+        findButtonByText(compiled, 'Save')!.click();
+        await settle(fixture);
+
+        expect(compiled.textContent).toContain('Unable to update this subtask.');
+        expect(editTitleInput(compiled, 'subtask-1')).not.toBeNull();
+      });
+    });
+
+    describe('removing a subtask', () => {
+      const two = [
+        template({
+          subtasks: [
+            subtask({ id: 'subtask-1', title: 'First' }),
+            subtask({ id: 'subtask-2', title: 'Second' }),
+          ],
+        }),
+      ];
+
+      it('shows a translated error when removing fails', async () => {
+        const { fixture, compiled } = await setupExpanded(undefined, {
+          removeSubtask: vi.fn(async () => Promise.reject(new Error('boom'))),
+        });
+
+        findButtonByText(compiled, 'Remove')!.click();
+        await settle(fixture);
+
+        expect(compiled.textContent).toContain('Unable to remove this subtask.');
+        expect(compiled.textContent).toContain('Brush teeth');
+      });
+
+      it('disables only the row being removed while the removal is pending', async () => {
+        const pending = deferred();
+        const { fixture, compiled } = await setupExpanded(two, {
+          removeSubtask: vi.fn(() => pending.promise),
+        });
+
+        buttonsByText(compiled, 'Remove')[0].click();
+        await settle(fixture);
+
+        const removes = buttonsByText(compiled, 'Remove');
+        expect(removes[0].disabled).toBe(true);
+        expect(removes[1].disabled).toBe(false);
+
+        pending.resolve();
+        await settle(fixture);
+      });
+    });
+
+    describe('collapse and re-expand', () => {
+      it('clears the error, the subtask edit and the new-subtask form', async () => {
+        const { fixture, compiled } = await setupExpanded(
+          [
+            template({
+              subtasks: [
+                subtask({ id: 'subtask-1', title: 'First' }),
+                subtask({ id: 'subtask-2', title: 'Second' }),
+              ],
+            }),
+          ],
+          { removeSubtask: vi.fn(async () => Promise.reject(new Error('boom'))) },
+        );
+
+        // Edit the second row, then fail to remove the first: the error and the edit coexist.
+        buttonsByText(compiled, 'Edit')[1].click();
+        await settle(fixture);
+        buttonsByText(compiled, 'Remove')[0].click();
+        await settle(fixture);
+        setInputValue(subtaskDurationInput(compiled), '12');
+        fixture.detectChanges();
+        expect(compiled.textContent).toContain('Unable to remove this subtask.');
+        expect(editTitleInput(compiled, 'subtask-2')).not.toBeNull();
+        expect(subtaskDurationInput(compiled).value).toBe('12');
+
+        findButtonByText(compiled, 'Hide subtasks')!.click();
+        await settle(fixture);
+        findButtonByText(compiled, 'Edit subtasks')!.click();
+        await settle(fixture);
+
+        expect(compiled.textContent).not.toContain('Unable to remove this subtask.');
+        expect(editTitleInput(compiled, 'subtask-2')).toBeNull();
+        expect(subtaskDurationInput(compiled).value).toBe('5');
+      });
     });
   });
 });
