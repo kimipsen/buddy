@@ -321,7 +321,6 @@ describe('ManageTasks', () => {
     newTemplateColor: WritableSignal<string>;
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- used by the later hardening blocks (copy picker, subtasks, reorder)
   function internals(fixture: ComponentFixture<ManageTasks>): ManageTasksInternals {
     return fixture.componentInstance as unknown as ManageTasksInternals;
   }
@@ -1466,6 +1465,184 @@ describe('ManageTasks', () => {
         vi.mocked(taskLibrary.listTaskTemplates!).mock.calls.filter(([id]) => id === 'child-1'),
       ).toHaveLength(2);
       expect(findButtonByText(compiled, 'Hide subtasks')).toBeUndefined();
+    });
+  });
+
+  describe('template editing', () => {
+    function swatch(compiled: HTMLElement, color: string): HTMLElement {
+      return compiled.querySelector<HTMLElement>(
+        `app-color-swatch-picker [role="radio"][aria-label="${color}"]`,
+      )!;
+    }
+
+    function editNameInput(compiled: HTMLElement): HTMLInputElement | null {
+      return compiled.querySelector<HTMLInputElement>('input[name="editTemplateName"]');
+    }
+
+    function editIconInput(compiled: HTMLElement): HTMLInputElement {
+      return compiled.querySelector<HTMLInputElement>('input[name="editTemplateIcon"]')!;
+    }
+
+    function submitEditForm(compiled: HTMLElement): void {
+      editNameInput(compiled)!.closest('form')!.dispatchEvent(new Event('submit'));
+    }
+
+    async function startEditing(fixture: ComponentFixture<ManageTasks>): Promise<HTMLElement> {
+      const compiled = fixture.nativeElement as HTMLElement;
+      findButtonByText(compiled, 'Rename')!.click();
+      await settle(fixture);
+      return compiled;
+    }
+
+    it('drops the edit form of one template when another template is toggled', async () => {
+      const { fixture } = await setup({
+        initialTemplates: [
+          template({ id: 'template-a', name: 'Alpha routine' }),
+          template({ id: 'template-b', name: 'Beta routine' }),
+        ],
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+      findButtonByText(compiled, 'Rename')!.click();
+      await settle(fixture);
+      expect(editNameInput(compiled)).not.toBeNull();
+
+      const betaToggle = Array.from(compiled.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('Beta routine'),
+      )!;
+      betaToggle.click();
+      await settle(fixture);
+
+      expect(editNameInput(compiled)).toBeNull();
+      expect(compiled.textContent).toContain('Alpha routine');
+    });
+
+    it('opens the edit form with the template name, icon and a non-default colour', async () => {
+      const { fixture } = await setup({
+        initialTemplates: [template({ name: 'Get ready', icon: '🎒', color: '#0ea5e9' })],
+      });
+      await settle(fixture);
+
+      const compiled = await startEditing(fixture);
+
+      expect(editNameInput(compiled)!.value).toBe('Get ready');
+      expect(editIconInput(compiled).value).toBe('🎒');
+      expect(swatch(compiled, '#0ea5e9').getAttribute('aria-checked')).toBe('true');
+      expect(swatch(compiled, '#6366f1').getAttribute('aria-checked')).toBe('false');
+    });
+
+    it('clears a failed-save error when the edit is cancelled and started again', async () => {
+      const { fixture } = await setup({
+        initialTemplates: [template({ name: 'Get ready' })],
+        taskLibrary: { updateTaskTemplate: vi.fn(async () => Promise.reject(new Error('boom'))) },
+      });
+      await settle(fixture);
+      const compiled = await startEditing(fixture);
+      submitEditForm(compiled);
+      await settle(fixture);
+      expect(compiled.textContent).toContain('Unable to update this task template.');
+
+      findButtonByText(compiled, 'Cancel')!.click();
+      await settle(fixture);
+      findButtonByText(compiled, 'Rename')!.click();
+      await settle(fixture);
+
+      expect(editNameInput(compiled)).not.toBeNull();
+      expect(compiled.textContent).not.toContain('Unable to update this task template.');
+    });
+
+    it('saves the trimmed name, icon and colour', async () => {
+      const { fixture, taskLibrary } = await setup({
+        initialTemplates: [template({ id: 'template-1' })],
+      });
+      await settle(fixture);
+      const compiled = await startEditing(fixture);
+
+      setInputValue(editNameInput(compiled)!, '  Morning routine  ');
+      setInputValue(editIconInput(compiled), ' 🌙 ');
+      internals(fixture).editTemplateColor.set(' #0ea5e9 ');
+      fixture.detectChanges();
+      submitEditForm(compiled);
+      await settle(fixture);
+
+      expect(taskLibrary.updateTaskTemplate).toHaveBeenCalledExactlyOnceWith('template-1', {
+        name: 'Morning routine',
+        icon: '🌙',
+        color: '#0ea5e9',
+      });
+    });
+
+    it('does not save a blank name', async () => {
+      const { fixture, taskLibrary } = await setup({ initialTemplates: [template()] });
+      await settle(fixture);
+      const compiled = await startEditing(fixture);
+
+      setInputValue(editNameInput(compiled)!, '   ');
+      fixture.detectChanges();
+      submitEditForm(compiled);
+      await settle(fixture);
+
+      expect(taskLibrary.updateTaskTemplate).not.toHaveBeenCalled();
+      expect(editNameInput(compiled)).not.toBeNull();
+    });
+
+    it('does not save a blank icon', async () => {
+      const { fixture, taskLibrary } = await setup({ initialTemplates: [template()] });
+      await settle(fixture);
+      const compiled = await startEditing(fixture);
+
+      setInputValue(editIconInput(compiled), '   ');
+      fixture.detectChanges();
+      submitEditForm(compiled);
+      await settle(fixture);
+
+      expect(taskLibrary.updateTaskTemplate).not.toHaveBeenCalled();
+      expect(editNameInput(compiled)).not.toBeNull();
+    });
+  });
+
+  describe('creating a template: colour and reset', () => {
+    it('submits the trimmed colour', async () => {
+      const { fixture, taskLibrary } = await setup();
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      setInputValue(templateNameInput(compiled), 'Bedtime');
+      internals(fixture).newTemplateColor.set(' #0ea5e9 ');
+      fixture.detectChanges();
+      compiled.querySelector('form')!.dispatchEvent(new Event('submit'));
+      await settle(fixture);
+
+      expect(taskLibrary.createTaskTemplate).toHaveBeenCalledWith(
+        'child-1',
+        expect.objectContaining({ color: '#0ea5e9' }),
+      );
+    });
+
+    it('resets the icon and colour to their defaults after a create', async () => {
+      const { fixture } = await setup();
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(templateIconInput(compiled).value).toBe('📋');
+
+      setInputValue(templateNameInput(compiled), 'Bedtime');
+      setInputValue(templateIconInput(compiled), '🌙');
+      compiled
+        .querySelector<HTMLButtonElement>(
+          'app-color-swatch-picker [role="radio"][aria-label="#0ea5e9"]',
+        )!
+        .click();
+      fixture.detectChanges();
+      compiled.querySelector('form')!.dispatchEvent(new Event('submit'));
+      await settle(fixture);
+
+      expect(templateIconInput(compiled).value).toBe('📋');
+      expect(internals(fixture).newTemplateColor()).toBe('#6366f1');
+      expect(
+        compiled
+          .querySelector('app-color-swatch-picker [role="radio"][aria-label="#6366f1"]')!
+          .getAttribute('aria-checked'),
+      ).toBe('true');
     });
   });
 });
