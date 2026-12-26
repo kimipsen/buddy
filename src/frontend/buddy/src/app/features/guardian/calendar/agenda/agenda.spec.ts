@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -119,6 +119,8 @@ describe('CalendarAgenda', () => {
     guardians?: Partial<GuardiansService>;
     taskLibrary?: Partial<TaskLibraryService>;
     templates?: TaskTemplate[];
+    // Navigated to before the component is created, so it starts from these query params.
+    url?: string;
   }
 
   async function setup(stubs: Stubs = {}) {
@@ -175,6 +177,10 @@ describe('CalendarAgenda', () => {
         { provide: TaskLibraryService, useValue: taskLibraryStub },
       ],
     }).compileComponents();
+
+    if (stubs.url) {
+      await TestBed.inject(Router).navigateByUrl(stubs.url);
+    }
 
     const fixture = TestBed.createComponent(CalendarAgenda);
 
@@ -2506,6 +2512,134 @@ describe('CalendarAgenda', () => {
   });
 
   // ----- Views, navigation, calendars and members (W2 of #96) -----
+
+  describe('view and period in the URL', () => {
+    function urlParams(): { view: string | null; date: string | null } {
+      const params = TestBed.inject(Router).parseUrl(TestBed.inject(Router).url).queryParams;
+      return { view: params['view'] ?? null, date: params['date'] ?? null };
+    }
+
+    it('starts from a bare URL on the week view and today, and writes both to the URL', async () => {
+      freezeToday(2026, 10, 13);
+      const { fixture, calendars } = await setup();
+      await settle(fixture);
+
+      expect(viewTitle(fixture.nativeElement as HTMLElement)).toBe('This week');
+      expect(calendars.listOccurrencesInRange).toHaveBeenLastCalledWith(
+        '2026-11-13',
+        '2026-11-19',
+        true,
+      );
+      expect(urlParams()).toEqual({ view: 'week', date: '2026-11-13' });
+    });
+
+    it('starts from a valid view and date in the URL', async () => {
+      freezeToday(2026, 10, 13);
+      const { fixture, calendars } = await setup({ url: '/?view=workweek&date=2026-03-04' });
+      await settle(fixture);
+
+      expect(calendars.listOccurrencesInRange).toHaveBeenLastCalledWith(
+        '2026-03-02',
+        '2026-03-06',
+        true,
+      );
+      expect(urlParams()).toEqual({ view: 'workweek', date: '2026-03-04' });
+    });
+
+    it('falls back to the week view for an invalid view and keeps a valid date', async () => {
+      freezeToday(2026, 10, 13);
+      const { fixture, calendars } = await setup({ url: '/?view=year&date=2026-03-04' });
+      await settle(fixture);
+
+      expect(calendars.listOccurrencesInRange).toHaveBeenLastCalledWith(
+        '2026-03-04',
+        '2026-03-10',
+        true,
+      );
+      expect(urlParams()).toEqual({ view: 'week', date: '2026-03-04' });
+    });
+
+    it('falls back to today for an invalid date (2026-02-31) and keeps a valid view', async () => {
+      freezeToday(2026, 10, 13);
+      const { fixture, calendars } = await setup({ url: '/?view=day&date=2026-02-31' });
+      await settle(fixture);
+
+      expect(calendars.listOccurrencesInRange).toHaveBeenLastCalledWith(
+        '2026-11-13',
+        '2026-11-13',
+        true,
+      );
+      expect(urlParams()).toEqual({ view: 'day', date: '2026-11-13' });
+    });
+
+    it('writes the URL on a view change, Today, previous, next and a month day drill-in', async () => {
+      freezeToday(2026, 10, 13);
+      const { fixture } = await setup();
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      findButtonByText(compiled, 'Next week')!.click();
+      await settle(fixture);
+      expect(urlParams()).toEqual({ view: 'week', date: '2026-11-20' });
+
+      findButtonByText(compiled, 'Previous week')!.click();
+      findButtonByText(compiled, 'Previous week')!.click();
+      await settle(fixture);
+      expect(urlParams()).toEqual({ view: 'week', date: '2026-11-06' });
+
+      findButtonByText(compiled, 'Today')!.click();
+      await settle(fixture);
+      expect(urlParams()).toEqual({ view: 'week', date: '2026-11-13' });
+
+      findButtonByText(compiled, 'Work week')!.click();
+      await settle(fixture);
+      expect(urlParams()).toEqual({ view: 'workweek', date: '2026-11-13' });
+
+      findButtonByText(compiled, 'Month')!.click();
+      await settle(fixture);
+      expect(urlParams()).toEqual({ view: 'month', date: '2026-11-13' });
+
+      monthCell(compiled, '20')!.click();
+      await settle(fixture);
+      expect(urlParams()).toEqual({ view: 'day', date: '2026-11-20' });
+    });
+
+    it('replaces the history entry instead of adding one per change', async () => {
+      freezeToday(2026, 10, 13);
+      const { fixture } = await setup();
+      await settle(fixture);
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
+
+      findButtonByText(fixture.nativeElement as HTMLElement, 'Next week')!.click();
+      await settle(fixture);
+
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(navigate.mock.calls[0][1]).toMatchObject({
+        replaceUrl: true,
+        queryParams: { view: 'week', date: '2026-11-20' },
+      });
+    });
+
+    it('does not navigate again when the URL already holds the state, and does not loop', async () => {
+      freezeToday(2026, 10, 13);
+      const { fixture } = await setup({ url: '/?view=week&date=2026-11-13' });
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate');
+      await settle(fixture);
+
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('does not follow later URL changes', async () => {
+      freezeToday(2026, 10, 13);
+      const { fixture } = await setup();
+      await settle(fixture);
+
+      await TestBed.inject(Router).navigateByUrl('/?view=month&date=2026-01-05');
+      await settle(fixture);
+
+      expect(viewTitle(fixture.nativeElement as HTMLElement)).toBe('This week');
+    });
+  });
 
   describe('view titles and navigation', () => {
     function viewSwitches(compiled: HTMLElement): string[] {

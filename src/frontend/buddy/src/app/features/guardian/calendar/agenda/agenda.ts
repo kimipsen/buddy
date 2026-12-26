@@ -1,6 +1,15 @@
-import { Component, computed, effect, inject, linkedSignal, resource, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  linkedSignal,
+  resource,
+  signal,
+  untracked,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { FeaturesService } from '../../../../core/features.service';
 import { firstAndLast } from '../../../../core/array-utils';
@@ -57,6 +66,14 @@ import { Stepper } from '../../../../shared/stepper/stepper';
 import { TimeSelect } from '../../../../shared/time-select/time-select';
 import { Toggle } from '../../../../shared/toggle/toggle';
 import { MonthGrid } from './month-grid/month-grid';
+import {
+  calendarViewParams,
+  DAYS_AHEAD,
+  parseCalendarView,
+  ViewMode,
+  VIEW_MODES,
+  WORKWEEK_DAYS,
+} from '../calendar-period';
 import { TaskPicker } from '../../task-library/task-picker/task-picker';
 import { Card } from '../../../../shared/card/card';
 import { AlarmPicker, keepAlarmPresets, sameAlarms } from './alarm-picker/alarm-picker';
@@ -65,7 +82,6 @@ import { IconPicker } from '../../../../shared/icon-picker/icon-picker';
 
 export type NewTaskSource = 'manual' | 'template';
 
-const DAYS_AHEAD = 7;
 const EVENT_KIND = 'Event' satisfies CalendarItemKind;
 const TASK_KIND = 'Task' satisfies CalendarItemKind;
 // The same tiers CalendarAuthorization.CheckContribute accepts.
@@ -79,7 +95,7 @@ export interface AgendaDay {
   isCurrentMonth?: boolean;
 }
 
-export type ViewMode = 'day' | 'workweek' | 'week' | 'month';
+export type { ViewMode };
 
 // The create form's Repeat choice: 'none' posts no recurrence rule at all.
 export type RepeatChoice = RecurrenceFrequency | 'none';
@@ -136,8 +152,6 @@ interface LoadedWeek {
 }
 
 const NOTHING_LOADED: LoadedWeek = { myCalendars: [], occurrences: [] };
-
-const WORKWEEK_DAYS = 5;
 
 function labeledDay(isoDate: string, locale: string): AgendaDay {
   return {
@@ -234,9 +248,17 @@ export class CalendarAgenda {
     { value: TASK_KIND, label: this.translation.translate('calendar.agenda.form.kind.task') },
   ]);
 
-  protected readonly anchorDate = signal(todayIsoDate());
-  protected readonly viewMode = signal<ViewMode>('week');
-  protected readonly viewModes: readonly ViewMode[] = ['day', 'workweek', 'week', 'month'];
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+
+  // The view and period are read from the URL once, here. After that the signals are the source of
+  // truth and are only written back to the URL (see the effect in the constructor); later URL
+  // changes are deliberately not subscribed to.
+  private readonly initialView = parseCalendarView(this.route.snapshot.queryParamMap);
+
+  protected readonly anchorDate = signal(this.initialView.date);
+  protected readonly viewMode = signal<ViewMode>(this.initialView.view);
+  protected readonly viewModes: readonly ViewMode[] = VIEW_MODES;
 
   // The rendered day list for Day/Work week/Week, and the full month grid (including
   // leading/trailing days from adjacent months) for Month -- also the sole source of the fetch
@@ -539,6 +561,29 @@ export class CalendarAgenda {
   });
 
   constructor() {
+    effect(() => {
+      // Mirrors the view and period into the URL so the create page can return to them and the
+      // view is bookmarkable. replaceUrl keeps browser Back free of every Next click. Only the two
+      // signals are dependencies; the URL read and the navigation are untracked, and the write is
+      // skipped when the URL already holds these values, so this cannot loop.
+      const view = this.viewMode();
+      const date = this.anchorDate();
+
+      untracked(() => {
+        const current = this.route.snapshot.queryParamMap;
+
+        if (current.get('view') === view && current.get('date') === date) {
+          return;
+        }
+
+        void this.router.navigate([], {
+          relativeTo: this.route,
+          queryParams: calendarViewParams(view, date),
+          replaceUrl: true,
+        });
+      });
+    });
+
     effect(() => {
       // The assignable set is per-calendar (group membership differs by calendar), so a previous
       // selection may no longer be valid once the calendar changes -- clear it here rather than
