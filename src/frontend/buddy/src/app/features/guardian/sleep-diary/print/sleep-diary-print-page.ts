@@ -37,10 +37,13 @@ export class SleepDiaryPrintPage {
   private readonly translation = inject(TranslationService);
   private readonly pageStyle = injectPrintPageStyle('sleep-diary-print');
 
+  // Stryker disable next-line StringLiteral: the route always has a childId, so the fallback is never used
   protected readonly childId = this.route.snapshot.paramMap.get('childId') ?? '';
 
   // A query parameter that isn't a real date falls back to the history's default window.
+  // Stryker disable next-line StringLiteral: any fallback that isn't a date gives the default window
   private readonly initialTo = this.route.snapshot.queryParamMap.get('to') ?? '';
+  // Stryker disable next-line StringLiteral: any fallback that isn't a date gives the default window
   private readonly initialFrom = this.route.snapshot.queryParamMap.get('from') ?? '';
   protected readonly to = signal(isIsoDate(this.initialTo) ? this.initialTo : todayIsoDate());
   protected readonly from = signal(
@@ -54,6 +57,7 @@ export class SleepDiaryPrintPage {
       const period = this.period();
       return period.kind === 'valid' ? { from: period.from, to: period.to } : undefined;
     },
+    // Stryker disable next-line ObjectLiteral,ConditionalExpression: the period only recomputes when from or to changed, so a valid request is always a new one
     { equal: (a, b) => a?.from === b?.from && a?.to === b?.to },
   );
 
@@ -90,6 +94,7 @@ export class SleepDiaryPrintPage {
   // The valid period, all three reads settled, and the child and the diary there.
   protected readonly ready = computed(
     () =>
+      // Stryker disable next-line ConditionalExpression,LogicalOperator: hasValue() is already false while the child or the diary is loading or idle
       this.request() !== undefined &&
       !this.child.isLoading() &&
       !this.diary.isLoading() &&
@@ -98,6 +103,7 @@ export class SleepDiaryPrintPage {
       this.diary.hasValue(),
   );
   protected readonly failed = computed(
+    // Stryker disable next-line ConditionalExpression: without a request nothing loads, so there is no error either
     () => this.request() !== undefined && (!!this.child.error() || !!this.diary.error()),
   );
 
@@ -117,6 +123,7 @@ export class SleepDiaryPrintPage {
 
   protected readonly childName = computed(() => {
     const name = this.child.hasValue() ? this.child.value().name : null;
+    // Stryker disable next-line StringLiteral: the name only renders once the child has loaded
     return name ? `${name.givenName} ${name.familyName}` : '';
   });
 

@@ -57,6 +57,7 @@ export class SleepShareLinks {
     source: this.childId,
     computation: () => null,
   });
+  // Stryker disable next-line BooleanLiteral: create() resets it before the new link, and with it the Copy button, is shown
   protected readonly copied = linkedSignal({ source: this.childId, computation: () => false });
 
   protected async create(): Promise<void> {
