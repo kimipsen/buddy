@@ -5,7 +5,8 @@ Status: Implemented (issue #256). An iCal token on a calendar now has a **kind**
 `CreateIcalToken`, `ListIcalTokens`, `RevokeIcalToken` and the anonymous `GetIcalFeed` in
 `Features/Calendars` changed; `IcalFeedFilter` applies the kind; `RemoveMember` and the account
 eraser revoke a user's tokens; the owner's panel in manage calendars has a kind picker and the
-guardian calendar has a **Subscribe** action for every viewable calendar.
+Manage calendars has a **Subscribe** panel for every viewable calendar, whatever the role (issue #273
+moved it there from the calendar page, which now links to it).
 
 ## Context
 
@@ -38,7 +39,8 @@ later.
 8. A **Mine + unassigned** feed returns `404` when its creator no longer has view access, even if the
    token was not revoked (a group membership change has no calendar hook).
 9. Manage calendars (owners) gets a kind picker, **Everything** preselected, and a kind label per
-   token; the guardian calendar gets a **Subscribe** action per viewable calendar. en and da strings.
+   token; Manage calendars also gets a **Subscribe** panel per viewable calendar (first built on the guardian
+   calendar page, moved by issue #273). en and da strings.
 
 ## Decisions
 
@@ -53,7 +55,7 @@ later.
 | D7  | Kind type                                           | `enum IcalFeedKind { Everything = 0, MineAndUnassigned = 1 }`, stored as a string, in `Calendars/Types/IcalFeedKind.cs`                                                           |
 | D8  | Where the filter lives                              | `Calendars/IcalFeedFilter.Apply(token, occurrences)`; `Everything` returns the input untouched, so that feed is byte-identical by construction                                    |
 | D9  | Backstop group reads                                | `CalendarAuthorization.CheckView(calendar, token.IssuedBy, groups, ct)` once per request, only for `MineAndUnassigned` tokens                                                     |
-| D10 | Subscribe action location                           | A standalone `calendar-subscribe` component on the agenda, one panel per viewable calendar, reusing `IcalSubscribeLinks`; manage calendars keeps its owner panel                  |
+| D10 | Subscribe action location                           | A shared `calendar-subscribe-panel` in Manage calendars, one per viewable calendar, reusing `IcalSubscribeLinks`; the agenda only links to `#manage-calendars` (issue #273)       |
 
 ## Behaviour changes
 
@@ -80,10 +82,10 @@ later.
 Alba tests in `buddy.IntegrationTests/Features/Calendars` for create (both kinds and every role),
 list and revoke isolation, auto-revoke on removal and erasure, the feed content and the `404`
 backstop, plus event-shape and snapshot tests for the old and new `IcalTokenIssued`. Vitest specs for
-the service, the manage-calendars picker and labels, and `calendar-subscribe`. Playwright
+the service, the manage-calendars picker and labels, and `calendar-subscribe-panel`. Playwright
 (`e2e/calendar-ical-and-transfer.spec.ts`) has a Contributor subscribing with **Mine + unassigned**
 and a feed that leaves out a task assigned to someone else. The documentation screenshots show the
-Subscribe action on the calendar page and a kind label on the manage-calendars page.
+Subscribe panel and a kind label on the manage-calendars page.
 
 ## Estimate
 
