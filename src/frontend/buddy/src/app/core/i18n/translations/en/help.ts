@@ -63,13 +63,13 @@ export const help = {
         },
         addItem: {
           title: 'Add an event or task',
-          body: 'An event takes up time, such as a dentist visit. A task is something to do by a certain time, and can be ticked off when it is done. You can add to any calendar you can edit.',
+          body: 'On the new page, choose the calendar and pick "Event" or "Task". An event takes up time, such as a dentist visit. A task is something to do by a certain time, and can be ticked off when it is done. You can add to any calendar you can edit.',
           steps: {
-            s1: 'Under "Add an event or task", choose the calendar and pick "Event" or "Task".',
+            s1: 'Press "New task or event" on the calendar. On a phone it is the round + button above the tab bar.',
             s2: 'Enter a title, and pick an icon and a colour if you like.',
             s3: 'Set the start and end, or the due date and time for a task, or turn on "All day".',
             s4: 'Use "Repeat" if it comes back. For a task, choose who it is for under "Assign to".',
-            s5: 'Press "Add to calendar".',
+            s5: 'Press "Save", or "Save and add another" to add several in a row. "Cancel" goes back without saving.',
           },
         },
         changeItems: {

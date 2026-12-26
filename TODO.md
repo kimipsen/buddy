@@ -6,6 +6,23 @@
 
 ## Open
 
+### Calendar create page: regenerate the screenshots (2026-12-26)
+
+Issue #274. `guardian-calendar-new` is in `screenshots/pages.ts`, but the devcontainer stack was not
+reachable, so the images were not generated.
+
+- [ ] Run `task docs:screenshots` and commit `docs/screenshots/guardian-calendar-new.png`, the mobile one, the changed
+      `guardian-calendar` images and `docs/screenshots/README.md`.
+
+### Calendar create page: run the e2e specs (2026-12-26)
+
+Issue #274. Typechecked and linted but not run, because the devcontainer stack (Postgres, Keycloak, Mailpit,
+API, frontend) was not reachable: `calendar-create-page.spec.ts` (new), `calendar-item-crud`,
+`calendar-item-alarms`, `calendar-recurrence-weekdays`, `calendar-skip-occurrence`, `reward-redemption`,
+`task-library-template-crud`, `packing-checklist-pack` and `task-complete`.
+
+- [ ] Run `task test:e2e` and fix any failing spec, in particular the phone assertions in `calendar-create-page.spec.ts`.
+
 ### Subscribe in Manage calendars: run the e2e spec (2026-12-26)
 
 Issue #273. `e2e/calendar-ical-and-transfer.spec.ts` was typechecked and linted but not run, because the

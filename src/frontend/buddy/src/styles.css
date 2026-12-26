@@ -28,6 +28,9 @@
    instead of always rendering with light OS chrome. */
 :root {
   color-scheme: light;
+  /* The guardian tab bar's height on phones (min-h-14 plus its top border), plus the bottom safe
+     area. Floating controls sit this far above the viewport bottom. */
+  --tab-bar-height: calc(3.5rem + 1px + env(safe-area-inset-bottom));
 }
 
 :root.dark {

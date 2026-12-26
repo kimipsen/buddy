@@ -1,5 +1,11 @@
 import { expect, test } from './support/auth-fixture';
-import { createCalendar, createChild, createGroup, uniqueName } from './support/guardian-data';
+import {
+  createCalendar,
+  createChild,
+  createGroup,
+  openNewCalendarItemPage,
+  uniqueName,
+} from './support/guardian-data';
 
 // TaskTemplates are per-child (TaskLibraryAccessTier has no group-sharing axis -- see
 // ManageTasks's own comment), so a child is a prerequisite, same as ManageMedicines. Also builds a
@@ -121,12 +127,7 @@ test('guardian builds a task template with subtasks, reorders and edits them, th
 
   // ...then confirm the real behavioral effect: it's no longer offered by the task picker used to
   // schedule a calendar task from a template, for the same child it belongs to.
-  await page.goto('/guardian/calendar');
-  await expect(page.getByRole('heading', { name: 'This week' })).toBeVisible();
-
-  const calendarSelect = page.locator('#itemCalendar');
-  await expect(calendarSelect).toContainText(calendarName);
-  await calendarSelect.selectOption({ label: calendarName });
+  await openNewCalendarItemPage(page, calendarName);
 
   await page.getByRole('radio', { name: 'Task', exact: true }).click();
   await page

@@ -2,6 +2,14 @@ export const calendar = {
   backLink: 'Back to dashboard',
   eyebrow: 'Calendar',
   title: 'See what’s coming up and add new events or tasks.',
+  newItem: {
+    title: 'New task or event',
+    back: 'Back to calendar',
+    save: 'Save',
+    saveAndAddAnother: 'Save and add another',
+    cancel: 'Cancel',
+    added: 'Added "{title}".',
+  },
   agenda: {
     title: 'This week',
     loading: 'Loading your calendars…',
@@ -10,6 +18,7 @@ export const calendar = {
     empty: 'Nothing planned this week.',
     previousWeek: 'Previous week',
     nextWeek: 'Next week',
+    newItem: 'New task or event',
     today: 'Today',
     previousDay: 'Previous day',
     nextDay: 'Next day',
@@ -85,7 +94,6 @@ export const calendar = {
       },
     },
     form: {
-      title: 'Add an event or task',
       noEligibleCalendars:
         'You need a calendar you can add to. Create one from Calendars in Settings.',
       titlePlaceholder: 'Title',
@@ -139,7 +147,6 @@ export const calendar = {
           sunShort: 'Sun',
         },
       },
-      addButton: 'Add to calendar',
       createError: 'Unable to create this event. Check the details and try again.',
     },
   },

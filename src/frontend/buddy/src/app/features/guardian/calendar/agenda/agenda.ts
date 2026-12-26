@@ -1,29 +1,29 @@
-import { Component, computed, effect, inject, linkedSignal, resource, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  linkedSignal,
+  resource,
+  signal,
+  untracked,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
-import { FeaturesService } from '../../../../core/features.service';
 import { firstAndLast } from '../../../../core/array-utils';
 import {
-  AssignableMember,
   CalendarItemKind,
   CalendarOccurrence,
   CalendarRole,
   CalendarSummary,
   CalendarsService,
   DatePart,
-  RecurrenceFrequency,
-  RecurrenceRuleRequest,
-  Weekday,
 } from '../../../../core/calendars.service';
 import {
   addDaysIso,
-  addMinutesToTime,
   buildDateRangeIso,
   buildMonthGridIso,
-  DAYS_OF_WEEK,
-  dayOfWeekAt,
-  dayOfWeekIndex,
   parseIsoDate,
   shiftMonthIso,
   shiftRangeEnd,
@@ -32,7 +32,6 @@ import {
   toTimeInTimeZone,
   todayIsoDate,
 } from '../../../../core/date-utils';
-import { ChildSummary, GuardiansService } from '../../../../core/guardians.service';
 import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { TranslationService } from '../../../../core/i18n/translation.service';
 import {
@@ -43,34 +42,31 @@ import {
   isTaskRun,
   occurrenceKey,
 } from '../../../../core/task-run';
-import { TaskLibraryService, TaskTemplate } from '../../../../core/task-library.service';
 import { UsersService } from '../../../../core/users.service';
 import { UserDatePipe } from '../../../../core/user-date.pipe';
 import { createAction } from '../../../../shared/action-state/action-state';
 import { ColorSwatchPicker } from '../../../../shared/color-swatch-picker/color-swatch-picker';
 import { DateSelect } from '../../../../shared/date-select/date-select';
-import {
-  SegmentedControl,
-  SegmentedControlOption,
-} from '../../../../shared/segmented-control/segmented-control';
-import { Stepper } from '../../../../shared/stepper/stepper';
 import { TimeSelect } from '../../../../shared/time-select/time-select';
 import { Toggle } from '../../../../shared/toggle/toggle';
 import { MonthGrid } from './month-grid/month-grid';
-import { TaskPicker } from '../../task-library/task-picker/task-picker';
+import {
+  calendarViewParams,
+  DAYS_AHEAD,
+  parseCalendarView,
+  ViewMode,
+  VIEW_MODES,
+  WORKWEEK_DAYS,
+} from '../calendar-period';
 import { Card } from '../../../../shared/card/card';
 import { AlarmPicker, keepAlarmPresets, sameAlarms } from './alarm-picker/alarm-picker';
 import { Icon } from '../../../../shared/icon/icon';
 import { IconPicker } from '../../../../shared/icon-picker/icon-picker';
 
-export type NewTaskSource = 'manual' | 'template';
-
-const DAYS_AHEAD = 7;
 const EVENT_KIND = 'Event' satisfies CalendarItemKind;
 const TASK_KIND = 'Task' satisfies CalendarItemKind;
 // The same tiers CalendarAuthorization.CheckContribute accepts.
 const CONTRIBUTE_ROLES: readonly CalendarRole[] = ['Owner', 'Contributor'];
-const DEFAULT_COLOR = '#f43f5e';
 
 export interface AgendaDay {
   date: string;
@@ -79,55 +75,7 @@ export interface AgendaDay {
   isCurrentMonth?: boolean;
 }
 
-export type ViewMode = 'day' | 'workweek' | 'week' | 'month';
-
-// The create form's Repeat choice: 'none' posts no recurrence rule at all.
-export type RepeatChoice = RecurrenceFrequency | 'none';
-
-const DAILY: RecurrenceFrequency = 'Daily';
-const WEEKLY: RecurrenceFrequency = 'Weekly';
-
-// The daily weekday toggles, Monday first, with the translation keys of their visible
-// abbreviation and their accessible full name.
-export const WEEKDAY_TOGGLES: readonly { day: Weekday; shortKey: string; nameKey: string }[] = [
-  {
-    day: 'Monday',
-    shortKey: 'calendar.agenda.form.repeat.weekdays.monShort',
-    nameKey: 'calendar.agenda.form.repeat.weekdays.mon',
-  },
-  {
-    day: 'Tuesday',
-    shortKey: 'calendar.agenda.form.repeat.weekdays.tueShort',
-    nameKey: 'calendar.agenda.form.repeat.weekdays.tue',
-  },
-  {
-    day: 'Wednesday',
-    shortKey: 'calendar.agenda.form.repeat.weekdays.wedShort',
-    nameKey: 'calendar.agenda.form.repeat.weekdays.wed',
-  },
-  {
-    day: 'Thursday',
-    shortKey: 'calendar.agenda.form.repeat.weekdays.thuShort',
-    nameKey: 'calendar.agenda.form.repeat.weekdays.thu',
-  },
-  {
-    day: 'Friday',
-    shortKey: 'calendar.agenda.form.repeat.weekdays.friShort',
-    nameKey: 'calendar.agenda.form.repeat.weekdays.fri',
-  },
-  {
-    day: 'Saturday',
-    shortKey: 'calendar.agenda.form.repeat.weekdays.satShort',
-    nameKey: 'calendar.agenda.form.repeat.weekdays.sat',
-  },
-  {
-    day: 'Sunday',
-    shortKey: 'calendar.agenda.form.repeat.weekdays.sunShort',
-    nameKey: 'calendar.agenda.form.repeat.weekdays.sun',
-  },
-];
-
-const ALL_WEEKDAYS: readonly Weekday[] = DAYS_OF_WEEK;
+export type { ViewMode };
 
 // What one load of the visible range returns: the guardian's calendars and the range's occurrences.
 interface LoadedWeek {
@@ -136,8 +84,6 @@ interface LoadedWeek {
 }
 
 const NOTHING_LOADED: LoadedWeek = { myCalendars: [], occurrences: [] };
-
-const WORKWEEK_DAYS = 5;
 
 function labeledDay(isoDate: string, locale: string): AgendaDay {
   return {
@@ -180,20 +126,6 @@ function toDatePart(date: string, time: string): DatePart {
   return { date, time: `${time}:00` };
 }
 
-// Formats a whole-minutes duration for display (e.g. "35m", "1h", "1h 30m") -- same convention as
-// ManageTasks's and TaskPicker's own formatDuration, duplicated rather than shared since none of
-// the three components import from another.
-function formatDuration(totalMinutes: number): string {
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-
-  if (hours === 0) {
-    return `${minutes}m`;
-  }
-
-  return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`;
-}
-
 @Component({
   selector: 'app-calendar-agenda',
   imports: [
@@ -204,12 +136,9 @@ function formatDuration(totalMinutes: number): string {
     UserDatePipe,
     ColorSwatchPicker,
     DateSelect,
-    SegmentedControl,
-    Stepper,
     TimeSelect,
     Toggle,
     MonthGrid,
-    TaskPicker,
     Card,
     AlarmPicker,
     RouterLink,
@@ -217,26 +146,25 @@ function formatDuration(totalMinutes: number): string {
   templateUrl: './agenda.html',
 })
 export class CalendarAgenda {
-  protected readonly features = inject(FeaturesService);
-
   private readonly calendars = inject(CalendarsService);
   private readonly users = inject(UsersService);
   private readonly translation = inject(TranslationService);
-  private readonly guardians = inject(GuardiansService);
-  private readonly taskLibrary = inject(TaskLibraryService);
 
   protected readonly eventKind = EVENT_KIND;
   protected readonly taskKind = TASK_KIND;
   protected readonly today = todayIsoDate();
 
-  protected readonly itemKindOptions = computed<SegmentedControlOption<CalendarItemKind>[]>(() => [
-    { value: EVENT_KIND, label: this.translation.translate('calendar.agenda.form.kind.event') },
-    { value: TASK_KIND, label: this.translation.translate('calendar.agenda.form.kind.task') },
-  ]);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
 
-  protected readonly anchorDate = signal(todayIsoDate());
-  protected readonly viewMode = signal<ViewMode>('week');
-  protected readonly viewModes: readonly ViewMode[] = ['day', 'workweek', 'week', 'month'];
+  // The view and period are read from the URL once, here. After that the signals are the source of
+  // truth and are only written back to the URL (see the effect in the constructor); later URL
+  // changes are deliberately not subscribed to.
+  private readonly initialView = parseCalendarView(this.route.snapshot.queryParamMap);
+
+  protected readonly anchorDate = signal(this.initialView.date);
+  protected readonly viewMode = signal<ViewMode>(this.initialView.view);
+  protected readonly viewModes: readonly ViewMode[] = VIEW_MODES;
 
   // The rendered day list for Day/Work week/Week, and the full month grid (including
   // leading/trailing days from adjacent months) for Month -- also the sole source of the fetch
@@ -422,159 +350,44 @@ export class CalendarAgenda {
     return this.days().some((day) => (byDate[day.date] ?? []).length > 0);
   });
 
-  // Defaults to the first calendar the guardian can contribute to, once one has loaded; a pick
-  // (or that default) is kept across later loads.
-  protected readonly newCalendarId = linkedSignal<CalendarSummary[], string>({
-    source: this.eligibleCalendars,
-    computation: (eligible, previous) => {
-      const picked = previous?.value ?? '';
-      return picked !== '' ? picked : (eligible[0]?.id ?? '');
-    },
-  });
-  protected readonly newKind = signal<CalendarItemKind>(EVENT_KIND);
-  protected readonly newTitle = signal('');
-  // Empty means "inherit the selected calendar's icon" -- see calendarIconFor().
-  protected readonly newIcon = signal('');
-  protected readonly newColor = signal(DEFAULT_COLOR);
-  protected readonly newStartDate = signal(todayIsoDate());
-  protected readonly newStartTime = signal('09:00');
-  protected readonly newEndDate = signal(todayIsoDate());
-  protected readonly newEndTime = signal('10:00');
-  protected readonly newDueDate = signal(todayIsoDate());
-  protected readonly newDueTime = signal('09:00');
-  protected readonly newIsAllDay = signal(false);
-  protected readonly newAlarms = signal<number[]>([]);
-  protected readonly newRepeat = signal<RepeatChoice>('none');
-  protected readonly newIntervalCount = signal(1);
-  protected readonly newUntil = signal('');
-  // null until the guardian touches a weekday toggle: a daily rule then runs every day and a
-  // weekly one on the start date's weekday (what the backend does with no weekdays). Reset when
-  // the Repeat choice changes.
-  protected readonly newWeekdays = signal<readonly Weekday[] | null>(null);
-  protected readonly weekdayToggles = WEEKDAY_TOGGLES;
-  private readonly seedWeekday = computed<Weekday | null>(() => {
-    const day = parseIsoDate(
-      this.newKind() === EVENT_KIND ? this.newStartDate() : this.newDueDate(),
-    ).getDay();
-
-    return Number.isNaN(day) ? null : dayOfWeekAt(day);
-  });
-  protected readonly shownWeekdays = computed<readonly Weekday[]>(() => {
-    const explicit = this.newWeekdays();
-
-    if (explicit) {
-      return explicit;
-    }
-
-    if (this.newRepeat() === DAILY) {
-      return ALL_WEEKDAYS;
-    }
-
-    const seed = this.seedWeekday();
-
-    return seed === null ? [] : [seed];
-  });
-  protected readonly showsWeekdays = computed(
-    () => this.newRepeat() === DAILY || this.newRepeat() === WEEKLY,
-  );
-  // A daily rule limited to some weekdays steps one day at a time (the backend requires it), so
-  // the "Every" stepper is hidden while any day is off. A weekly rule keeps it (every N weeks).
-  protected readonly weekdaysFiltered = computed(
-    () => this.newRepeat() === DAILY && this.shownWeekdays().length < ALL_WEEKDAYS.length,
-  );
-  // Stryker disable next-line StringLiteral: the newCalendarId effect sets it to '' on its first run, before anything reads it
-  protected readonly newAssignedTo = signal('');
-  protected readonly creating = createAction();
-
-  // Only meaningful when newKind() === TASK_KIND -- 'template' swaps the free-form title/icon/
-  // color entry for a TaskPicker over the selected assignee's TaskLibrary and posts through
-  // scheduleTaskFromTemplate instead of createItem. See setTaskSource/onTemplateSelected/createItem.
-  protected readonly newTaskSource = signal<NewTaskSource>('manual');
-  protected readonly newTaskTemplateId = signal('');
-  // Reads straight from the shared service state (like ManageTasks/AssignMealplan), filtered to
-  // what's actually schedulable -- an archived template can still be listed here transiently right
-  // after this component's own initial fetch races a manage-tasks tab archiving one, but never
-  // offered as a pick.
-  protected readonly taskTemplates = computed(() =>
-    this.taskLibrary.templates().filter((template) => !template.isArchived),
-  );
-
-  protected readonly selectedTaskTemplate = computed(() =>
-    this.taskTemplates().find((template) => template.id === this.newTaskTemplateId()),
-  );
-
-  // A packing list's items are all due when the child leaves the house, so its time reads
-  // "Leave by" (docs/backend/analysis/packing-checklists.md, Frontend).
-  protected readonly newDueTimeLabel = computed(() =>
-    // Stryker disable next-line ConditionalExpression: in manual mode no template is ever selected (setTaskSource('manual') clears it), so the source check can't change the label
-    this.newTaskSource() === 'template' && this.selectedTaskTemplate()?.kind === 'Checklist'
-      ? 'taskLibrary.leaveBy'
-      : 'calendar.agenda.form.dueTimeLabel',
-  );
-
-  protected readonly assignableMembers = signal<AssignableMember[]>([]);
-  // Used only to tell whether the selected assignee is one of the guardian's own children (and
-  // if so, which childId) -- AssignableMember carries no child/guardian discriminator of its own.
-  private readonly children = resource({ loader: () => this.loadChildren() });
-  // Merged across every calendar the guardian has assigned members for, keyed by userId -- used to
-  // label an occurrence's assignee in the agenda list, not just the picker on the create form.
+  // Assignee names for the agenda rows, keyed by userId and merged across every calendar the
+  // guardian can contribute to (listAssignableMembers is only allowed for those).
   private readonly memberNamesById = signal<Record<string, string>>({});
 
-  protected readonly canSubmit = computed(() => {
-    if (!this.newCalendarId() || !this.newTitle().trim() || !this.newColor().trim()) {
-      return false;
-    }
-
-    if (this.showsWeekdays() && this.shownWeekdays().length === 0) {
-      return false;
-    }
-
-    if (this.newKind() === TASK_KIND && this.newTaskSource() === 'template') {
-      return this.newTaskTemplateId().trim() !== '' && this.newDueDate().trim() !== '';
-    }
-
-    return this.newKind() === EVENT_KIND
-      ? this.newStartDate().trim() !== '' && this.newEndDate().trim() !== ''
-      : this.newDueDate().trim() !== '';
-  });
+  // The create page opens on the view and date the guardian is looking at.
+  protected readonly newItemQueryParams = computed(() =>
+    calendarViewParams(this.viewMode(), this.anchorDate()),
+  );
 
   constructor() {
     effect(() => {
-      // The assignable set is per-calendar (group membership differs by calendar), so a previous
-      // selection may no longer be valid once the calendar changes -- clear it here rather than
-      // in resetForm(), which only runs after a successful submit.
-      const calendarId = this.newCalendarId();
-      this.newAssignedTo.set('');
-      void this.loadAssignableMembers(calendarId);
+      // Mirrors the view and period into the URL so the create page can return to them and the
+      // view is bookmarkable. replaceUrl keeps browser Back free of every Next click. Only the two
+      // signals are dependencies; the URL read and the navigation are untracked, and the write is
+      // skipped when the URL already holds these values, so this cannot loop.
+      const view = this.viewMode();
+      const date = this.anchorDate();
+
+      untracked(() => {
+        const current = this.route.snapshot.queryParamMap;
+
+        if (current.get('view') === view && current.get('date') === date) {
+          return;
+        }
+
+        void this.router.navigate([], {
+          relativeTo: this.route,
+          queryParams: calendarViewParams(view, date),
+          replaceUrl: true,
+        });
+      });
     });
 
     effect(() => {
-      // A TaskTemplate belongs to exactly one child, so the picker has to track whichever
-      // assignee is currently selected rather than always showing one fixed child's templates.
-      // A non-child assignee (a guardian) or "unassigned" has no template library of its own here
-      // -- scheduleTaskFromTemplate falls back to the caller (this guardian) as the owning pivot
-      // when unassigned, and guardians never own templates themselves -- so those cases clear the
-      // list instead of leaving the previous assignee's templates showing.
-      const child = (this.children.value() ?? []).find(
-        (candidate) => candidate.id === this.newAssignedTo(),
-      );
-
-      if (child && this.features.enabled('taskLibrary')) {
-        void this.taskLibrary.listTaskTemplates(child.id);
-      } else {
-        this.taskLibrary.clearTemplates();
+      for (const calendar of this.eligibleCalendars()) {
+        void this.loadMemberNames(calendar.id);
       }
     });
-  }
-
-  protected formatDuration(totalMinutes: number): string {
-    return formatDuration(totalMinutes);
-  }
-
-  // The picked template's total subtask duration applied to the currently chosen due time, so the
-  // guardian can see when the task is expected to finish before submitting.
-  protected templateEndTime(template: TaskTemplate): string {
-    return addMinutesToTime(this.newDueTime(), template.totalDurationMinutes);
   }
 
   protected setViewMode(mode: ViewMode): void {
@@ -670,15 +483,9 @@ export class CalendarAgenda {
     return userId ? (this.memberNamesById()[userId] ?? null) : null;
   }
 
-  private async loadAssignableMembers(calendarId: string): Promise<void> {
-    if (!calendarId) {
-      this.assignableMembers.set([]);
-      return;
-    }
-
+  private async loadMemberNames(calendarId: string): Promise<void> {
     try {
       const members = await this.calendars.listAssignableMembers(calendarId);
-      this.assignableMembers.set(members);
       this.memberNamesById.update((current) => ({
         ...current,
         ...Object.fromEntries(
@@ -689,9 +496,7 @@ export class CalendarAgenda {
         ),
       }));
     } catch {
-      // The assignee picker is a nice-to-have on the create form -- if this fails, task creation
-      // still works, just without the option to assign it to someone.
-      this.assignableMembers.set([]);
+      // Names are best-effort: a failed load just leaves those assignees unlabelled.
     }
   }
 
@@ -884,11 +689,6 @@ export class CalendarAgenda {
     this.editAlarms.update((alarms) => keepAlarmPresets(alarms, isAllDay));
   }
 
-  protected setNewIsAllDay(isAllDay: boolean): void {
-    this.newIsAllDay.set(isAllDay);
-    this.newAlarms.update((alarms) => keepAlarmPresets(alarms, isAllDay));
-  }
-
   // A routine's alarms sit on its first subtask only (the feed alerts once per run).
   protected hasAlarms(entry: AgendaEntry): boolean {
     const occurrences = isTaskRun(entry) ? entry.subtasks : [entry];
@@ -952,175 +752,6 @@ export class CalendarAgenda {
     );
   }
 
-  // 'manual' is the default and only ever needs clearing newTaskTemplateId (so a leftover pick
-  // never lingers into a later template-mode visit); switching *into* 'template' additionally
-  // forces isAllDay off -- a template-scheduled task is never all-day (see scheduleTaskFromTemplate
-  // below), so a stray `true` left over from manual-mode editing would otherwise hide the due-time
-  // picker without actually taking effect.
-  protected setTaskSource(source: NewTaskSource): void {
-    this.newTaskSource.set(source);
-
-    if (source === 'manual') {
-      this.newTaskTemplateId.set('');
-    } else {
-      this.setNewIsAllDay(false);
-    }
-  }
-
-  // Pre-fills title/icon/color from the picked template -- a one-time copy, not a live binding,
-  // so the guardian can still edit them afterward without the picker fighting back.
-  protected onTemplateSelected(templateId: string): void {
-    this.newTaskTemplateId.set(templateId);
-
-    const template = this.taskTemplates().find((candidate) => candidate.id === templateId);
-
-    if (template) {
-      this.newTitle.set(template.name);
-      this.newIcon.set(template.icon);
-      this.newColor.set(template.color);
-    }
-  }
-
-  // Same as setEditStart, for the create form.
-  protected setNewStart(date: string, time: string): void {
-    const end = shiftRangeEnd(
-      { date: this.newStartDate(), time: this.newStartTime() },
-      { date, time },
-      { date: this.newEndDate(), time: this.newEndTime() },
-    );
-    this.newStartDate.set(date);
-    this.newStartTime.set(time);
-    this.newEndDate.set(end.date);
-    this.newEndTime.set(end.time);
-  }
-
-  protected async createItem(): Promise<void> {
-    if (!this.canSubmit()) {
-      return;
-    }
-
-    const calendarId = this.newCalendarId();
-    const kind = this.newKind();
-
-    await this.creating.run(
-      true,
-      async () => {
-        if (kind === TASK_KIND && this.newTaskSource() === 'template') {
-          await this.createTaskFromTemplate(calendarId);
-        } else {
-          await this.createManualItem(calendarId, kind);
-        }
-
-        this.resetForm();
-        this.reloadWeek();
-      },
-      'calendar.agenda.form.createError',
-    );
-  }
-
-  private async createTaskFromTemplate(calendarId: string): Promise<void> {
-    await this.calendars.scheduleTaskFromTemplate(calendarId, {
-      taskTemplateId: this.newTaskTemplateId(),
-      startDate: this.newDueDate(),
-      startTime: `${this.newDueTime()}:00`,
-      recurrence: this.buildRecurrence(),
-      assignedTo: this.newAssignedTo() || null,
-      title: this.newTitle().trim(),
-      icon: this.newIcon().trim() || null,
-      color: this.newColor().trim(),
-      alarms: this.newAlarms(),
-    });
-  }
-
-  private async createManualItem(calendarId: string, kind: CalendarItemKind): Promise<void> {
-    const isAllDay = this.newIsAllDay();
-
-    // The end date shown/entered is inclusive for an all-day event -- store it exclusive.
-    const startTime = isAllDay ? '00:00' : this.newStartTime();
-    const endTime = isAllDay ? '00:00' : this.newEndTime();
-    const endDate = isAllDay ? addDaysIso(this.newEndDate(), 1) : this.newEndDate();
-    const dueTime = isAllDay ? '00:00' : this.newDueTime();
-
-    await this.calendars.createItem(calendarId, {
-      title: this.newTitle().trim(),
-      icon: this.newIcon().trim() || null,
-      color: this.newColor().trim(),
-      schedule:
-        kind === EVENT_KIND
-          ? {
-              kind: 0,
-              startsAt: toDatePart(this.newStartDate(), startTime),
-              endsAt: toDatePart(endDate, endTime),
-              isAllDay,
-            }
-          : {
-              kind: 1,
-              dueDate: toDatePart(this.newDueDate(), dueTime),
-              isAllDay,
-              assignedTo: this.newAssignedTo() || null,
-            },
-      recurrence: this.buildRecurrence(),
-      alarms: this.newAlarms(),
-    });
-  }
-
-  private buildRecurrence(): RecurrenceRuleRequest | null {
-    const frequency = this.newRepeat();
-
-    if (frequency === 'none') {
-      return null;
-    }
-
-    const filtered = this.weekdaysFiltered();
-    const explicitWeekly = frequency === WEEKLY && this.newWeekdays() !== null;
-
-    return {
-      frequency,
-      intervalCount: filtered ? 1 : this.newIntervalCount(),
-      until: this.newUntil().trim() || null,
-      weekdays:
-        filtered || explicitWeekly
-          ? [...this.shownWeekdays()].sort((a, b) => dayOfWeekIndex(a) - dayOfWeekIndex(b))
-          : null,
-    };
-  }
-
-  protected chooseRepeat(choice: RepeatChoice): void {
-    this.newRepeat.set(choice);
-    this.newWeekdays.set(null);
-  }
-
-  protected isWeekdayOn(day: Weekday): boolean {
-    return this.shownWeekdays().includes(day);
-  }
-
-  protected toggleWeekday(day: Weekday): void {
-    const days = this.shownWeekdays();
-    this.newWeekdays.set(days.includes(day) ? days.filter((d) => d !== day) : [...days, day]);
-  }
-
-  private resetForm(): void {
-    this.newTitle.set('');
-    this.newIcon.set('');
-    this.newColor.set(DEFAULT_COLOR);
-    this.newStartDate.set(todayIsoDate());
-    this.newStartTime.set('09:00');
-    this.newEndDate.set(todayIsoDate());
-    this.newEndTime.set('10:00');
-    this.newDueDate.set(todayIsoDate());
-    this.newDueTime.set('09:00');
-    this.newIsAllDay.set(false);
-    this.newAlarms.set([]);
-    this.newRepeat.set('none');
-    this.newIntervalCount.set(1);
-    this.newUntil.set('');
-    // Stryker disable next-line CallExpression: the repeat is now 'none', nothing reads newWeekdays while it is, and chooseRepeat() clears it before the repeat changes
-    this.newWeekdays.set(null);
-    this.newAssignedTo.set('');
-    this.newTaskSource.set('manual');
-    this.newTaskTemplateId.set('');
-  }
-
   // A fresh load also replaces whatever the last task toggle or delete reported.
   private clearListErrors(): void {
     this.savingTask.clearError();
@@ -1145,16 +776,6 @@ export class CalendarAgenda {
   private reloadWeek(): void {
     this.clearListErrors();
     this.week.reload();
-  }
-
-  private async loadChildren(): Promise<ChildSummary[]> {
-    try {
-      return await this.guardians.listMyChildren();
-    } catch {
-      // The template picker is a nice-to-have on the create form -- if this fails, manual task
-      // creation still works, just without template-based scheduling as an option.
-      return [];
-    }
   }
 
   private async loadWeek(from: string, to: string): Promise<LoadedWeek> {

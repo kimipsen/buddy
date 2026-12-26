@@ -1,5 +1,5 @@
 import { expect, test } from './support/auth-fixture';
-import { createCalendar, createGroup, uniqueName } from './support/guardian-data';
+import { addCalendarItem, createCalendar, createGroup, uniqueName } from './support/guardian-data';
 
 // Skipping one day of a repeating task (docs/backend/analysis/skip-occurrences.md) through the
 // agenda, against the real occurrence expansion. A child can't log in through the UI here (see
@@ -22,17 +22,14 @@ test('guardian skips today of a daily task, it leaves the dashboard, and restori
   const calendarName = await createCalendar(page, groupName);
   const title = uniqueName('E2E Skip');
 
-  await page.goto('/guardian/calendar');
-  await expect(page.getByRole('heading', { name: 'This week' })).toBeVisible();
-
-  const calendarSelect = page.locator('#itemCalendar');
-  await expect(calendarSelect).toContainText(calendarName);
-  await calendarSelect.selectOption({ label: calendarName });
-
-  await page.getByRole('radio', { name: 'Task' }).click();
-  await page.getByLabel('Title').fill(title);
-  await page.getByLabel('Repeat').selectOption({ label: 'Daily' });
-  await page.getByRole('button', { name: 'Add to calendar' }).click();
+  await addCalendarItem(page, {
+    calendarName,
+    kind: 'Task',
+    title,
+    fillExtra: async (p) => {
+      await p.getByLabel('Repeat').selectOption({ label: 'Daily' });
+    },
+  });
 
   const rows = page.locator('li', { hasText: title });
   await expect(rows).toHaveCount(7);

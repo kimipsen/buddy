@@ -2,6 +2,14 @@ export const calendar = {
   backLink: 'Tilbage til dashboard',
   eyebrow: 'Kalender',
   title: 'Se hvad der er i vente, og tilføj nye begivenheder eller opgaver.',
+  newItem: {
+    title: 'Ny opgave eller begivenhed',
+    back: 'Tilbage til kalenderen',
+    save: 'Gem',
+    saveAndAddAnother: 'Gem og tilføj endnu en',
+    cancel: 'Annuller',
+    added: 'Tilføjede "{title}".',
+  },
   agenda: {
     title: 'Denne uge',
     loading: 'Indlæser dine kalendere…',
@@ -10,6 +18,7 @@ export const calendar = {
     empty: 'Intet planlagt denne uge.',
     previousWeek: 'Forrige uge',
     nextWeek: 'Næste uge',
+    newItem: 'Ny opgave eller begivenhed',
     today: 'I dag',
     previousDay: 'Forrige dag',
     nextDay: 'Næste dag',
@@ -85,7 +94,6 @@ export const calendar = {
       },
     },
     form: {
-      title: 'Tilføj en begivenhed eller opgave',
       noEligibleCalendars:
         'Du skal have en kalender, du kan tilføje til. Opret en under Kalendere i Indstillinger.',
       titlePlaceholder: 'Titel',
@@ -139,7 +147,6 @@ export const calendar = {
           sunShort: 'Søn',
         },
       },
-      addButton: 'Tilføj til kalender',
       createError: 'Kunne ikke oprette denne begivenhed. Kontrollér oplysningerne, og prøv igen.',
     },
   },
