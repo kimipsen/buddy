@@ -127,6 +127,7 @@ describe('SleepDiaryPrintPage', () => {
   const printButton = (el: HTMLElement) =>
     [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Print');
   const rows = (el: HTMLElement) => el.querySelectorAll('tbody tr');
+  const printStyle = () => document.head.querySelector('style[data-sleep-diary-print]');
   const alert = (el: HTMLElement) => el.querySelector('[role="alert"]')?.textContent?.trim();
 
   it('prints the period from the URL: one read, one row per night, the child and the period', async () => {
@@ -226,6 +227,7 @@ describe('SleepDiaryPrintPage', () => {
     expect(printButton(el)).toBeUndefined();
     expect(listEntries).not.toHaveBeenCalled();
     expect(listNights).not.toHaveBeenCalled();
+    expect(printStyle()).toBeNull();
   });
 
   it('shows the missing-date message, no sheet and no Print button when a date is cleared', async () => {
@@ -241,6 +243,64 @@ describe('SleepDiaryPrintPage', () => {
     expect(alert(el)).toBe('Choose a from date and a to date.');
     expect(el.querySelector('table')).toBeNull();
     expect(printButton(el)).toBeUndefined();
+  });
+
+  it('keeps the period in the URL when the to date changes', async () => {
+    const { fixture, el, listEntries } = await setup({
+      query: { from: '2026-03-10', to: '2026-03-15' },
+    });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const toInput = el.querySelectorAll<HTMLInputElement>('input[type="date"]')[1];
+
+    toInput.value = '2026-03-13';
+    toInput.dispatchEvent(new Event('input'));
+    toInput.dispatchEvent(new Event('change'));
+    await settle(fixture);
+
+    expect(navigate).toHaveBeenCalledWith([], {
+      queryParams: { to: '2026-03-13' },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+    expect(listEntries).toHaveBeenLastCalledWith('c1', '2026-03-10', '2026-03-13');
+    expect(rows(el)).toHaveLength(4);
+  });
+
+  it('drops the to parameter from the URL when the to date is cleared', async () => {
+    const { fixture, el } = await setup({ query: { from: '2026-03-10', to: '2026-03-15' } });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const toInput = el.querySelectorAll<HTMLInputElement>('input[type="date"]')[1];
+
+    toInput.value = '';
+    toInput.dispatchEvent(new Event('input'));
+    toInput.dispatchEvent(new Event('change'));
+    await settle(fixture);
+
+    expect(navigate).toHaveBeenCalledWith([], {
+      queryParams: { to: null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+    expect(alert(el)).toBe('Choose a from date and a to date.');
+  });
+
+  it('holds the page back while night duty is loading', async () => {
+    let resolveNights: (nights: Night[]) => void = () => undefined;
+    const { fixture, el, listNights } = await setup({
+      listNights: () => new Promise<Night[]>((resolve) => (resolveNights = resolve)),
+    });
+
+    expect(listNights).toHaveBeenCalled();
+    expect(el.querySelector('table')).toBeNull();
+    expect(printButton(el)).toBeUndefined();
+    expect(el.querySelector('app-loading-spinner')).not.toBeNull();
+    expect(printStyle()).toBeNull();
+
+    resolveNights([]);
+    await settle(fixture);
+
+    expect(el.querySelector('table')).not.toBeNull();
+    expect(printButton(el)).toBeTruthy();
   });
 
   it('keeps the period in the URL and reads again when a date changes', async () => {
@@ -289,6 +349,7 @@ describe('SleepDiaryPrintPage', () => {
     expect(el.querySelector('app-loading-spinner')).not.toBeNull();
     expect(el.querySelector('table')).toBeNull();
     expect(printButton(el)).toBeUndefined();
+    expect(printStyle()).toBeNull();
   });
 
   it('adds the A4 landscape page style once the sheet is ready and removes it with the page', async () => {
