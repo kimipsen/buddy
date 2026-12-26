@@ -120,7 +120,7 @@ public sealed class GetFlashCardDeckTests(BuddyApiFixture fixture) : IAsyncLifet
     [Fact]
     public async Task Editing_a_guardian_card_resets_only_that_cards_weight_and_new_results_use_the_new_text()
     {
-        var (guardianToken, _, child, childToken) = await CreateFamilyAsync(fixture);
+        var (guardianToken, _, child, _) = await CreateFamilyAsync(fixture);
         var set = await CreateTextSetAsync(fixture, guardianToken, "Planets");
         for (var index = 0; index < 12; index++)
         {
@@ -139,17 +139,22 @@ public sealed class GetFlashCardDeckTests(BuddyApiFixture fixture) : IAsyncLifet
 
         set = (await PutAsync(fixture, guardianToken, $"/flash-cards/sets/{set.Id}/cards/{target.Id}",
             new { Question = "Edited question", Answer = "Edited answer" })).ReadAsJson<FlashCardSetResponse>();
-        var afterEdit = await DrawCountsAsync(childToken, set.Id, enabled.Tiers[0].Id, 120);
 
-        Assert.True(afterEdit[other.Id.ToString()] > afterEdit[target.Id.ToString()] * 1.5,
-            "The edited card should reset to the unseen weight while another card keeps its weight.");
+        var weightOf = await WeightsAsync(child.Id, set);
+        var edited = set.Cards.Single(card => card.Id == target.Id);
 
-        target = set.Cards.Single(card => card.Id == target.Id);
-        await SeedWeightsAsync(child.Id, set, enabled.Tiers[0], Missed(target, 3));
-        var afterNewGames = await DrawCountsAsync(childToken, set.Id, enabled.Tiers[0].Id, 120);
+        Assert.Equal(CardWeighting.BaseWeight, weightOf(edited.Id.ToString(), edited.Question, edited.Answer));
+        Assert.Equal(CardWeighting.Cap, weightOf(other.Id.ToString(), other.Question, other.Answer));
+        Assert.All(
+            set.Cards.Where(card => card.Id != target.Id && card.Id != other.Id),
+            card => Assert.Equal(CardWeighting.BaseWeight / 2, weightOf(card.Id.ToString(), card.Question, card.Answer)));
 
-        Assert.True(afterNewGames[target.Id.ToString()] > afterEdit[target.Id.ToString()],
-            "Later games should build weight from the edited card text.");
+        await SeedWeightsAsync(child.Id, set, enabled.Tiers[0], Missed(edited, 1));
+        weightOf = await WeightsAsync(child.Id, set);
+
+        Assert.Equal(
+            CardWeighting.BaseWeight + CardWeighting.Boost,
+            weightOf(edited.Id.ToString(), edited.Question, edited.Answer));
     }
 
     [Fact]
@@ -296,6 +301,15 @@ public sealed class GetFlashCardDeckTests(BuddyApiFixture fixture) : IAsyncLifet
                 0,
                 DateTimeOffset.UnixEpoch)
         ], CancellationToken.None);
+    }
+
+    private async Task<Func<string, string, string, int>> WeightsAsync(Guid childId, FlashCardSetResponse set)
+    {
+        var practices = fixture.Host.Services.GetRequiredService<IFlashCardPracticeEventStore>();
+        var practice = await practices.FindSnapshotAsync(
+            FlashCardPracticeId.ForChild(new buddy.Features.Users.UserId(childId)), CancellationToken.None);
+
+        return CardWeighting.WeightOf(practice!, new FlashCardSetId(set.Id));
     }
 
     private async Task<Dictionary<string, int>> DrawCountsAsync(string token, Guid setId, Guid tierId, int decks)
