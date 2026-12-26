@@ -18,9 +18,14 @@ function button(compiled: HTMLElement, text: string): HTMLButtonElement | undefi
   );
 }
 
+function stubClipboard(writeText: () => Promise<void>): void {
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+}
+
 describe('SleepShareLinks', () => {
   afterEach(() => {
     vi.useRealTimers();
+    Reflect.deleteProperty(navigator, 'clipboard');
   });
 
   async function setup(service: Partial<SleepDiaryService> = {}) {
@@ -123,5 +128,90 @@ describe('SleepShareLinks', () => {
     button(compiled, 'Create link')!.click();
     await settle(fixture);
     expect(compiled.textContent).toContain('Unable to create a link.');
+  });
+
+  it('offers the four expiry choices', async () => {
+    const { compiled } = await setup();
+
+    const labels = Array.from(compiled.querySelectorAll('[role="radio"]')).map((r) =>
+      r.textContent?.trim(),
+    );
+    expect(labels).toEqual(['7 days', '30 days', '90 days', 'Never']);
+  });
+
+  it('shows a revoke error and clears it when a link is created', async () => {
+    const { fixture, compiled } = await setup({
+      revokeShareLink: vi.fn(async () => Promise.reject(new Error('boom'))),
+    });
+
+    (compiled.querySelector('li button') as HTMLButtonElement).click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Unable to revoke the link.');
+
+    button(compiled, 'Create link')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).not.toContain('Unable to revoke the link.');
+  });
+
+  it('drops a revoke error when the guardian switches child', async () => {
+    const { fixture, compiled, stub } = await setup({
+      revokeShareLink: vi.fn(async () => Promise.reject(new Error('boom'))),
+    });
+
+    (compiled.querySelector('li button') as HTMLButtonElement).click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Unable to revoke the link.');
+
+    fixture.componentRef.setInput('childId', 'child-2');
+    await settle(fixture);
+
+    expect(stub.listShareLinks).toHaveBeenCalledWith('child-2');
+    expect(compiled.textContent).not.toContain('Unable to revoke the link.');
+  });
+
+  it('stops showing the previous link when a later create fails', async () => {
+    const { fixture, compiled } = await setup({
+      createShareLink: vi
+        .fn<SleepDiaryService['createShareLink']>()
+        .mockResolvedValueOnce({
+          id: 'link-3',
+          token: 'first-token',
+          createdAt: '2026-03-05T10:00:00Z',
+          expiresAt: null,
+        })
+        .mockRejectedValueOnce(new Error('boom')),
+    });
+
+    button(compiled, 'Create link')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('/shared/sleep-diary/first-token');
+
+    button(compiled, 'Create link')!.click();
+    await settle(fixture);
+
+    expect(compiled.textContent).toContain('Unable to create a link.');
+    expect(compiled.textContent).not.toContain('first-token');
+  });
+
+  it('shows Copy again when copying to the clipboard fails', async () => {
+    const writeText = vi
+      .fn<() => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('denied'));
+    stubClipboard(writeText);
+    const { fixture, compiled } = await setup();
+
+    button(compiled, 'Create link')!.click();
+    await settle(fixture);
+    button(compiled, 'Copy')!.click();
+    await settle(fixture);
+    expect(button(compiled, 'Copied')).toBeDefined();
+
+    button(compiled, 'Copied')!.click();
+    await settle(fixture);
+
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(button(compiled, 'Copy')).toBeDefined();
+    expect(button(compiled, 'Copied')).toBeUndefined();
   });
 });
