@@ -5,6 +5,7 @@ import { onboardingEntryGuard } from '../../core/onboarding.guard';
 import { GuardianAdmin } from './admin/admin';
 import { GuardianBabysitters } from './babysitters/babysitters';
 import { GuardianCalendar } from './calendar/calendar';
+import { GuardianCalendarNew } from './calendar/new-item/new-item';
 import { GuardianDashboard } from './dashboard';
 import { GuardianHelp } from './help/help-page';
 import { GuardianHouseRules } from './house-rules/house-rules';
@@ -204,6 +205,11 @@ export const GUARDIAN_ROUTES: Routes = [
       {
         path: 'calendar',
         component: GuardianCalendar,
+        data: { helpTopic: 'calendar' },
+      },
+      {
+        path: 'calendar/new',
+        component: GuardianCalendarNew,
         data: { helpTopic: 'calendar' },
       },
       {

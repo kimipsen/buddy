@@ -2,6 +2,14 @@ export const calendar = {
   backLink: 'Back to dashboard',
   eyebrow: 'Calendar',
   title: 'See what’s coming up and add new events or tasks.',
+  newItem: {
+    title: 'New task or event',
+    back: 'Back to calendar',
+    save: 'Save',
+    saveAndAddAnother: 'Save and add another',
+    cancel: 'Cancel',
+    added: 'Added "{title}".',
+  },
   agenda: {
     title: 'This week',
     loading: 'Loading your calendars…',

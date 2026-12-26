@@ -2,6 +2,14 @@ export const calendar = {
   backLink: 'Tilbage til dashboard',
   eyebrow: 'Kalender',
   title: 'Se hvad der er i vente, og tilføj nye begivenheder eller opgaver.',
+  newItem: {
+    title: 'Ny opgave eller begivenhed',
+    back: 'Tilbage til kalenderen',
+    save: 'Gem',
+    saveAndAddAnother: 'Gem og tilføj endnu en',
+    cancel: 'Annuller',
+    added: 'Tilføjede "{title}".',
+  },
   agenda: {
     title: 'Denne uge',
     loading: 'Indlæser dine kalendere…',

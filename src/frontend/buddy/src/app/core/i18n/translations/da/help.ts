@@ -66,11 +66,11 @@ export const help = {
           title: 'Tilføj en begivenhed eller opgave',
           body: 'En begivenhed optager tid, fx et tandlægebesøg. En opgave er noget, der skal gøres til et bestemt tidspunkt, og den kan markeres som udført. Du kan tilføje til alle kalendere, du kan redigere.',
           steps: {
-            s1: 'Under "Tilføj en begivenhed eller opgave" vælger du kalenderen og "Begivenhed" eller "Opgave".',
+            s1: 'Tryk "Ny opgave/begivenhed" i kalenderen. På en telefon er det den runde +-knap over fanebjælken.',
             s2: 'Skriv en titel, og vælg gerne et ikon og en farve.',
             s3: 'Angiv start og slut, eller forfaldsdato og -tid for en opgave, eller slå "Hele dagen" til.',
             s4: 'Brug "Gentag", hvis den kommer igen. Ved en opgave vælger du under "Tildel til", hvem den er til.',
-            s5: 'Tryk "Tilføj til kalender".',
+            s5: 'Tryk "Gem", eller "Gem og tilføj endnu en" for at tilføje flere i træk. "Annuller" går tilbage uden at gemme.',
           },
         },
         changeItems: {

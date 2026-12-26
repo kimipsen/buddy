@@ -100,6 +100,14 @@ export const SCREENSHOT_PAGES: readonly ScreenshotPage[] = [
     route: '/guardian/calendar',
   },
   {
+    name: 'guardian-calendar-new',
+    title: 'New task or event',
+    description: 'The page for adding a task or an event to a calendar.',
+    as: 'guardian',
+    route: '/guardian/calendar/new',
+    waitFor: 'Save and add another',
+  },
+  {
     name: 'guardian-task-library',
     title: 'Task library',
     description:
