@@ -63,6 +63,7 @@ export class SleepDiaryPrintPage {
       const child = (await this.guardians.listMyChildren()).find((c) => c.id === this.childId);
 
       if (!child) {
+        // Stryker disable next-line StringLiteral: the template shows sleepDiary.loadError, not the thrown message
         throw new Error('The child is not one of the guardian’s children.');
       }
 
@@ -106,6 +107,7 @@ export class SleepDiaryPrintPage {
     const period = this.period();
 
     if (period.kind !== 'valid') {
+      // Stryker disable next-line StringLiteral: periodLabel() only renders in the valid-period branch
       return '';
     }
 
