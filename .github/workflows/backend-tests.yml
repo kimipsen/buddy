@@ -9,6 +9,9 @@ on:
       - "src/backend/**"
       - ".github/workflows/backend-tests.yml"
       - ".github/scripts/coverage-report.sh"
+      - "deploy/azure/keycloak/Dockerfile"
+      - ".devcontainer/docker-compose.yml"
+      - ".devcontainer/keycloak/buddy-realm.json"
   push:
     branches: [master]
     paths:
@@ -18,6 +21,9 @@ on:
       - "src/backend/**"
       - ".github/workflows/backend-tests.yml"
       - ".github/scripts/coverage-report.sh"
+      - "deploy/azure/keycloak/Dockerfile"
+      - ".devcontainer/docker-compose.yml"
+      - ".devcontainer/keycloak/buddy-realm.json"
 
 # Least privilege for the GITHUB_TOKEN; a job that needs more asks for it itself.
 permissions:
