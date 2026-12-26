@@ -45,6 +45,7 @@ describe('SuggestionPanel', () => {
   async function setup(
     suggestions: ChecklistSuggestion[],
     overrides: Partial<TaskLibraryService> = {},
+    options: { childName?: string } = { childName: 'Emil' },
   ) {
     const taskLibrary = {
       approveChecklistSuggestion: vi.fn().mockResolvedValue(checklist([])),
@@ -59,7 +60,9 @@ describe('SuggestionPanel', () => {
 
     const fixture = TestBed.createComponent(SuggestionPanel);
     fixture.componentRef.setInput('template', checklist(suggestions));
-    fixture.componentRef.setInput('childName', 'Emil');
+    if (options.childName !== undefined) {
+      fixture.componentRef.setInput('childName', options.childName);
+    }
     fixture.detectChanges();
     await settle(fixture);
 
@@ -70,6 +73,12 @@ describe('SuggestionPanel', () => {
       );
 
     return { fixture, compiled, taskLibrary, button };
+  }
+
+  async function openApproveForm(ctx: Awaited<ReturnType<typeof setup>>) {
+    ctx.button('Approve')!.click();
+    await settle(ctx.fixture);
+    return ctx.compiled.querySelector<HTMLInputElement>('input[type="text"]')!;
   }
 
   it('renders nothing when no suggestion is pending', async () => {
@@ -152,5 +161,74 @@ describe('SuggestionPanel', () => {
     await settle(fixture);
 
     expect(compiled.textContent).toContain('Unable to resolve this suggestion.');
+  });
+
+  it('renders the heading without a name when no child name is given', async () => {
+    const { compiled } = await setup([suggestion()], {}, { childName: undefined });
+
+    const heading = compiled.querySelector('h5')!;
+    expect(heading.textContent?.trim()).toBe('Suggested by');
+    expect(compiled.textContent).not.toContain('Stryker was here!');
+  });
+
+  it('clears an earlier error when the approve form opens', async () => {
+    const { fixture, compiled, button } = await setup([suggestion()], {
+      declineChecklistSuggestion: vi.fn().mockRejectedValue(new Error('409')),
+    });
+
+    button('Not now')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Unable to resolve this suggestion.');
+
+    button('Approve')!.click();
+    await settle(fixture);
+
+    expect(compiled.textContent).not.toContain('Unable to resolve this suggestion.');
+    expect(compiled.querySelector('input[type="text"]')).not.toBeNull();
+  });
+
+  it('trims the title before sending it', async () => {
+    const ctx = await setup([suggestion()]);
+    const input = await openApproveForm(ctx);
+
+    input.value = '  Recorder  ';
+    input.dispatchEvent(new Event('input'));
+    await settle(ctx.fixture);
+    ctx.button('Add to list')!.click();
+    await settle(ctx.fixture);
+
+    expect(ctx.taskLibrary.approveChecklistSuggestion).toHaveBeenCalledWith(
+      'template-1',
+      'suggestion-1',
+      'Recorder',
+      ['Friday'],
+    );
+  });
+
+  it.each(['', '   '])('never sends a blank title (%j) and keeps the form open', async (title) => {
+    const ctx = await setup([suggestion()]);
+    const input = await openApproveForm(ctx);
+
+    input.value = title;
+    input.dispatchEvent(new Event('input'));
+    await settle(ctx.fixture);
+    ctx.compiled.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(ctx.fixture);
+
+    expect(ctx.taskLibrary.approveChecklistSuggestion).not.toHaveBeenCalled();
+    expect(ctx.compiled.querySelector('input[type="text"]')).not.toBeNull();
+  });
+
+  it('shows an error and keeps the form open when approving fails', async () => {
+    const ctx = await setup([suggestion()], {
+      approveChecklistSuggestion: vi.fn().mockRejectedValue(new Error('409')),
+    });
+    await openApproveForm(ctx);
+
+    ctx.button('Add to list')!.click();
+    await settle(ctx.fixture);
+
+    expect(ctx.compiled.textContent).toContain('Unable to resolve this suggestion.');
+    expect(ctx.compiled.querySelector('input[type="text"]')).not.toBeNull();
   });
 });
