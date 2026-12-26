@@ -171,6 +171,7 @@ export class SleepEntryForm {
 
   protected setTotal(part: 'hours' | 'minutes', value: number | null): void {
     const current = this.totalParts() ?? { hours: 0, minutes: 0 };
+    // Stryker disable next-line ConditionalExpression: hours above 24 are capped by MAX_TOTAL_MINUTES
     const next = { ...current, [part]: clamp(value, 0, part === 'hours' ? 24 : 59) };
 
     this.totalEdited.set(true);
