@@ -144,9 +144,6 @@ export const calendar = {
     },
   },
   subscribe: {
-    showButton: 'Abonnér på {calendar}',
-    hideButton: 'Luk {calendar}',
-    title: 'Abonnér på {calendar}',
     description:
       'Generer et privat link til at abonnere på denne kalender i en ekstern kalenderapp (f.eks. Google Kalender, Apple Kalender, Outlook).',
     memberExplanation:

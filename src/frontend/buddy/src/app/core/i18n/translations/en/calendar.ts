@@ -144,9 +144,6 @@ export const calendar = {
     },
   },
   subscribe: {
-    showButton: 'Subscribe to {calendar}',
-    hideButton: 'Close {calendar}',
-    title: 'Subscribe to {calendar}',
     description:
       'Generate a private link to subscribe to this calendar in an external calendar app (e.g. Google Calendar, Apple Calendar, Outlook).',
     memberExplanation:
