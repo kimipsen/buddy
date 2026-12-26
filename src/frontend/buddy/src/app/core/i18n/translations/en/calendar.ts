@@ -6,6 +6,7 @@ export const calendar = {
     title: 'This week',
     loading: 'Loading your calendars…',
     loadError: 'Unable to load your calendars.',
+    subscribeLink: 'Subscribe to your calendars in Manage calendars',
     empty: 'Nothing planned this week.',
     previousWeek: 'Previous week',
     nextWeek: 'Next week',

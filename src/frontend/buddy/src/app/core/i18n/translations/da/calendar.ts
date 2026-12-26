@@ -6,6 +6,7 @@ export const calendar = {
     title: 'Denne uge',
     loading: 'Indlæser dine kalendere…',
     loadError: 'Kunne ikke indlæse dine kalendere.',
+    subscribeLink: 'Abonnér på dine kalendere under Administrer kalendere',
     empty: 'Intet planlagt denne uge.',
     previousWeek: 'Forrige uge',
     nextWeek: 'Næste uge',
