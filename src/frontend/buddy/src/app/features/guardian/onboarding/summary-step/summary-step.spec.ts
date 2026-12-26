@@ -13,19 +13,21 @@ import { SummaryStep } from './summary-step';
 import { disableFeatures } from '../../../../../testing/features-fixture';
 
 describe('SummaryStep', () => {
-  async function renderElement(setup: OnboardingSetup, invitationsSkipped = false) {
+  async function renderElement(setup: OnboardingSetup, invitationsSkipped?: boolean) {
     await TestBed.configureTestingModule({
       imports: [SummaryStep],
       providers: [provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(SummaryStep);
     fixture.componentRef.setInput('setup', setup);
-    fixture.componentRef.setInput('invitationsSkipped', invitationsSkipped);
+    if (invitationsSkipped !== undefined) {
+      fixture.componentRef.setInput('invitationsSkipped', invitationsSkipped);
+    }
     await settle(fixture);
     return fixture.nativeElement as HTMLElement;
   }
 
-  async function render(setup: OnboardingSetup, invitationsSkipped = false) {
+  async function render(setup: OnboardingSetup, invitationsSkipped?: boolean) {
     return (await renderElement(setup, invitationsSkipped)).textContent ?? '';
   }
 
@@ -55,6 +57,16 @@ describe('SummaryStep', () => {
 
     expect(text).toContain('Skipped');
     expect(text).toContain('None');
+  });
+
+  it('shows None, not Skipped, for the invitations row when invitationsSkipped is not set', async () => {
+    const element = await renderElement(EMPTY_SETUP);
+
+    const label = Array.from(element.querySelectorAll('dt')).find(
+      (dt) => dt.textContent?.trim() === 'Invitations',
+    );
+    expect(label?.nextElementSibling?.textContent?.trim()).toBe('None');
+    expect(element.textContent).not.toContain('Skipped');
   });
 
   it('leaves out the routine and meal rows while their features are off', async () => {
