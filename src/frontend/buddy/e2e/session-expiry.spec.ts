@@ -39,5 +39,6 @@ test('an expired session sends in-app navigation to /login, and signing in retur
   await page.getByLabel('Password', { exact: true }).fill(guardian.password);
   await page.getByRole('button', { name: 'Sign In' }).click();
 
-  await expect(page).toHaveURL(/\/guardian\/calendar$/);
+  // The calendar page adds its view and date to the URL once it has loaded.
+  await expect(page).toHaveURL(/\/guardian\/calendar(\?|$)/);
 });
