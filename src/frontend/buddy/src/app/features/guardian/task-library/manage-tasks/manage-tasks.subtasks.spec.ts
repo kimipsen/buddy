@@ -236,6 +236,39 @@ describe('ManageTasks (subtasks, reordering and copying)', () => {
         expect(editTitleInput(compiled, 'subtask-1')).not.toBeNull();
       });
 
+      it('starts with the duration of the subtask being edited', async () => {
+        const { fixture, compiled, taskLibrary } = await startEdit([
+          template({ subtasks: [subtask({ durationMinutes: 25 })] }),
+        ]);
+
+        findButtonByText(compiled, 'Save')!.click();
+        await settle(fixture);
+
+        expect(taskLibrary.updateSubtask).toHaveBeenCalledExactlyOnceWith(
+          'template-1',
+          'subtask-1',
+          'Brush teeth',
+          '🪥',
+          25,
+          [],
+        );
+      });
+
+      it('forgets an earlier error when a subtask edit starts', async () => {
+        const { fixture, compiled } = await setupExpanded(undefined, {
+          removeSubtask: vi.fn(async () => Promise.reject(new Error('boom'))),
+        });
+        findButtonByText(compiled, 'Remove')!.click();
+        await settle(fixture);
+        expect(compiled.textContent).toContain('Unable to remove this subtask.');
+
+        findButtonByText(compiled, 'Edit')!.click();
+        await settle(fixture);
+
+        expect(compiled.textContent).not.toContain('Unable to remove this subtask.');
+        expect(editTitleInput(compiled, 'subtask-1')).not.toBeNull();
+      });
+
       it('saves a packing-list item with a duration of 0 and its weekdays', async () => {
         const { fixture, compiled, taskLibrary } = await setupExpanded([checklist()]);
         buttonsByText(compiled, 'Edit')[1].click();
