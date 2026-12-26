@@ -78,7 +78,8 @@ Current responsibilities:
 - manage meals and assign them to shared meal-plan slots
 - create, list, and revoke private iCal subscription links for the family's meal plan, with
   one-click `webcal://` and Google Calendar subscribe buttons (also offered for calendar iCal links
-  in the admin area)
+  in Manage calendars, where every member of a calendar can subscribe, whatever their role; the
+  calendar page only links there)
 - start a chat-based AI assistant session to draft meal-plan assignments over a
   date range, optionally limited to rated meals and/or meals served in the last 30/60/90 days,
   then apply or discard the resulting draft

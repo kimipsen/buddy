@@ -210,20 +210,6 @@ export const admin = {
     ical: {
       showButton: 'Subscribe',
       hideButton: 'Close',
-      description:
-        'Generate a private link to subscribe to this calendar in an external calendar app (e.g. Google Calendar, Apple Calendar, Outlook).',
-      loading: 'Loading links…',
-      loadError: 'Unable to load subscription links.',
-      empty: 'You have no subscription links of your own for this calendar yet.',
-      issuedOn: 'Created',
-      createButton: 'Generate new link',
-      creating: 'Generating…',
-      createError: 'Unable to generate a subscription link.',
-      newUrlHint: 'Copy this link now -- it will not be shown again.',
-      copyButton: 'Copy',
-      copiedButton: 'Copied',
-      revokeButton: 'Revoke',
-      revokeError: 'Unable to revoke this link.',
     },
   },
   aiProviders: {

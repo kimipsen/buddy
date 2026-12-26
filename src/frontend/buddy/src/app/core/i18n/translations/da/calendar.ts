@@ -6,6 +6,7 @@ export const calendar = {
     title: 'Denne uge',
     loading: 'Indlæser dine kalendere…',
     loadError: 'Kunne ikke indlæse dine kalendere.',
+    subscribeLink: 'Abonnér på dine kalendere under Administrer kalendere',
     empty: 'Intet planlagt denne uge.',
     previousWeek: 'Forrige uge',
     nextWeek: 'Næste uge',
@@ -143,9 +144,6 @@ export const calendar = {
     },
   },
   subscribe: {
-    showButton: 'Abonnér på {calendar}',
-    hideButton: 'Luk {calendar}',
-    title: 'Abonnér på {calendar}',
     description:
       'Generer et privat link til at abonnere på denne kalender i en ekstern kalenderapp (f.eks. Google Kalender, Apple Kalender, Outlook).',
     memberExplanation:

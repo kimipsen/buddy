@@ -77,6 +77,16 @@ export const help = {
           title: 'Ret, slet eller markér som udført',
           body: 'Hver begivenhed og opgave har "Rediger" og "Slet". Med "Rediger" ændrer du titel, ikon, farve og tidspunkter. "Slet" beder dig bekræfte først. Brug opgavens kontakt til at markere den som udført; for en gentaget opgave gælder det kun den dag. En rutine med trin kan kun slettes, og den viser hvert trin med sin egen kontakt.',
         },
+        subscribe: {
+          title: 'Abonnér fra en anden kalenderapp',
+          body: 'Hver kalender har private links, du kan føje til Google Kalender, Apple Kalender eller Outlook. Du sætter det op én gang pr. kalender under "Kalendere" i Indstillinger, og alle medlemmer kan gøre det, uanset rolle. Du kan kun se og tilbagekalde dine egne links. Ejere vælger, hvad et link viser: "Alt" eller "Mine + ikke tildelt". Bidragydere og læsere får altid "Mine + ikke tildelt", som viser alle begivenheder samt de opgaver, der er tildelt dig, og opgaver uden tildelt person.',
+          steps: {
+            s1: 'På kalendersiden trykker du på "Abonnér på dine kalendere under Administrer kalendere". Det åbner "Kalendere" i Indstillinger.',
+            s2: 'Tryk på "Abonnement" ud for kalenderen. Som ejer vælger du, hvad linket viser.',
+            s3: 'Tryk på "Generer nyt link", og kopiér det med "Kopiér". Linket vises kun én gang.',
+            s4: 'Indsæt linket i din kalenderapp som et kalenderabonnement. Tryk på "Tilbagekald" for at stoppe et link.',
+          },
+        },
       },
     },
     taskLibrary: {
@@ -628,7 +638,7 @@ export const help = {
         },
         groupsAndCalendars: {
           title: 'Grupper og kalendere',
-          body: 'Opret en gruppe under "Grupper", før du tilføjer kalendere. Under "Kalendere" tilføjer du en kalender til en gruppe, du ejer eller administrerer. Som kalenderens ejer kan du bruge "Abonnement" til en anden kalenderapp, "Flyt til gruppe", "Skift ikon" eller slette den. Se hjælpen om grupper og deling for invitationer og tilladelser.',
+          body: 'Opret en gruppe under "Grupper", før du tilføjer kalendere. Under "Kalendere" tilføjer du en kalender til en gruppe, du ejer eller administrerer. Alle medlemmer kan bruge "Abonnement" til en anden kalenderapp (se hjælpen om kalendere). Som kalenderens ejer kan du desuden bruge "Flyt til gruppe", "Skift ikon" eller slette den. Se hjælpen om grupper og deling for invitationer og tilladelser.',
         },
         aiAssistant: {
           title: 'Brug din egen AI-nøgle',

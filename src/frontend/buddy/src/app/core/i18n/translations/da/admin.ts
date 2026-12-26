@@ -211,20 +211,6 @@ export const admin = {
     ical: {
       showButton: 'Abonnement',
       hideButton: 'Luk',
-      description:
-        'Generer et privat link til at abonnere på denne kalender i en ekstern kalenderapp (f.eks. Google Kalender, Apple Kalender, Outlook).',
-      loading: 'Indlæser links…',
-      loadError: 'Kunne ikke indlæse abonnementslinks.',
-      empty: 'Du har endnu ingen egne abonnementslinks til denne kalender.',
-      issuedOn: 'Oprettet',
-      createButton: 'Generer nyt link',
-      creating: 'Genererer…',
-      createError: 'Kunne ikke generere et abonnementslink.',
-      newUrlHint: 'Kopier dette link nu -- det vises ikke igen.',
-      copyButton: 'Kopiér',
-      copiedButton: 'Kopieret',
-      revokeButton: 'Tilbagekald',
-      revokeError: 'Kunne ikke tilbagekalde dette link.',
     },
   },
   aiProviders: {

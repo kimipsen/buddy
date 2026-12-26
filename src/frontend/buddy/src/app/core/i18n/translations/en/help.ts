@@ -76,6 +76,16 @@ export const help = {
           title: 'Change, delete or tick off',
           body: 'Each event and task has "Edit" and "Delete". "Edit" changes the title, icon, colour and times. "Delete" asks you to confirm first. Use a task\'s toggle to mark it done; for a repeating task this only marks that day. A routine with steps can only be deleted, and shows each step with its own toggle.',
         },
+        subscribe: {
+          title: 'Subscribe from another calendar app',
+          body: 'Every calendar has private links you can add to Google Calendar, Apple Calendar or Outlook. You set this up once per calendar under Calendars in Settings, and every member can do it, whatever their role. You only see and revoke your own links. Owners choose what a link shows: "Everything" or "Mine + unassigned". Contributors and viewers always get "Mine + unassigned", which shows all events, plus the tasks assigned to you and tasks nobody is assigned to.',
+          steps: {
+            s1: 'On the calendar page, press "Subscribe to your calendars in Manage calendars". It opens Calendars in Settings.',
+            s2: 'Press "Subscribe" next to the calendar. As an owner, choose what the link shows.',
+            s3: 'Press "Generate new link" and copy it with "Copy". The link is only shown once.',
+            s4: 'Paste the link into your calendar app as a calendar subscription. Press "Revoke" to stop a link from working.',
+          },
+        },
       },
     },
     taskLibrary: {
@@ -627,7 +637,7 @@ export const help = {
         },
         groupsAndCalendars: {
           title: 'Groups and calendars',
-          body: 'Create a group under "Groups" before you add calendars. Under "Calendars" you add a calendar to a group you own or administer. As the calendar\'s owner you can "Subscribe" from another calendar app, "Move to group", "Change icon" or delete it. See the groups and sharing help for invitations and permissions.',
+          body: 'Create a group under "Groups" before you add calendars. Under "Calendars" you add a calendar to a group you own or administer. Every member can "Subscribe" to a calendar from another calendar app (see the calendar help). As the calendar\'s owner you can also "Move to group", "Change icon" or delete it. See the groups and sharing help for invitations and permissions.',
         },
         aiAssistant: {
           title: 'Use your own AI key',

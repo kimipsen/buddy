@@ -25,6 +25,7 @@ export const HELP_TOPICS: readonly HelpTopic[] = [
       { id: 'ownership' },
       { id: 'addItem', steps: 5 },
       { id: 'changeItems' },
+      { id: 'subscribe', steps: 4 },
     ],
     related: ['taskLibrary', 'groupsAndSharing', 'admin'],
   },

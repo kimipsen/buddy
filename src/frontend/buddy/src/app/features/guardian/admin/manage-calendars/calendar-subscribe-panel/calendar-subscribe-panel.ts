@@ -5,15 +5,15 @@ import {
   CalendarsService,
   CalendarSummary,
   IcalFeedKind,
-} from '../../../../core/calendars.service';
-import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
-import { TranslationService } from '../../../../core/i18n/translation.service';
-import { createAction } from '../../../../shared/action-state/action-state';
-import { IcalSubscribeLinks } from '../../../../shared/ical-subscribe-links/ical-subscribe-links';
+} from '../../../../../core/calendars.service';
+import { TranslatePipe } from '../../../../../core/i18n/translate.pipe';
+import { TranslationService } from '../../../../../core/i18n/translation.service';
+import { createAction } from '../../../../../shared/action-state/action-state';
+import { IcalSubscribeLinks } from '../../../../../shared/ical-subscribe-links/ical-subscribe-links';
 import {
   SegmentedControl,
   SegmentedControlOption,
-} from '../../../../shared/segmented-control/segmented-control';
+} from '../../../../../shared/segmented-control/segmented-control';
 
 const KIND_LABELS: Record<IcalFeedKind, string> = {
   Everything: 'calendar.subscribe.kind.everything',
@@ -25,16 +25,16 @@ const KIND_DESCRIPTIONS: Record<IcalFeedKind, string> = {
   MineAndUnassigned: 'calendar.subscribe.kindDescription.mineAndUnassigned',
 };
 
-// The Subscribe action of one viewable calendar, closed by default. Every member can subscribe, but
-// only an owner may pick the full feed; Contributors and Viewers get "mine + unassigned" only.
-// Fourth copy of the resource + createAction + IcalSubscribeLinks pattern (after PickupIcal,
-// MealplanIcal and NightIcal, and the owner panel in manage calendars); deliberately not shared.
+// The subscription panel of one viewable calendar (panel only: the host owns the toggle and
+// renders this only while open, so the plaintext URL is dropped when the host closes it). Every
+// member can subscribe, but only an owner may pick the full feed; Contributors and Viewers get
+// "mine + unassigned" only. The token list shows exactly what the service returns.
 @Component({
-  selector: 'app-calendar-subscribe',
+  selector: 'app-calendar-subscribe-panel',
   imports: [DatePipe, TranslatePipe, IcalSubscribeLinks, SegmentedControl],
-  templateUrl: './calendar-subscribe.html',
+  templateUrl: './calendar-subscribe-panel.html',
 })
-export class CalendarSubscribe {
+export class CalendarSubscribePanel {
   private readonly calendars = inject(CalendarsService);
   private readonly translation = inject(TranslationService);
 
@@ -42,14 +42,9 @@ export class CalendarSubscribe {
 
   protected readonly kindLabels = KIND_LABELS;
   protected readonly kindDescriptions = KIND_DESCRIPTIONS;
-  protected readonly open = signal(false);
   protected readonly isOwner = computed(() => this.calendar().role === 'Owner');
 
-  // Members have no picker; the owner's choice falls back to Everything when the panel reopens.
-  protected readonly kind = linkedSignal<boolean, IcalFeedKind>({
-    source: () => this.open(),
-    computation: () => 'Everything',
-  });
+  protected readonly kind = signal<IcalFeedKind>('Everything');
   protected readonly effectiveKind = computed<IcalFeedKind>(() =>
     this.isOwner() ? this.kind() : 'MineAndUnassigned',
   );
@@ -60,29 +55,19 @@ export class CalendarSubscribe {
     })),
   );
 
-  // Only loaded while the panel is open.
   protected readonly tokens = resource({
-    params: () => (this.open() ? this.calendar().id : undefined),
+    params: () => this.calendar().id,
     loader: ({ params }) => this.calendars.listIcalTokens(params),
   });
 
   protected readonly creating = createAction();
   protected readonly revoking = createAction<string>();
-  // The plaintext URL only exists right after creation; closing the panel drops it.
-  protected readonly newUrl = linkedSignal<boolean, string | null>({
-    source: () => this.open(),
-    computation: () => null,
-  });
+  // The plaintext URL only exists right after creation.
+  protected readonly newUrl = signal<string | null>(null);
   protected readonly copied = linkedSignal<string | null, boolean>({
     source: () => this.newUrl(),
     computation: () => false,
   });
-
-  protected toggle(): void {
-    this.open.update((value) => !value);
-    this.creating.clearError();
-    this.revoking.clearError();
-  }
 
   protected async create(): Promise<void> {
     this.newUrl.set(null);

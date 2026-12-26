@@ -6,6 +6,7 @@ export const calendar = {
     title: 'This week',
     loading: 'Loading your calendars…',
     loadError: 'Unable to load your calendars.',
+    subscribeLink: 'Subscribe to your calendars in Manage calendars',
     empty: 'Nothing planned this week.',
     previousWeek: 'Previous week',
     nextWeek: 'Next week',
@@ -143,9 +144,6 @@ export const calendar = {
     },
   },
   subscribe: {
-    showButton: 'Subscribe to {calendar}',
-    hideButton: 'Close {calendar}',
-    title: 'Subscribe to {calendar}',
     description:
       'Generate a private link to subscribe to this calendar in an external calendar app (e.g. Google Calendar, Apple Calendar, Outlook).',
     memberExplanation:

@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -167,6 +168,7 @@ describe('CalendarAgenda', () => {
     await TestBed.configureTestingModule({
       imports: [CalendarAgenda],
       providers: [
+        provideRouter([]),
         { provide: UsersService, useValue: usersStub },
         { provide: CalendarsService, useValue: calendarsStub },
         { provide: GuardiansService, useValue: guardiansStub },
@@ -362,6 +364,61 @@ describe('CalendarAgenda', () => {
 
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).toContain('Unable to load your calendars.');
+  });
+
+  describe('Subscribe link', () => {
+    function subscribeLink(fixture: ComponentFixture<unknown>): HTMLAnchorElement | null {
+      const links = Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLAnchorElement>('a'),
+      );
+      return (
+        links.find((a) =>
+          a.textContent?.includes('Subscribe to your calendars in Manage calendars'),
+        ) ?? null
+      );
+    }
+
+    it('shows one link to Manage calendars when the user has calendars', async () => {
+      const { fixture } = await setup({
+        calendars: { listMyCalendars: vi.fn(async () => [calendarSummary(), calendarSummary()]) },
+      });
+      await settle(fixture);
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      const link = subscribeLink(fixture);
+      expect(link).not.toBeNull();
+      expect(link?.getAttribute('href')).toBe('/guardian/admin#manage-calendars');
+      expect(
+        Array.from(compiled.querySelectorAll('a')).filter((a) =>
+          a.textContent?.includes('Subscribe to your calendars'),
+        ),
+      ).toHaveLength(1);
+    });
+
+    it('no longer renders per-calendar subscribe panels', async () => {
+      const { fixture } = await setup();
+      await settle(fixture);
+
+      expect(
+        (fixture.nativeElement as HTMLElement).querySelector('app-calendar-subscribe'),
+      ).toBeNull();
+    });
+
+    it('hides the link when the user has no calendars', async () => {
+      const { fixture } = await setup({ calendars: { listMyCalendars: vi.fn(async () => []) } });
+      await settle(fixture);
+
+      expect(subscribeLink(fixture)).toBeNull();
+    });
+
+    it('hides the link when listMyCalendars fails', async () => {
+      const { fixture } = await setup({
+        calendars: { listMyCalendars: vi.fn(async () => Promise.reject(new Error('boom'))) },
+      });
+      await settle(fixture);
+
+      expect(subscribeLink(fixture)).toBeNull();
+    });
   });
 
   it('shows the translated error message when listOccurrencesInRange rejects', async () => {

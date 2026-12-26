@@ -6,13 +6,26 @@
 
 ## Open
 
+### Subscribe in Manage calendars: run the e2e spec (2026-12-26)
+
+Issue #273. `e2e/calendar-ical-and-transfer.spec.ts` was typechecked and linted but not run, because the
+devcontainer stack (Postgres, Keycloak, Mailpit, API, frontend) was not reachable.
+
+- [ ] **Run `task test:e2e`** for `calendar-ical-and-transfer.spec.ts`: the new Viewer test, the
+      fragment-landing assertions (heading in viewport, focused, not under the sticky header) for the
+      Owner, Contributor and Viewer paths, the Revoke assertions and the one-link assertion on the
+      calendar page.
+- [ ] **Run `task docs:screenshots`** and commit the changed images: the Subscribe panel in Manage calendars
+      (`guardian-admin`) and the calendar page's link to it. The stack was not reachable.
+- [ ] **Run `task test:frontend`** and `task test:e2e` in full once the stack is up; only the targeted specs ran.
+
 ### Calendar iCal feed: mine + unassigned tokens (2026-12-23)
 
 Plan in [Calendar iCal feed: mine + unassigned](docs/backend/analysis/calendar-ical-feed-mine-and-unassigned.md)
 (issue #256). The code and specs are done; these runs need the devcontainer stack (Postgres, Keycloak).
 
-- [ ] **Run `task docs:screenshots`** and commit the changed images: Subscribe on the guardian calendar and the
-      "Mine + unassigned" label on the settings page.
+- [ ] **Run `task docs:screenshots`** and commit the changed images: the Subscribe panel in Manage calendars
+      (moved there by issue #273) and the "Mine + unassigned" label on the settings page.
 - [ ] **Run `task test:e2e`**: `calendar-ical-and-transfer.spec.ts` (the existing test and the new Contributor test).
 
 ### Built-in flash-card sets: human review (2026-11-27)

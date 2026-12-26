@@ -90,13 +90,16 @@
       </div>
     }
 
-    <div class="mb-5 space-y-3">
-      @for (calendar of myCalendars(); track calendar.id) {
-        <div>
-          <app-calendar-subscribe [calendar]="calendar" />
-        </div>
-      }
-    </div>
+    @if (myCalendars().length > 0) {
+      <p class="mb-5 text-sm">
+        <a
+          class="font-medium text-emerald-700 dark:text-emerald-400 underline hover:no-underline"
+          routerLink="/guardian/admin"
+          fragment="manage-calendars"
+          >{{ 'calendar.agenda.subscribeLink' | translate }}</a
+        >
+      </p>
+    }
 
     @if (viewMode() === 'month') {
       <app-month-grid

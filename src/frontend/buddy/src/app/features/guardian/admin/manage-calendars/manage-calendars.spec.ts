@@ -1,12 +1,9 @@
-import { DatePipe } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   CalendarSummary,
   CalendarsService,
-  IcalTokenSummary,
   IssuedIcalToken,
 } from '../../../../core/calendars.service';
 import { browserTimeZoneId } from '../../../../core/date-utils';
@@ -22,22 +19,12 @@ describe('ManageCalendars', () => {
     return { id: 'group-1', name: 'Family', role: 'Owner', ...overrides };
   }
 
-  function icalToken(overrides: Partial<IcalTokenSummary> = {}): IcalTokenSummary {
-    return {
-      tokenId: 'token-1',
-      issuedAt: '2026-08-01T00:00:00Z',
-      kind: 'Everything',
-      ...overrides,
-    };
-  }
-
-  function issuedToken(overrides: Partial<IssuedIcalToken> = {}): IssuedIcalToken {
+  function issuedToken(): IssuedIcalToken {
     return {
       tokenId: 'token-new',
       token: 'plaintext-secret',
       subscriptionPath: '/ical/token-new.ics',
-      ...overrides,
-    };
+    } as IssuedIcalToken;
   }
 
   interface Stubs {
@@ -170,7 +157,7 @@ describe('ManageCalendars', () => {
   }
 
   function icalPanelOpen(compiled: HTMLElement): boolean {
-    return findButtonByText(compiled, 'Generate new link') !== undefined;
+    return compiled.querySelector('app-calendar-subscribe-panel') !== null;
   }
 
   const twoCalendars = () => [
@@ -236,27 +223,29 @@ describe('ManageCalendars', () => {
     expect(compiled.textContent).toContain('Viewer');
   });
 
-  it('hides the owner-only action buttons for a calendar the caller only contributes to', async () => {
+  it('shows Subscribe but hides the owner-only action buttons for a calendar the caller only contributes to', async () => {
     const { fixture } = await setup({
       calendars: { listMyCalendars: vi.fn(async () => [calendar({ role: 'Contributor' })]) },
     });
     await settle(fixture);
 
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(findButtonByText(compiled, 'Subscribe')).toBeUndefined();
+    expect(findButtonByText(compiled, 'Subscribe')).toBeTruthy();
     expect(findButtonByText(compiled, 'Move to group')).toBeUndefined();
     expect(findButtonByText(compiled, 'Change icon')).toBeUndefined();
     expect(findButtonByText(compiled, 'Delete')).toBeUndefined();
   });
 
-  it('hides the owner-only action buttons for a calendar the caller only views', async () => {
+  it('shows Subscribe but hides the owner-only action buttons for a calendar the caller only views', async () => {
     const { fixture } = await setup({
       calendars: { listMyCalendars: vi.fn(async () => [calendar({ role: 'Viewer' })]) },
     });
     await settle(fixture);
 
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(findButtonByText(compiled, 'Subscribe')).toBeUndefined();
+    expect(findButtonByText(compiled, 'Subscribe')).toBeTruthy();
+    expect(findButtonByText(compiled, 'Move to group')).toBeUndefined();
+    expect(findButtonByText(compiled, 'Change icon')).toBeUndefined();
     expect(findButtonByText(compiled, 'Delete')).toBeUndefined();
   });
 
@@ -848,6 +837,46 @@ describe('ManageCalendars', () => {
     expect(findButtonByText(compiled, 'Cancel')!.disabled).toBe(true);
   });
 
+  // ----- Subscribe panel (the panel's own behaviour is covered by its spec) -----
+
+  it.each(['Owner', 'Contributor', 'Viewer'] as const)(
+    'opens the subscribe panel for the open calendar when a %s clicks Subscribe, and closes it on a second click',
+    async (role) => {
+      const listIcalTokens = vi.fn(async () => []);
+      const { fixture } = await setup({
+        calendars: { listMyCalendars: vi.fn(async () => [calendar({ role })]), listIcalTokens },
+      });
+      await settle(fixture);
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(icalPanelOpen(compiled)).toBe(false);
+
+      findButtonByText(compiled, 'Subscribe')!.click();
+      await settle(fixture);
+      expect(icalPanelOpen(compiled)).toBe(true);
+      expect(listIcalTokens).toHaveBeenCalledWith('cal-1');
+      expect(findButtonByText(compiled, 'Close')).toBeTruthy();
+
+      findButtonByText(compiled, 'Close')!.click();
+      await settle(fixture);
+      expect(icalPanelOpen(compiled)).toBe(false);
+    },
+  );
+
+  it('opens the subscribe panel only for the calendar whose button was clicked', async () => {
+    const { fixture } = await setup({
+      calendars: { listMyCalendars: vi.fn(async () => twoCalendars()) },
+    });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    buttonsByText(compiled, 'Subscribe')[1].click();
+    await settle(fixture);
+
+    expect(compiled.querySelectorAll('app-calendar-subscribe-panel')).toHaveLength(1);
+    expect(compiled.querySelector('li:nth-of-type(2) app-calendar-subscribe-panel')).toBeTruthy();
+  });
+
   // ----- Panel mutual exclusivity -----
 
   it('opening the move panel closes an open change-icon panel', async () => {
@@ -901,492 +930,6 @@ describe('ManageCalendars', () => {
     await settle(fixture);
 
     expect(compiled.querySelector('input[name="editIconValue"]')).toBeNull();
-  });
-
-  // ----- iCal subscription tokens -----
-
-  it('loads and shows a transient loading message when the iCal panel is opened', async () => {
-    const { fixture, calendars } = await setup({
-      calendars: { listMyCalendars: vi.fn(async () => [calendar()]) },
-    });
-    await settle(fixture);
-
-    const compiled = fixture.nativeElement as HTMLElement;
-    findButtonByText(compiled, 'Subscribe')!.click();
-    fixture.detectChanges();
-
-    expect(compiled.textContent).toContain('Loading links…');
-    await settle(fixture);
-
-    expect(calendars.listIcalTokens).toHaveBeenCalledWith('cal-1');
-  });
-
-  it('shows the empty state when a calendar has no subscription tokens', async () => {
-    const { fixture } = await setup({
-      calendars: { listMyCalendars: vi.fn(async () => [calendar()]) },
-    });
-    await settle(fixture);
-
-    const compiled = fixture.nativeElement as HTMLElement;
-    findButtonByText(compiled, 'Subscribe')!.click();
-    await settle(fixture);
-
-    expect(compiled.textContent).toContain(
-      'You have no subscription links of your own for this calendar yet.',
-    );
-  });
-
-  it('shows an error when loading iCal tokens fails', async () => {
-    const { fixture } = await setup({
-      calendars: {
-        listMyCalendars: vi.fn(async () => [calendar()]),
-        listIcalTokens: vi.fn(async () => Promise.reject(new Error('boom'))),
-      },
-    });
-    await settle(fixture);
-
-    const compiled = fixture.nativeElement as HTMLElement;
-    findButtonByText(compiled, 'Subscribe')!.click();
-    await settle(fixture);
-
-    expect(compiled.textContent).toContain('Unable to load subscription links.');
-  });
-
-  it('lists existing tokens with their issued date and a revoke button each', async () => {
-    const datePipe = new DatePipe('en-US');
-    const expectedDate = datePipe.transform('2026-08-01T00:00:00Z', 'mediumDate');
-    const tokens = [
-      icalToken({ tokenId: 'token-a', issuedAt: '2026-08-01T00:00:00Z' }),
-      icalToken({ tokenId: 'token-b', issuedAt: '2026-08-05T00:00:00Z' }),
-    ];
-    const { fixture } = await setup({
-      calendars: {
-        listMyCalendars: vi.fn(async () => [calendar()]),
-        listIcalTokens: vi.fn(async () => tokens),
-      },
-    });
-    await settle(fixture);
-
-    const compiled = fixture.nativeElement as HTMLElement;
-    findButtonByText(compiled, 'Subscribe')!.click();
-    await settle(fixture);
-
-    expect(compiled.textContent).toContain(`Created ${expectedDate}`);
-    expect(
-      Array.from(compiled.querySelectorAll('button')).filter(
-        (button) => button.textContent?.trim() === 'Revoke',
-      ),
-    ).toHaveLength(2);
-  });
-
-  it('closes the iCal panel on a second click without reloading tokens', async () => {
-    const listIcalTokens = vi.fn(async () => []);
-    const { fixture } = await setup({
-      calendars: { listMyCalendars: vi.fn(async () => [calendar()]), listIcalTokens },
-    });
-    await settle(fixture);
-
-    const compiled = fixture.nativeElement as HTMLElement;
-    findButtonByText(compiled, 'Subscribe')!.click();
-    await settle(fixture);
-    expect(listIcalTokens).toHaveBeenCalledTimes(1);
-
-    findButtonByText(compiled, 'Close')!.click();
-    await settle(fixture);
-
-    expect(compiled.textContent).not.toContain(
-      'You have no subscription links of your own for this calendar yet.',
-    );
-    expect(listIcalTokens).toHaveBeenCalledTimes(1);
-  });
-
-  it('shows a generating state while creating a new token, then the plaintext feed URL and a copy button', async () => {
-    const listIcalTokens = vi.fn(async () => []);
-    const { fixture, calendars } = await setup({
-      calendars: {
-        listMyCalendars: vi.fn(async () => [calendar()]),
-        listIcalTokens,
-        createIcalToken: vi.fn(async () =>
-          issuedToken({ subscriptionPath: '/ical/token-new.ics' }),
-        ),
-      },
-    });
-    await settle(fixture);
-
-    const compiled = fixture.nativeElement as HTMLElement;
-    findButtonByText(compiled, 'Subscribe')!.click();
-    await settle(fixture);
-
-    findButtonByText(compiled, 'Generate new link')!.click();
-    fixture.detectChanges();
-
-    expect(compiled.textContent).toContain('Generating…');
-    expect(findButtonByText(compiled, 'Generating…')!.disabled).toBe(true);
-
-    await settle(fixture);
-
-    expect(calendars.icalFeedUrl).toHaveBeenCalledWith('/ical/token-new.ics');
-    expect(compiled.textContent).toContain('https://api.buddy.test/ical/token-new.ics');
-    expect(compiled.textContent).toContain('Copy this link now -- it will not be shown again.');
-    expect(findButtonByText(compiled, 'Copy')).toBeTruthy();
-    expect(compiled.querySelector('app-ical-subscribe-links a')!.getAttribute('href')).toBe(
-      'webcal://api.buddy.test/ical/token-new.ics',
-    );
-    // The panel reloads the token list after issuing a new one.
-    expect(listIcalTokens).toHaveBeenCalledTimes(2);
-  });
-
-  it('shows an error when creating a new token fails', async () => {
-    const { fixture } = await setup({
-      calendars: {
-        listMyCalendars: vi.fn(async () => [calendar()]),
-        createIcalToken: vi.fn(async () => Promise.reject(new Error('boom'))),
-      },
-    });
-    await settle(fixture);
-
-    const compiled = fixture.nativeElement as HTMLElement;
-    findButtonByText(compiled, 'Subscribe')!.click();
-    await settle(fixture);
-
-    findButtonByText(compiled, 'Generate new link')!.click();
-    await settle(fixture);
-
-    expect(compiled.textContent).toContain('Unable to generate a subscription link.');
-  });
-
-  it('copies the newly issued feed URL to the clipboard and shows a confirmation', async () => {
-    const writeText = vi.fn(async () => undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-
-    const { fixture } = await setup({
-      calendars: {
-        listMyCalendars: vi.fn(async () => [calendar()]),
-        createIcalToken: vi.fn(async () =>
-          issuedToken({ subscriptionPath: '/ical/token-new.ics' }),
-        ),
-      },
-    });
-    await settle(fixture);
-
-    const compiled = fixture.nativeElement as HTMLElement;
-    findButtonByText(compiled, 'Subscribe')!.click();
-    await settle(fixture);
-    findButtonByText(compiled, 'Generate new link')!.click();
-    await settle(fixture);
-
-    findButtonByText(compiled, 'Copy')!.click();
-    await settle(fixture);
-
-    expect(writeText).toHaveBeenCalledWith('https://api.buddy.test/ical/token-new.ics');
-    expect(findButtonByText(compiled, 'Copied')).toBeTruthy();
-  });
-
-  it('leaves the copy button unchanged when the clipboard write fails', async () => {
-    const writeText = vi.fn(async () => Promise.reject(new Error('denied')));
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-
-    const { fixture } = await setup({
-      calendars: {
-        listMyCalendars: vi.fn(async () => [calendar()]),
-        createIcalToken: vi.fn(async () =>
-          issuedToken({ subscriptionPath: '/ical/token-new.ics' }),
-        ),
-      },
-    });
-    await settle(fixture);
-
-    const compiled = fixture.nativeElement as HTMLElement;
-    findButtonByText(compiled, 'Subscribe')!.click();
-    await settle(fixture);
-    findButtonByText(compiled, 'Generate new link')!.click();
-    await settle(fixture);
-
-    findButtonByText(compiled, 'Copy')!.click();
-    await settle(fixture);
-
-    expect(findButtonByText(compiled, 'Copy')).toBeTruthy();
-    expect(findButtonByText(compiled, 'Copied')).toBeUndefined();
-  });
-
-  it('revokes a token and reloads the token list', async () => {
-    let loadCount = 0;
-    const tokens = [icalToken({ tokenId: 'token-a' })];
-    const listIcalTokens = vi.fn(async () => (loadCount++ === 0 ? tokens : []));
-    const { fixture, calendars } = await setup({
-      calendars: { listMyCalendars: vi.fn(async () => [calendar()]), listIcalTokens },
-    });
-    await settle(fixture);
-
-    const compiled = fixture.nativeElement as HTMLElement;
-    findButtonByText(compiled, 'Subscribe')!.click();
-    await settle(fixture);
-
-    findButtonByText(compiled, 'Revoke')!.click();
-    await settle(fixture);
-
-    expect(calendars.revokeIcalToken).toHaveBeenCalledWith('cal-1', 'token-a');
-    expect(listIcalTokens).toHaveBeenCalledTimes(2);
-    expect(compiled.textContent).toContain(
-      'You have no subscription links of your own for this calendar yet.',
-    );
-  });
-
-  it('shows an error when revoking a token fails', async () => {
-    const tokens = [icalToken({ tokenId: 'token-a' })];
-    const { fixture } = await setup({
-      calendars: {
-        listMyCalendars: vi.fn(async () => [calendar()]),
-        listIcalTokens: vi.fn(async () => tokens),
-        revokeIcalToken: vi.fn(async () => Promise.reject(new Error('boom'))),
-      },
-    });
-    await settle(fixture);
-
-    const compiled = fixture.nativeElement as HTMLElement;
-    findButtonByText(compiled, 'Subscribe')!.click();
-    await settle(fixture);
-
-    findButtonByText(compiled, 'Revoke')!.click();
-    await settle(fixture);
-
-    expect(compiled.textContent).toContain('Unable to revoke this link.');
-  });
-
-  describe('iCal feed kind', () => {
-    async function openPanel(
-      calendars: Parameters<typeof setup>[0] extends infer O
-        ? O extends { calendars?: infer C }
-          ? C
-          : never
-        : never = {},
-    ) {
-      const result = await setup({
-        calendars: { listMyCalendars: vi.fn(async () => [calendar()]), ...calendars },
-      });
-      await settle(result.fixture);
-      const compiled = result.fixture.nativeElement as HTMLElement;
-      findButtonByText(compiled, 'Subscribe')!.click();
-      await settle(result.fixture);
-      return { ...result, compiled };
-    }
-
-    function radio(compiled: HTMLElement, label: string): HTMLButtonElement {
-      return Array.from(compiled.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(
-        (button) => button.textContent?.trim() === label,
-      )!;
-    }
-
-    it('preselects Everything and creates an Everything link by default', async () => {
-      const { fixture, calendars, compiled } = await openPanel();
-
-      expect(radio(compiled, 'Everything').getAttribute('aria-checked')).toBe('true');
-      expect(radio(compiled, 'Mine + unassigned').getAttribute('aria-checked')).toBe('false');
-      expect(compiled.textContent).toContain('Every event and task in the calendar.');
-
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-
-      expect(calendars.createIcalToken).toHaveBeenCalledWith('cal-1', 'Everything');
-    });
-
-    it('creates a MineAndUnassigned link after the picker is changed', async () => {
-      const { fixture, calendars, compiled } = await openPanel();
-
-      radio(compiled, 'Mine + unassigned').click();
-      await settle(fixture);
-
-      expect(radio(compiled, 'Mine + unassigned').getAttribute('aria-checked')).toBe('true');
-      expect(compiled.textContent).toContain('tasks assigned to you');
-
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-
-      expect(calendars.createIcalToken).toHaveBeenCalledWith('cal-1', 'MineAndUnassigned');
-    });
-
-    it('resets the picker to Everything when the panel is closed and opened again', async () => {
-      const { fixture, compiled } = await openPanel();
-
-      radio(compiled, 'Mine + unassigned').click();
-      await settle(fixture);
-      findButtonByText(compiled, 'Close')!.click();
-      await settle(fixture);
-      findButtonByText(compiled, 'Subscribe')!.click();
-      await settle(fixture);
-
-      expect(radio(compiled, 'Everything').getAttribute('aria-checked')).toBe('true');
-    });
-
-    it('resets the picker when another panel closes the iCal panel', async () => {
-      const { fixture, compiled } = await openPanel();
-
-      radio(compiled, 'Mine + unassigned').click();
-      await settle(fixture);
-      findButtonByText(compiled, 'Move to group')!.click();
-      await settle(fixture);
-      findButtonByText(compiled, 'Subscribe')!.click();
-      await settle(fixture);
-
-      expect(radio(compiled, 'Everything').getAttribute('aria-checked')).toBe('true');
-    });
-
-    it('resets the picker when the panel moves to another calendar', async () => {
-      const { fixture, compiled } = await openPanel({
-        listMyCalendars: vi.fn(async () => [calendar(), calendar({ id: 'cal-2', name: 'Second' })]),
-      });
-
-      radio(compiled, 'Mine + unassigned').click();
-      await settle(fixture);
-      const subscribeButtons = Array.from(compiled.querySelectorAll('button')).filter(
-        (button) => button.textContent?.trim() === 'Subscribe',
-      );
-      subscribeButtons[0]!.click();
-      await settle(fixture);
-
-      expect(radio(compiled, 'Everything').getAttribute('aria-checked')).toBe('true');
-    });
-
-    it('labels each listed token with its kind', async () => {
-      const { compiled } = await openPanel({
-        listIcalTokens: vi.fn(async () => [
-          icalToken({ tokenId: 'token-a', kind: 'Everything' }),
-          icalToken({ tokenId: 'token-b', kind: 'MineAndUnassigned' }),
-        ]),
-      });
-
-      const items = Array.from(compiled.querySelectorAll('li ul li'));
-      expect(items).toHaveLength(2);
-      expect(items[0]!.textContent).toContain('Shows Everything');
-      expect(items[1]!.textContent).toContain('Shows Mine + unassigned');
-    });
-
-    it('shows a friendly error and no raw message when creating is forbidden', async () => {
-      const { fixture, compiled } = await openPanel({
-        createIcalToken: vi.fn(async () =>
-          Promise.reject(new HttpErrorResponse({ status: 403, error: 'raw-forbidden-body' })),
-        ),
-      });
-
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-
-      expect(compiled.textContent).toContain('Unable to generate a subscription link.');
-      expect(compiled.textContent).not.toContain('raw-forbidden-body');
-      expect(compiled.textContent).not.toContain('403');
-    });
-
-    it('shows a friendly error and no raw message when the calendar is gone on create', async () => {
-      const { fixture, compiled } = await openPanel({
-        createIcalToken: vi.fn(async () =>
-          Promise.reject(new HttpErrorResponse({ status: 404, error: 'raw-missing-body' })),
-        ),
-      });
-
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-
-      expect(compiled.textContent).toContain('Unable to generate a subscription link.');
-      expect(compiled.textContent).not.toContain('raw-missing-body');
-    });
-
-    it('reloads the list after a revoke 404 and still reports the failure', async () => {
-      let loadCount = 0;
-      const listIcalTokens = vi.fn(async () =>
-        loadCount++ === 0 ? [icalToken({ tokenId: 'token-a' })] : [],
-      );
-      const { fixture, compiled } = await openPanel({
-        listIcalTokens,
-        revokeIcalToken: vi.fn(async () =>
-          Promise.reject(new HttpErrorResponse({ status: 404, error: 'raw-gone-body' })),
-        ),
-      });
-
-      findButtonByText(compiled, 'Revoke')!.click();
-      await settle(fixture);
-
-      expect(listIcalTokens).toHaveBeenCalledTimes(2);
-      expect(compiled.textContent).toContain('Unable to revoke this link.');
-      expect(compiled.textContent).not.toContain('raw-gone-body');
-      expect(findButtonByText(compiled, 'Revoke')).toBeUndefined();
-    });
-
-    it('does not reload the list after a revoke failure that is not a 404', async () => {
-      const listIcalTokens = vi.fn(async () => [icalToken({ tokenId: 'token-a' })]);
-      const { fixture, compiled } = await openPanel({
-        listIcalTokens,
-        revokeIcalToken: vi.fn(async () => Promise.reject(new HttpErrorResponse({ status: 500 }))),
-      });
-
-      findButtonByText(compiled, 'Revoke')!.click();
-      await settle(fixture);
-
-      expect(listIcalTokens).toHaveBeenCalledTimes(1);
-      expect(compiled.textContent).toContain('Unable to revoke this link.');
-    });
-
-    it('shows the empty state after a role loss empties the list', async () => {
-      let loadCount = 0;
-      const listIcalTokens = vi.fn(async () =>
-        loadCount++ === 0 ? [icalToken({ tokenId: 'token-a' })] : [],
-      );
-      const { fixture, compiled } = await openPanel({
-        listIcalTokens,
-        revokeIcalToken: vi.fn(async () => Promise.reject(new HttpErrorResponse({ status: 404 }))),
-      });
-
-      findButtonByText(compiled, 'Revoke')!.click();
-      await settle(fixture);
-
-      expect(compiled.textContent).toContain(
-        'You have no subscription links of your own for this calendar yet.',
-      );
-    });
-  });
-
-  describe('after a failed revoke', () => {
-    async function failRevoke() {
-      const tokens = [icalToken({ tokenId: 'token-a' })];
-      const { fixture } = await setup({
-        calendars: {
-          listMyCalendars: vi.fn(async () => [calendar()]),
-          listIcalTokens: vi.fn(async () => tokens),
-          revokeIcalToken: vi.fn(async () => Promise.reject(new Error('boom'))),
-        },
-      });
-      await settle(fixture);
-
-      const compiled = fixture.nativeElement as HTMLElement;
-      findButtonByText(compiled, 'Subscribe')!.click();
-      await settle(fixture);
-      findButtonByText(compiled, 'Revoke')!.click();
-      await settle(fixture);
-      expect(compiled.textContent).toContain('Unable to revoke this link.');
-
-      return { fixture, compiled };
-    }
-
-    it('hides the revoke error when the iCal panel is closed and opened again', async () => {
-      const { fixture, compiled } = await failRevoke();
-
-      findButtonByText(compiled, 'Close')!.click();
-      await settle(fixture);
-      findButtonByText(compiled, 'Subscribe')!.click();
-      await settle(fixture);
-
-      expect(icalPanelOpen(compiled)).toBe(true);
-      expect(compiled.textContent).not.toContain('Unable to revoke this link.');
-    });
-
-    it('hides the revoke error once a new link has been generated', async () => {
-      const { fixture, compiled } = await failRevoke();
-
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-
-      expect(compiled.textContent).toContain('https://api.buddy.test/ical/token-new.ics');
-      expect(compiled.textContent).not.toContain('Unable to revoke this link.');
-    });
   });
 
   // ----- In-flight, retry and reset behaviour -----
@@ -1671,173 +1214,6 @@ describe('ManageCalendars', () => {
       await settle(fixture);
 
       expect(compiled.textContent).not.toContain('Unable to delete this calendar.');
-    });
-  });
-
-  describe('iCal in flight and retry', () => {
-    async function openIcal(fixture: Awaited<ReturnType<typeof setup>>['fixture']) {
-      await settle(fixture);
-      findButtonByText(fixture.nativeElement as HTMLElement, 'Subscribe')!.click();
-      await settle(fixture);
-    }
-
-    it('re-enables Generate after a failure and clears the error when generating again', async () => {
-      const pending = deferred<IssuedIcalToken>();
-      const createIcalToken = vi
-        .fn()
-        .mockRejectedValueOnce(new Error('boom'))
-        .mockReturnValueOnce(pending.promise);
-      const { fixture } = await setup({
-        calendars: { listMyCalendars: vi.fn(async () => [calendar()]), createIcalToken },
-      });
-      await openIcal(fixture);
-
-      const compiled = fixture.nativeElement as HTMLElement;
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-      expect(compiled.textContent).toContain('Unable to generate a subscription link.');
-      expect(findButtonByText(compiled, 'Generate new link')!.disabled).toBe(false);
-
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-
-      expect(compiled.textContent).not.toContain('Unable to generate a subscription link.');
-
-      pending.resolve(issuedToken());
-      await settle(fixture);
-    });
-
-    it('hides the previous feed URL while a replacement link is being generated', async () => {
-      const pending = deferred<IssuedIcalToken>();
-      const createIcalToken = vi
-        .fn()
-        .mockResolvedValueOnce(issuedToken({ subscriptionPath: '/ical/first.ics' }))
-        .mockReturnValueOnce(pending.promise);
-      const { fixture } = await setup({
-        calendars: { listMyCalendars: vi.fn(async () => [calendar()]), createIcalToken },
-      });
-      await openIcal(fixture);
-
-      const compiled = fixture.nativeElement as HTMLElement;
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-      expect(compiled.textContent).toContain('https://api.buddy.test/ical/first.ics');
-
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-
-      expect(compiled.textContent).not.toContain('https://api.buddy.test/ical/first.ics');
-
-      pending.resolve(issuedToken({ subscriptionPath: '/ical/second.ics' }));
-      await settle(fixture);
-      expect(compiled.textContent).toContain('https://api.buddy.test/ical/second.ics');
-    });
-
-    it('forgets the feed URL and the create error once the panel is closed and reopened', async () => {
-      const createIcalToken = vi
-        .fn()
-        .mockResolvedValueOnce(issuedToken({ subscriptionPath: '/ical/first.ics' }))
-        .mockRejectedValueOnce(new Error('boom'));
-      const { fixture } = await setup({
-        calendars: { listMyCalendars: vi.fn(async () => [calendar()]), createIcalToken },
-      });
-      await openIcal(fixture);
-
-      const compiled = fixture.nativeElement as HTMLElement;
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-      findButtonByText(compiled, 'Close')!.click();
-      await settle(fixture);
-      findButtonByText(compiled, 'Subscribe')!.click();
-      await settle(fixture);
-      expect(compiled.textContent).not.toContain('https://api.buddy.test/ical/first.ics');
-
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-      expect(compiled.textContent).toContain('Unable to generate a subscription link.');
-      findButtonByText(compiled, 'Close')!.click();
-      await settle(fixture);
-      findButtonByText(compiled, 'Subscribe')!.click();
-      await settle(fixture);
-
-      expect(compiled.textContent).not.toContain('Unable to generate a subscription link.');
-    });
-
-    it('disables the revoke button in flight, re-enables it after a failure and hides the error on retry', async () => {
-      const pending = deferred<void>();
-      const revokeIcalToken = vi
-        .fn()
-        .mockRejectedValueOnce(new Error('boom'))
-        .mockReturnValueOnce(pending.promise);
-      const { fixture } = await setup({
-        calendars: {
-          listMyCalendars: vi.fn(async () => [calendar()]),
-          listIcalTokens: vi.fn(async () => [icalToken({ tokenId: 'token-a' })]),
-          revokeIcalToken,
-        },
-      });
-      await openIcal(fixture);
-
-      const compiled = fixture.nativeElement as HTMLElement;
-      findButtonByText(compiled, 'Revoke')!.click();
-      await settle(fixture);
-      expect(compiled.textContent).toContain('Unable to revoke this link.');
-      expect(findButtonByText(compiled, 'Revoke')!.disabled).toBe(false);
-
-      findButtonByText(compiled, 'Revoke')!.click();
-      await settle(fixture);
-
-      expect(findButtonByText(compiled, 'Revoke')!.disabled).toBe(true);
-      expect(compiled.textContent).not.toContain('Unable to revoke this link.');
-
-      pending.resolve();
-      await settle(fixture);
-    });
-
-    it('clears an earlier token load error when the panel reloads successfully', async () => {
-      const listIcalTokens = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue([]);
-      const { fixture } = await setup({
-        calendars: { listMyCalendars: vi.fn(async () => [calendar()]), listIcalTokens },
-      });
-      await openIcal(fixture);
-
-      const compiled = fixture.nativeElement as HTMLElement;
-      expect(compiled.textContent).toContain('Unable to load subscription links.');
-
-      findButtonByText(compiled, 'Close')!.click();
-      await settle(fixture);
-      findButtonByText(compiled, 'Subscribe')!.click();
-      await settle(fixture);
-
-      expect(compiled.textContent).not.toContain('Unable to load subscription links.');
-      expect(compiled.textContent).toContain(
-        'You have no subscription links of your own for this calendar yet.',
-      );
-    });
-
-    it('drops the copied confirmation when a later clipboard write fails', async () => {
-      const writeText = vi
-        .fn()
-        .mockResolvedValueOnce(undefined)
-        .mockRejectedValueOnce(new Error('denied'));
-      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-      const { fixture } = await setup({
-        calendars: { listMyCalendars: vi.fn(async () => [calendar()]) },
-      });
-      await openIcal(fixture);
-
-      const compiled = fixture.nativeElement as HTMLElement;
-      findButtonByText(compiled, 'Generate new link')!.click();
-      await settle(fixture);
-      findButtonByText(compiled, 'Copy')!.click();
-      await settle(fixture);
-      expect(findButtonByText(compiled, 'Copied')).toBeTruthy();
-
-      findButtonByText(compiled, 'Copied')!.click();
-      await settle(fixture);
-
-      expect(findButtonByText(compiled, 'Copy')).toBeTruthy();
-      expect(findButtonByText(compiled, 'Copied')).toBeUndefined();
     });
   });
 

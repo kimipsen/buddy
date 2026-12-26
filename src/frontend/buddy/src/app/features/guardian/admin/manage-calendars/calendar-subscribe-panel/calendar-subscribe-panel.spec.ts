@@ -1,21 +1,17 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   CalendarRole,
   CalendarsService,
-  CalendarSummary,
   IcalTokenSummary,
-} from '../../../../core/calendars.service';
-import { CalendarSubscribe } from './calendar-subscribe';
+} from '../../../../../core/calendars.service';
+import { CALENDAR_ROLES, calendarSummary } from '../calendar-test-fixtures';
+import { CalendarSubscribePanel } from './calendar-subscribe-panel';
 
-describe('CalendarSubscribe', () => {
+describe('CalendarSubscribePanel', () => {
   const feedPath = '/calendars/feeds/cal-1/ical/plaintext-secret';
-
-  function calendar(role: CalendarRole): CalendarSummary {
-    return { id: 'cal-1', name: 'Family', role } as CalendarSummary;
-  }
 
   function token(overrides: Partial<IcalTokenSummary> = {}): IcalTokenSummary {
     return {
@@ -42,13 +38,14 @@ describe('CalendarSubscribe', () => {
     } as Partial<CalendarsService>;
 
     await TestBed.configureTestingModule({
-      imports: [CalendarSubscribe],
+      imports: [CalendarSubscribePanel],
       providers: [{ provide: CalendarsService, useValue: stub }],
     }).compileComponents();
 
-    const fixture = TestBed.createComponent(CalendarSubscribe);
-    fixture.componentRef.setInput('calendar', calendar(role));
+    const fixture = TestBed.createComponent(CalendarSubscribePanel);
+    fixture.componentRef.setInput('calendar', calendarSummary(role));
     fixture.detectChanges();
+    await settle(fixture);
     return { fixture, service: stub, el: fixture.nativeElement as HTMLElement };
   }
 
@@ -64,34 +61,36 @@ describe('CalendarSubscribe', () => {
     return Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === text);
   }
 
-  async function openPanel(fixture: { detectChanges: () => void }, el: HTMLElement) {
-    button(el, 'Subscribe to Family')!.click();
+  async function generate(fixture: { detectChanges: () => void }, el: HTMLElement) {
+    button(el, 'Generate new link')!.click();
     await settle(fixture);
   }
 
-  it('is closed by default and loads nothing until opened', async () => {
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'clipboard');
+  });
+
+  it('loads the tokens of the calendar on creation, with no toggle button of its own', async () => {
     const { el, service } = await setup('Owner');
 
-    expect(el.textContent).not.toContain('Generate new link');
-    expect(service.listIcalTokens).not.toHaveBeenCalled();
+    expect(service.listIcalTokens).toHaveBeenCalledWith('cal-1');
+    expect(el.querySelector('[aria-expanded]')).toBeNull();
+    expect(button(el, 'Generate new link')).toBeDefined();
   });
 
   it('lets an owner pick the kind, with Everything preselected', async () => {
     const { fixture, el, service } = await setup('Owner');
-    await openPanel(fixture, el);
 
     const radios = Array.from(el.querySelectorAll('[role="radio"]'));
     expect(radios.map((r) => r.textContent?.trim())).toEqual(['Everything', 'Mine + unassigned']);
     expect(radios[0].getAttribute('aria-checked')).toBe('true');
 
-    button(el, 'Generate new link')!.click();
-    await settle(fixture);
+    await generate(fixture, el);
     expect(service.createIcalToken).toHaveBeenCalledWith('cal-1', 'Everything');
 
     (radios[1] as HTMLElement).click();
     fixture.detectChanges();
-    button(el, 'Generate new link')!.click();
-    await settle(fixture);
+    await generate(fixture, el);
     expect(service.createIcalToken).toHaveBeenLastCalledWith('cal-1', 'MineAndUnassigned');
   });
 
@@ -99,31 +98,42 @@ describe('CalendarSubscribe', () => {
     'shows %s no picker and creates a MineAndUnassigned link',
     async (role) => {
       const { fixture, el, service } = await setup(role);
-      await openPanel(fixture, el);
 
+      expect(el.querySelector('app-segmented-control')).toBeNull();
       expect(el.querySelector('[role="radiogroup"]')).toBeNull();
       expect(el.textContent).toContain('tasks assigned to you and tasks nobody is assigned to');
 
-      button(el, 'Generate new link')!.click();
-      await settle(fixture);
+      await generate(fixture, el);
 
+      expect(service.createIcalToken).toHaveBeenCalledOnce();
       expect(service.createIcalToken).toHaveBeenCalledWith('cal-1', 'MineAndUnassigned');
       expect(el.textContent).toContain(`https://api.buddy.test${feedPath}`);
       expect(el.textContent).toContain('Copy this link now');
     },
   );
 
-  it('lists the tokens the service returns with their kind and reloads after a revoke', async () => {
+  it.each<CalendarRole>(CALENDAR_ROLES)(
+    'lists exactly the tokens the service returns for %s, of both kinds',
+    async (role) => {
+      const { el } = await setup(role, {
+        listIcalTokens: vi.fn(async () => [
+          token({ tokenId: 'a' }),
+          token({ tokenId: 'b', kind: 'Everything' }),
+        ]),
+      });
+
+      expect(el.querySelectorAll('li')).toHaveLength(2);
+      expect(el.textContent).toContain('Mine + unassigned');
+      expect(el.textContent).toContain('Everything');
+    },
+  );
+
+  it('reloads the list after a revoke', async () => {
     const listIcalTokens = vi
       .fn()
       .mockResolvedValueOnce([token({ tokenId: 'a' }), token({ tokenId: 'b', kind: 'Everything' })])
       .mockResolvedValue([token({ tokenId: 'b', kind: 'Everything' })]);
     const { fixture, el, service } = await setup('Owner', { listIcalTokens });
-    await openPanel(fixture, el);
-
-    expect(listIcalTokens).toHaveBeenCalledWith('cal-1');
-    expect(el.textContent).toContain('Mine + unassigned');
-    expect(el.querySelectorAll('li')).toHaveLength(2);
 
     button(el, 'Revoke')!.click();
     await settle(fixture);
@@ -132,36 +142,62 @@ describe('CalendarSubscribe', () => {
     expect(el.querySelectorAll('li')).toHaveLength(1);
   });
 
-  it('shows the empty state, also after a role loss empties the list', async () => {
-    const { fixture, el } = await setup('Viewer');
-    await openPanel(fixture, el);
+  it('shows the empty state', async () => {
+    const { el } = await setup('Viewer');
 
     expect(el.textContent).toContain('You have no subscription links of your own');
   });
 
   it('shows an error when loading the links fails', async () => {
-    const { fixture, el } = await setup('Owner', {
+    const { el } = await setup('Owner', {
       listIcalTokens: vi.fn(async () => Promise.reject(new Error('boom'))),
     });
-    await openPanel(fixture, el);
 
     expect(el.textContent).toContain('Unable to load subscription links.');
   });
 
-  it.each([403, 404])('shows a friendly message when create fails with %s', async (status) => {
+  it.each([403, 404, 500])('shows a friendly message when create fails with %s', async (status) => {
     const { fixture, el } = await setup('Contributor', {
       createIcalToken: vi.fn(async () =>
         Promise.reject(new HttpErrorResponse({ status, error: 'raw backend text' })),
       ),
     });
-    await openPanel(fixture, el);
 
-    button(el, 'Generate new link')!.click();
-    await settle(fixture);
+    await generate(fixture, el);
 
     expect(el.textContent).toContain('Unable to generate a subscription link.');
     expect(el.textContent).not.toContain('raw backend text');
     expect(el.textContent).not.toContain('Copy this link now');
+    expect(el.textContent).not.toContain(feedPath);
+  });
+
+  it('allows exactly one create call on a double click of Generate', async () => {
+    let release!: () => void;
+    const createIcalToken = vi.fn(
+      () =>
+        new Promise<never>((resolve) => {
+          release = () =>
+            resolve({
+              tokenId: 'token-new',
+              token: 'plaintext-secret',
+              subscriptionPath: feedPath,
+              issuedAt: '2026-11-10T00:00:00Z',
+              kind: 'MineAndUnassigned',
+            } as never);
+        }),
+    );
+    const { fixture, el } = await setup('Contributor', { createIcalToken });
+
+    const generateButton = button(el, 'Generate new link')!;
+    generateButton.click();
+    fixture.detectChanges();
+    expect(generateButton.disabled).toBe(true);
+    generateButton.click();
+
+    expect(createIcalToken).toHaveBeenCalledTimes(1);
+    release();
+    await settle(fixture);
+    expect(createIcalToken).toHaveBeenCalledTimes(1);
   });
 
   it('shows a friendly message and reloads the list when revoke fails with 404', async () => {
@@ -172,7 +208,6 @@ describe('CalendarSubscribe', () => {
         Promise.reject(new HttpErrorResponse({ status: 404, error: 'raw' })),
       ),
     });
-    await openPanel(fixture, el);
 
     button(el, 'Revoke')!.click();
     await settle(fixture);
@@ -183,21 +218,35 @@ describe('CalendarSubscribe', () => {
     expect(el.textContent).toContain('You have no subscription links of your own');
   });
 
-  it('copies the URL and drops it when the panel closes', async () => {
+  it('copies the URL, shows Copied, and drops the plaintext URL when destroyed', async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     const { fixture, el } = await setup('Contributor');
-    await openPanel(fixture, el);
-    button(el, 'Generate new link')!.click();
-    await settle(fixture);
+    await generate(fixture, el);
 
     button(el, 'Copy')!.click();
     await settle(fixture);
     expect(writeText).toHaveBeenCalledWith(`https://api.buddy.test${feedPath}`);
     expect(button(el, 'Copied')).toBeDefined();
 
-    button(el, 'Close Family')!.click();
+    // Closing the panel destroys it; reopening builds a new one that never saw the plaintext URL.
+    fixture.destroy();
+    const reopened = TestBed.createComponent(CalendarSubscribePanel);
+    reopened.componentRef.setInput('calendar', calendarSummary('Contributor'));
+    await settle(reopened);
+    expect((reopened.nativeElement as HTMLElement).textContent).not.toContain(feedPath);
+  });
+
+  it('keeps showing Copy when the clipboard write is rejected', async () => {
+    const writeText = vi.fn(async () => Promise.reject(new Error('denied')));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { fixture, el } = await setup('Owner');
+    await generate(fixture, el);
+
+    button(el, 'Copy')!.click();
     await settle(fixture);
-    expect(el.textContent).not.toContain(feedPath);
+
+    expect(button(el, 'Copy')).toBeDefined();
+    expect(button(el, 'Copied')).toBeUndefined();
   });
 });
