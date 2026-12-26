@@ -1602,6 +1602,20 @@ describe('GuardianCalendarNew', () => {
       expect(navigate).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['typing a title', (fixture: ComponentFixture<unknown>) => type(fixture, 'Two')],
+      ['changing the type', (fixture: ComponentFixture<unknown>) => press(fixture, 'Task')],
+    ])('%s clears the confirmation of the previous item', async (_, edit) => {
+      const { fixture } = await open();
+      await type(fixture, 'One');
+      await press(fixture, 'Save and add another');
+      expect(root(fixture).querySelector('[role="status"]')).not.toBeNull();
+
+      await edit(fixture);
+
+      expect(root(fixture).querySelector('[role="status"]')).toBeNull();
+    });
+
     it('a failed Save and add another shows no confirmation and clears an earlier one', async () => {
       const createItem = vi
         .fn<CalendarsService['createItem']>()

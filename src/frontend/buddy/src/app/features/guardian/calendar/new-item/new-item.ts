@@ -174,9 +174,6 @@ export class GuardianCalendarNew {
     this.myCalendars().filter((calendar) => CONTRIBUTE_ROLES.includes(calendar.role)),
   );
 
-  // Shown (and announced) after "Save and add another"; cleared on the next edit or submit.
-  protected readonly confirmation = signal('');
-
   // Defaults to the first calendar the guardian can contribute to, once one has loaded; a pick
   // (or that default) is kept across later loads.
   protected readonly newCalendarId = linkedSignal<CalendarSummary[], string>({
@@ -246,6 +243,34 @@ export class GuardianCalendarNew {
   // scheduleTaskFromTemplate instead of createItem. See setTaskSource/onTemplateSelected/createItem.
   protected readonly newTaskSource = signal<NewTaskSource>('manual');
   protected readonly newTaskTemplateId = signal('');
+
+  // Shown (and announced) after "Save and add another"; any change to a form field, or the next
+  // submit, clears it.
+  protected readonly confirmation = linkedSignal<unknown[], string>({
+    source: () => [
+      this.newCalendarId(),
+      this.newKind(),
+      this.newTitle(),
+      this.newIcon(),
+      this.newColor(),
+      this.newStartDate(),
+      this.newStartTime(),
+      this.newEndDate(),
+      this.newEndTime(),
+      this.newDueDate(),
+      this.newDueTime(),
+      this.newIsAllDay(),
+      this.newAlarms(),
+      this.newRepeat(),
+      this.newIntervalCount(),
+      this.newUntil(),
+      this.newWeekdays(),
+      this.newAssignedTo(),
+      this.newTaskSource(),
+      this.newTaskTemplateId(),
+    ],
+    computation: () => '',
+  });
   // Reads straight from the shared service state (like ManageTasks/AssignMealplan), filtered to
   // what's actually schedulable -- an archived template can still be listed here transiently right
   // after this component's own initial fetch races a manage-tasks tab archiving one, but never

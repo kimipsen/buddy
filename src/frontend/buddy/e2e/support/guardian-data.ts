@@ -167,7 +167,7 @@ export async function openNewCalendarItemPage(page: Page, calendarName: string):
 
 export interface AddCalendarItemOptions {
   calendarName: string;
-  // The page defaults to a task; "Event" is only clicked when asked for.
+  // The page defaults to an event; the type is only clicked when asked for.
   kind?: 'Event' | 'Task';
   title?: string;
   // Runs after the title is filled and before Save, for the fields only some specs touch (repeat,

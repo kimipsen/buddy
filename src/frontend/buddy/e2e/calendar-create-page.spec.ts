@@ -1,5 +1,6 @@
 import { expect, test } from './support/auth-fixture';
 import {
+  addCalendarItem,
   createCalendar,
   createGroup,
   openNewCalendarItemPage,
@@ -34,7 +35,11 @@ test.describe('calendar create page', () => {
 
     await page.goto('/guardian/calendar');
     await page.getByRole('button', { name: 'Month', exact: true }).click();
+    // The view and period reach the URL just after the click, so wait for each change.
+    await expect(page).toHaveURL(/view=month/);
+    const currentMonthUrl = page.url();
     await page.getByRole('button', { name: 'Next month' }).click();
+    await expect(page).not.toHaveURL(currentMonthUrl);
     const monthUrl = page.url();
 
     await page.getByRole('link', { name: 'New task or event' }).click();
@@ -58,19 +63,24 @@ test.describe('calendar create page', () => {
     const second = uniqueName('E2E Second');
 
     await openNewCalendarItemPage(page, calendarName);
+    await page.getByRole('radio', { name: 'Task', exact: true }).click();
     await page.getByLabel('Title').fill(first);
+    // Not the default date, so a reset to it would show. Still inside the week the calendar shows.
     const dueDate = page.getByLabel('Due date');
-    const keptDate = await dueDate.inputValue().catch(() => null);
+    const date = new Date(`${await dueDate.inputValue()}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + 3);
+    const keptDate = date.toISOString().slice(0, 10);
+    await dueDate.fill(keptDate);
     await page.getByRole('button', { name: 'Save and add another' }).click();
 
     await expect(page.getByRole('status')).toContainText(`Added "${first}".`);
     await expect(page).toHaveURL(/\/guardian\/calendar\/new/);
     await expect(page.getByLabel('Title')).toHaveValue('');
-    if (keptDate !== null) {
-      await expect(dueDate).toHaveValue(keptDate);
-    }
+    await expect(page.getByRole('radio', { name: 'Task', exact: true })).toBeChecked();
+    await expect(dueDate).toHaveValue(keptDate);
 
     await page.getByLabel('Title').fill(second);
+    await expect(page.getByRole('status')).toHaveCount(0);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'This week' })).toBeVisible();
     await expect(page.getByText(first, { exact: true })).toBeVisible();
@@ -102,7 +112,13 @@ test.describe('calendar create page', () => {
     await loginAs(await newGuardian());
     const calendarName = await createCalendar(page, await createGroup(page));
 
-    // Enough items that the agenda scrolls, so the last row has to clear the button.
+    // A daily item fills all seven days, so the agenda scrolls and its last row has to clear the button.
+    const title = await addCalendarItem(page, {
+      calendarName,
+      fillExtra: async (p) => {
+        await p.getByLabel('Repeat').selectOption({ label: 'Daily' });
+      },
+    });
     await page.setViewportSize({ width: 390, height: 700 });
     await page.goto('/guardian/calendar');
     await expect(page.getByRole('heading', { name: 'This week' })).toBeVisible();
@@ -115,13 +131,14 @@ test.describe('calendar create page', () => {
     const tabBox = await tabBar.boundingBox();
     expect(fabBox!.y + fabBox!.height).toBeLessThanOrEqual(tabBox!.y);
 
-    // After scrolling to the end, the card's bottom padding leaves the last content above the button.
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    const card = page.locator('app-card').last();
-    const cardBox = await card.boundingBox();
-    const fabAfter = await fab.boundingBox();
-    expect(cardBox!.y + cardBox!.height).toBeGreaterThan(0);
-    expect(fabAfter!.y + fabAfter!.height).toBeLessThanOrEqual(tabBox!.y);
+    // After scrolling to the end, the button hasn't moved and the last row ends above it.
+    const lastRow = page.getByRole('listitem').filter({ hasText: title }).last();
+    await expect(lastRow).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    expect(await fab.boundingBox()).toEqual(fabBox);
+    const rowBox = await lastRow.boundingBox();
+    expect(rowBox!.y + rowBox!.height).toBeLessThanOrEqual(fabBox!.y);
 
     // Going through the + button still creates an item.
     await fab.click();
