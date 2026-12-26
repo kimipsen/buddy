@@ -111,6 +111,13 @@ describe('assembleWeekPlan', () => {
       expect(model.weekLabel).toBe(weekLabel);
     });
 
+    it('labels each column with its day and short month in the plan’s locale', () => {
+      const model = assembleWeekPlan(template([]), sources(), OPTIONS);
+
+      expect(model.days[0].dayLabel).toBe('Sep 28');
+      expect(model.days[3].dayLabel).toBe('Oct 1');
+    });
+
     it('omits the week number when the template hides it', () => {
       expect(
         assembleWeekPlan(template([], { showWeekNumber: false }), sources(), OPTIONS).weekLabel,
@@ -176,6 +183,27 @@ describe('assembleWeekPlan', () => {
       expect(model.rows[0].cells[1]).toEqual({ type: 'blank' });
       expect(model.rows[0].cells[2]).toMatchObject({ value: { text: 'Pasta' } });
       expect(model.rows[1].cells[1]).toMatchObject({ value: { text: 'Butterchicken' } });
+    });
+
+    it('keeps each slot’s row to its own meal when the slots share a day', () => {
+      const meals = new Map([
+        [
+          'child:signe',
+          [entry('2026-09-28', 'Lunch', 'Rugbrød'), entry('2026-09-28', 'Dinner', 'Rejer')],
+        ],
+      ]);
+
+      const model = assembleWeekPlan(
+        template([
+          row(PRINT_ROW_KIND.meal, { childId: 'signe', mealSlot: 'Dinner' }),
+          row(PRINT_ROW_KIND.meal, { childId: 'signe', mealSlot: 'Lunch' }),
+        ]),
+        sources({ meals }),
+        OPTIONS,
+      );
+
+      expect(model.rows[0].cells[0]).toMatchObject({ value: { text: 'Rejer' } });
+      expect(model.rows[1].cells[0]).toMatchObject({ value: { text: 'Rugbrød' } });
     });
 
     it('marks a meal eaten at friends or family, or at a restaurant, with its own icon', () => {
@@ -282,6 +310,50 @@ describe('assembleWeekPlan', () => {
         type: 'pickup',
         dropOff: { text: 'Anna', icon: null, color: null },
         pickUp: { text: 'Babysitter', icon: null, color: null },
+      });
+    });
+
+    it('prints an empty name for a guardian or sibling it has no name for, and the label for a nameless babysitter', () => {
+      const pickups = new Map([
+        [
+          'signe',
+          [
+            pickup({ assignee: { kind: 0, guardianId: 'ghost' }, slot: 'PickUp' }),
+            pickup({
+              assignee: { kind: 2, siblingChildId: 'ghost' },
+              date: '2026-09-29',
+              slot: 'PickUp',
+            }),
+            pickup({
+              assignee: { kind: 4, guardianId: 'dad', babysitterId: 'b3' },
+              date: '2026-09-30',
+              slot: 'PickUp',
+            }),
+          ],
+        ],
+      ]);
+
+      const model = assembleWeekPlan(
+        template([row(PRINT_ROW_KIND.pickup, { childId: 'signe' })]),
+        sources({ pickups }),
+        OPTIONS,
+      );
+      const [monday, tuesday, wednesday] = model.rows[0].cells;
+
+      expect(monday).toEqual({
+        type: 'pickup',
+        dropOff: null,
+        pickUp: { text: '', icon: null, color: null },
+      });
+      expect(tuesday).toEqual({
+        type: 'pickup',
+        dropOff: null,
+        pickUp: { text: '', icon: null, color: null },
+      });
+      expect(wednesday).toEqual({
+        type: 'pickup',
+        dropOff: null,
+        pickUp: { text: OPTIONS.labels.babysitter, icon: null, color: null },
       });
     });
 
@@ -827,6 +899,232 @@ describe('assembleWeekPlan', () => {
       );
 
       expect(model.rows[0].cells[1]).toMatchObject({ items: [{ text: 'Kor' }] });
+    });
+
+    it('prints a calendar row without calendars as available and blank', () => {
+      const model = assembleWeekPlan(
+        template([row(PRINT_ROW_KIND.calendarEvents)]),
+        sources({ occurrences }),
+        OPTIONS,
+      );
+
+      expect(model.rows[0].unavailable).toBe(false);
+      expect(model.rows[0].cells).toEqual(Array(7).fill({ type: 'blank' }));
+    });
+
+    it('keeps events out of a task checklist that has no assignee filter', () => {
+      const model = assembleWeekPlan(
+        template([row(PRINT_ROW_KIND.taskChecklist, { calendarIds: ['family'] })]),
+        sources({ occurrences }),
+        OPTIONS,
+      );
+      const [, tuesday, wednesday] = model.rows[0].cells;
+
+      expect(tuesday).toEqual({ type: 'blank' });
+      expect(wednesday).toEqual({ type: 'blank' });
+    });
+
+    it('ignores the title filter in a task checklist', () => {
+      const model = assembleWeekPlan(
+        template([
+          row(PRINT_ROW_KIND.taskChecklist, {
+            calendarIds: ['family'],
+            assignedToId: 'viggo',
+            titleFilter: 'zzz',
+          }),
+        ]),
+        sources({ occurrences }),
+        OPTIONS,
+      );
+
+      expect(model.rows[0].cells[0]).toEqual({
+        type: 'checklist',
+        items: [
+          { text: 'Morgenrutine', subtasks: [] },
+          { text: 'Affald + pant', subtasks: [] },
+        ],
+        overflow: 0,
+      });
+    });
+
+    it('filters an events row by title, tasks included, and lists the matches in time order', () => {
+      const mixed = new Map([
+        [
+          'family',
+          [
+            occurrence({
+              itemId: 'kor',
+              title: 'Kor',
+              startsAt: '2026-09-29T14:00:00Z',
+              endsAt: '2026-09-29T15:00:00Z',
+            }),
+            occurrence({
+              itemId: 'svoem',
+              title: 'Svømning',
+              startsAt: '2026-09-29T13:00:00Z',
+              endsAt: '2026-09-29T14:00:00Z',
+            }),
+            occurrence({
+              itemId: 'ovelse',
+              kind: 'Task',
+              title: 'Kor-øvelse',
+              dueAt: '2026-09-29T10:00:00Z',
+            }),
+          ],
+        ],
+      ]);
+
+      const model = assembleWeekPlan(
+        template([
+          row(PRINT_ROW_KIND.calendarEvents, {
+            calendarIds: ['family'],
+            titleFilter: 'KOR',
+            showTime: true,
+          }),
+        ]),
+        sources({ occurrences: mixed }),
+        OPTIONS,
+      );
+
+      expect(model.rows[0].cells[1]).toEqual({
+        type: 'list',
+        items: [
+          { time: '12:00', text: 'Kor-øvelse', assignee: null, subtasks: [] },
+          { time: '16:00', text: 'Kor', assignee: null, subtasks: [] },
+        ],
+        overflow: 0,
+      });
+    });
+
+    it('reports no overflow when maxItems is larger than the item count', () => {
+      const model = assembleWeekPlan(
+        template([row(PRINT_ROW_KIND.calendarEvents, { calendarIds: ['family'], maxItems: 5 })]),
+        sources({ occurrences }),
+        OPTIONS,
+      );
+      const wednesday = model.rows[0].cells[2];
+
+      expect(wednesday).toMatchObject({ type: 'list', overflow: 0 });
+      expect((wednesday as { items: unknown[] }).items).toHaveLength(2);
+    });
+
+    it('keeps two subtasks of a routine that start at the same time', () => {
+      const same = new Map([
+        [
+          'family',
+          [
+            occurrence({
+              itemId: 'routine',
+              kind: 'Task',
+              title: 'Brush',
+              parentTitle: 'Morgenrutine',
+              subtaskId: 's1',
+              startsAt: '2026-09-28T05:00:00Z',
+            }),
+            occurrence({
+              itemId: 'routine',
+              kind: 'Task',
+              title: 'Dress',
+              parentTitle: 'Morgenrutine',
+              subtaskId: 's2',
+              startsAt: '2026-09-28T05:00:00Z',
+            }),
+          ],
+        ],
+      ]);
+
+      const model = assembleWeekPlan(
+        template([row(PRINT_ROW_KIND.calendarEvents, { calendarIds: ['family'] })]),
+        sources({ occurrences: same }),
+        { ...OPTIONS, includeSubtasks: true },
+      );
+
+      expect(model.rows[0].cells[0]).toEqual({
+        type: 'list',
+        items: [{ time: null, text: 'Morgenrutine', assignee: null, subtasks: ['Brush', 'Dress'] }],
+        overflow: 0,
+      });
+    });
+
+    describe('an event that spans two days', () => {
+      const spanning = new Map([
+        [
+          'family',
+          [
+            occurrence({
+              itemId: 'sleepover',
+              title: 'Overnatning',
+              startsAt: '2026-09-29T14:00:00Z',
+              endsAt: '2026-09-30T08:00:00Z',
+            }),
+          ],
+        ],
+      ]);
+
+      it('shows its start time on the first day only in an events row', () => {
+        const model = assembleWeekPlan(
+          template([
+            row(PRINT_ROW_KIND.calendarEvents, { calendarIds: ['family'], showTime: true }),
+          ]),
+          sources({ occurrences: spanning }),
+          OPTIONS,
+        );
+
+        expect(model.rows[0].cells[1]).toMatchObject({
+          items: [{ text: 'Overnatning', time: '16:00' }],
+        });
+        expect(model.rows[0].cells[2]).toMatchObject({
+          items: [{ text: 'Overnatning', time: null }],
+        });
+      });
+
+      it('shows its start time on the first day only in an agenda row', () => {
+        const model = assembleWeekPlan(
+          template([row(PRINT_ROW_KIND.calendarAgenda, { calendarIds: ['family'] })]),
+          sources({ occurrences: spanning }),
+          OPTIONS,
+        );
+
+        expect(model.rows[0].cells[1]).toMatchObject({
+          items: [{ text: 'Overnatning', time: '16:00' }],
+        });
+        expect(model.rows[0].cells[2]).toMatchObject({
+          items: [{ text: 'Overnatning', time: null }],
+        });
+      });
+    });
+
+    it('lists an all-day event before a timed one even when it starts later in the day', () => {
+      const late = new Map([
+        [
+          'family',
+          [
+            occurrence({
+              itemId: 'timed',
+              title: 'Morgenmøde',
+              startsAt: '2026-09-30T06:00:00Z',
+              endsAt: '2026-09-30T07:00:00Z',
+            }),
+            occurrence({
+              itemId: 'allday',
+              title: 'Temadag',
+              isAllDay: true,
+              startsAt: '2026-09-30T20:00:00Z',
+              endsAt: '2026-09-30T21:00:00Z',
+            }),
+          ],
+        ],
+      ]);
+
+      const model = assembleWeekPlan(
+        template([row(PRINT_ROW_KIND.calendarEvents, { calendarIds: ['family'] })]),
+        sources({ occurrences: late }),
+        OPTIONS,
+      );
+
+      expect(model.rows[0].cells[2]).toMatchObject({
+        items: [{ text: 'Temadag' }, { text: 'Morgenmøde' }],
+      });
     });
   });
 
