@@ -18,6 +18,7 @@ export const calendar = {
     empty: 'Intet planlagt denne uge.',
     previousWeek: 'Forrige uge',
     nextWeek: 'Næste uge',
+    newItem: 'Ny opgave eller begivenhed',
     today: 'I dag',
     previousDay: 'Forrige dag',
     nextDay: 'Næste dag',
@@ -93,7 +94,6 @@ export const calendar = {
       },
     },
     form: {
-      title: 'Tilføj en begivenhed eller opgave',
       noEligibleCalendars:
         'Du skal have en kalender, du kan tilføje til. Opret en under Kalendere i Indstillinger.',
       titlePlaceholder: 'Titel',
@@ -147,7 +147,6 @@ export const calendar = {
           sunShort: 'Søn',
         },
       },
-      addButton: 'Tilføj til kalender',
       createError: 'Kunne ikke oprette denne begivenhed. Kontrollér oplysningerne, og prøv igen.',
     },
   },
