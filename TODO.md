@@ -6,6 +6,14 @@
 
 ## Open
 
+### Calendar create page: regenerate the screenshots (2026-12-26)
+
+Issue #274. `guardian-calendar-new` is in `screenshots/pages.ts`, but the devcontainer stack was not
+reachable, so the images were not generated.
+
+- [ ] Run `task docs:screenshots` and commit `docs/screenshots/guardian-calendar-new.png`, the mobile one, the changed
+      `guardian-calendar` images and `docs/screenshots/README.md`.
+
 ### Calendar create page: run the e2e specs (2026-12-26)
 
 Issue #274. Typechecked and linted but not run, because the devcontainer stack (Postgres, Keycloak, Mailpit,
