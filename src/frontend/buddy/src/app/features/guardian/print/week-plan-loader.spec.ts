@@ -124,7 +124,11 @@ describe('WeekPlanLoader', () => {
     expect(sources.nights.get('ida')).toBeNull();
     expect(mealplans.listMealPlan.mock.calls).toEqual([
       [{ kind: 'family', childId: 'signe' }, '2026-10-04', '2026-10-10'],
-      [expect.objectContaining({ kind: 'group', groupId: 'fam' }), '2026-10-04', '2026-10-10'],
+      [
+        { kind: 'group', groupId: 'fam', groupName: '', accessTier: 'None' },
+        '2026-10-04',
+        '2026-10-10',
+      ],
     ]);
   });
 
@@ -141,6 +145,56 @@ describe('WeekPlanLoader', () => {
     );
 
     expect(nightDuty.listNights.mock.calls).toEqual([['signe', '2026-10-04', '2026-10-10']]);
+  });
+
+  it('does not fetch a meal row that names neither a child nor a group', async () => {
+    const { loader, mealplans } = setup();
+
+    const sources = await loader.load(
+      template([row(PRINT_ROW_KIND.meal, { mealSlot: 'Dinner' })]),
+      '2026-10-04',
+    );
+
+    expect(mealplans.listMealPlan).not.toHaveBeenCalled();
+    expect(sources.meals.size).toBe(0);
+  });
+
+  it('reads work days only from work location rows', async () => {
+    const { loader, pickups, workLocations } = setup();
+
+    const sources = await loader.load(
+      template([row(PRINT_ROW_KIND.pickup, { childId: 'signe', guardianId: 'stray' })]),
+      '2026-10-04',
+    );
+
+    expect(pickups.listSchedule).toHaveBeenCalledTimes(1);
+    expect(pickups.listSchedule).toHaveBeenCalledWith('signe', '2026-10-04', '2026-10-10');
+    expect(workLocations.listWorkDays).not.toHaveBeenCalled();
+    expect(sources.workDays.size).toBe(0);
+  });
+
+  it('reads calendars only from calendar row kinds', async () => {
+    const { loader, calendars } = setup();
+
+    const sources = await loader.load(
+      template([row(PRINT_ROW_KIND.pickup, { childId: 'signe', calendarIds: ['stray'] })]),
+      '2026-10-04',
+    );
+
+    expect(calendars.listOccurrences).not.toHaveBeenCalled();
+    expect(sources.occurrences.size).toBe(0);
+  });
+
+  it('does not fetch calendars for a calendar row that has none', async () => {
+    const { loader, calendars } = setup();
+
+    const sources = await loader.load(
+      template([row(PRINT_ROW_KIND.calendarEvents, {})]),
+      '2026-10-04',
+    );
+
+    expect(calendars.listOccurrences).not.toHaveBeenCalled();
+    expect(sources.occurrences.size).toBe(0);
   });
 
   it('turns a failed source into null and keeps the others', async () => {
