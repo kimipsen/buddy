@@ -6,6 +6,7 @@ import { GroupSummary, GroupsService } from '../../../../core/groups.service';
 import { EMPTY_SETUP, OnboardingSetup } from '../../../../core/onboarding.service';
 import {
   buttonByText,
+  groupDetail,
   settle,
   setupWith,
   submit,
@@ -91,6 +92,68 @@ describe('GroupStep', () => {
 
     expect(chosen).toHaveBeenCalledWith('admin');
     expect(buttonByText(compiled, 'Use Owned')).toBeDefined();
+  });
+
+  it('starts with an empty name and a disabled submit button', async () => {
+    const { compiled } = await setup(EMPTY_SETUP);
+
+    expect(compiled.querySelector<HTMLInputElement>('#onboardingGroupName')!.value).toBe('');
+    expect(compiled.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+  });
+
+  it('leaves the setup group out of the groups it offers', async () => {
+    const { fixture } = await setup(setupWith({ group: groupDetail({ id: 'group-1' }) }), {
+      listMyGroups: vi.fn(async (): Promise<GroupSummary[]> => [
+        { id: 'group-1', name: 'Setup', role: 'Owner' },
+        { id: 'other', name: 'Other', role: 'Admin' },
+        { id: 'member', name: 'Joined', role: 'Member' },
+      ]),
+    });
+    const instance = fixture.componentInstance as unknown as {
+      manageableGroups(): GroupSummary[];
+    };
+
+    expect(instance.manageableGroups().map((group) => group.id)).toEqual(['other']);
+  });
+
+  it('says so, without the existing-groups heading, when the groups cannot be loaded', async () => {
+    const { compiled } = await setup(EMPTY_SETUP, {
+      listMyGroups: vi.fn(async (): Promise<GroupSummary[]> => {
+        throw new HttpErrorResponse({ status: 500 });
+      }),
+    });
+
+    expect(compiled.textContent).toContain('Unable to load your groups.');
+    expect(compiled.querySelector('h3')).toBeNull();
+  });
+
+  it('shows no load error when the groups load', async () => {
+    const { compiled } = await setup(EMPTY_SETUP);
+
+    expect(compiled.textContent).not.toContain('Unable to load your groups.');
+  });
+
+  it('ignores a submit with an empty name', async () => {
+    const { fixture, groups, chosen } = await setup(EMPTY_SETUP);
+
+    submit(fixture.nativeElement);
+    await settle(fixture);
+
+    expect(groups.createGroup).not.toHaveBeenCalled();
+    expect(chosen).not.toHaveBeenCalled();
+  });
+
+  it('ignores a submit with a whitespace-only name', async () => {
+    const { fixture, groups, chosen } = await setup(EMPTY_SETUP);
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    typeInto(compiled.querySelector<HTMLInputElement>('#onboardingGroupName')!, '   ');
+    await settle(fixture);
+    submit(compiled);
+    await settle(fixture);
+
+    expect(groups.createGroup).not.toHaveBeenCalled();
+    expect(chosen).not.toHaveBeenCalled();
   });
 
   it('explains a setup group that is gone', async () => {
