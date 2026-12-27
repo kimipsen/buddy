@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   IssuedMealplanIcalToken,
@@ -57,6 +57,39 @@ describe('MealplanIcal', () => {
       (button) => button.textContent?.trim() === text,
     );
   }
+
+  // One token with a failing revoke, so the revoke error replaces the token list.
+  function failingRevokeSetup(overrides: Partial<MealplansService> = {}) {
+    return setup({
+      listIcalTokens: vi.fn(async () => [token()]),
+      revokeIcalToken: vi.fn(async () => Promise.reject(new Error('boom'))),
+      ...overrides,
+    });
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+
+  function stubClipboard(writeText: (text: string) => Promise<void>) {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  }
+
+  afterEach(() => {
+    if (originalClipboard) {
+      Object.defineProperty(navigator, 'clipboard', originalClipboard);
+    } else {
+      delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
 
   it('loads tokens for the given child on init', async () => {
     const { fixture, mealplans } = await setup();
@@ -185,5 +218,118 @@ describe('MealplanIcal', () => {
     await settle(fixture);
 
     expect(compiled.textContent).toContain('Unable to revoke that subscription link.');
+  });
+
+  it('does not carry a revoke error over to another child', async () => {
+    const { fixture, mealplans } = await failingRevokeSetup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Revoke')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Unable to revoke that subscription link.');
+
+    fixture.componentRef.setInput('childId', 'child-2');
+    await settle(fixture);
+
+    expect(mealplans.listIcalTokens).toHaveBeenCalledWith('child-2');
+    expect(findButtonByText(compiled, 'Revoke')).toBeTruthy();
+    expect(compiled.textContent).not.toContain('Unable to revoke that subscription link.');
+  });
+
+  it('drops the first feed URL when a second create fails', async () => {
+    const { fixture } = await setup({
+      createIcalToken: vi
+        .fn()
+        .mockResolvedValueOnce(issuedToken())
+        .mockRejectedValueOnce(new Error('boom')),
+    });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    const firstUrl = `https://api.buddy.test${issuedToken().subscriptionPath}`;
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain(firstUrl);
+
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+
+    expect(compiled.textContent).toContain('Unable to create a subscription link.');
+    expect(compiled.textContent).not.toContain(firstUrl);
+  });
+
+  it('clears an earlier revoke error when a token is created', async () => {
+    const { fixture } = await failingRevokeSetup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Revoke')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Unable to revoke that subscription link.');
+
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+
+    expect(findButtonByText(compiled, 'Revoke')).toBeTruthy();
+    expect(compiled.textContent).not.toContain('Unable to revoke that subscription link.');
+  });
+
+  it('resets the copy label when a copy fails after a successful one', async () => {
+    stubClipboard(
+      vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied')),
+    );
+    const { fixture } = await setup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+    findButtonByText(compiled, 'Copy link')!.click();
+    await settle(fixture);
+    expect(findButtonByText(compiled, 'Copied!')).toBeTruthy();
+
+    findButtonByText(compiled, 'Copied!')!.click();
+    await settle(fixture);
+
+    expect(findButtonByText(compiled, 'Copy link')).toBeTruthy();
+    expect(findButtonByText(compiled, 'Copied!')).toBeUndefined();
+  });
+
+  it('does not show the copy confirmation when the first copy fails', async () => {
+    stubClipboard(vi.fn(async () => Promise.reject(new Error('denied'))));
+    const { fixture } = await setup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+    findButtonByText(compiled, 'Copy link')!.click();
+    await settle(fixture);
+
+    expect(findButtonByText(compiled, 'Copied!')).toBeUndefined();
+    expect(findButtonByText(compiled, 'Copy link')).toBeTruthy();
+  });
+
+  it('shows "Copy link", not "Copied!", for a create that resolves after the child changed', async () => {
+    // This shows a URL issued for child-1 under child-2. The spec covers the copy label only and
+    // does not endorse that behaviour.
+    const pending = deferred<IssuedMealplanIcalToken>();
+    const { fixture } = await setup({ createIcalToken: vi.fn(() => pending.promise) });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    fixture.componentRef.setInput('childId', 'child-2');
+    await settle(fixture);
+
+    pending.resolve(issuedToken());
+    await settle(fixture);
+
+    expect(compiled.textContent).toContain(
+      `https://api.buddy.test${issuedToken().subscriptionPath}`,
+    );
+    expect(findButtonByText(compiled, 'Copy link')).toBeTruthy();
+    expect(findButtonByText(compiled, 'Copied!')).toBeUndefined();
   });
 });
