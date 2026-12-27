@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import {
   assignGroups,
   buildIssues,
+  filesListedIn,
   chunkOverflow,
   fnv1a32,
   groupMarker,
@@ -462,6 +463,44 @@ test('planSync: malformed or foreign markers are ignored without closing anythin
 
 test('planSync: a marker key is found inside a longer body, CRLF included', () => {
   assert.equal(markerKeyOf(`header\r\n\r\n${groupMarker('x/y.01')}\r\n### f`), 'x/y.01');
+});
+
+test('untested files keep the group layout of the full file list', () => {
+  const paths = names('core', 12);
+  const full = buildIssues(reportOf(paths)).groups;
+  const partial = buildIssues(reportOf(paths.slice(0, 3)), { untested: new Set(paths.slice(3)) });
+  const keyOf = (path) => full.find((g) => g.files.includes(path)).key;
+  assert.equal(partial.groups.flatMap((g) => g.files).length, 3);
+  for (const g of partial.groups) for (const f of g.files) assert.equal(g.key, keyOf(f));
+});
+
+test('filesListedIn: sections and the stale note, also cut short or with CRLF', () => {
+  const [a, b] = names('print', 2);
+  const { groups } = buildIssues(
+    reportOf([a, b], () => 40),
+    { stale: new Set([b]), maxChars: 1500 },
+  );
+  const { body } = groups[0];
+  assert.match(body, /more findings? of this file/);
+  assert.deepEqual(filesListedIn(body).sort(), [a, b]);
+  assert.deepEqual(filesListedIn(body.replace(/\n/g, '\r\n')).sort(), [a, b]);
+  assert.deepEqual(filesListedIn(null), []);
+});
+
+test('planSync: an issue listing an untested file is neither closed nor edited', () => {
+  const [a, b] = names('print', 2);
+  const { groups } = buildIssues(reportOf([a, b]));
+  const open = { ...issue(1, 'print'), body: groups[0].body };
+  const nothing = { groups: [] };
+  const types = (manifest, untested) =>
+    planSync(manifest, [open], new Set(untested)).map((x) => x.type);
+
+  assert.deepEqual(types(nothing, [a, b]), ['skip']);
+  assert.deepEqual(types(nothing, [b]), ['skip']); // the other file being clean isn't enough
+  assert.deepEqual(types(mf('print'), [b]), ['skip']); // would drop the findings of b
+  assert.deepEqual(types(mf('print'), []), ['edit']);
+  assert.deepEqual(types(nothing, names('other', 2)), ['close']);
+  assert.deepEqual(types(nothing, []), ['close']);
 });
 
 test('--plan-sync CLI: CRLF bodies, a marker-less issue and two open duplicates', () => {

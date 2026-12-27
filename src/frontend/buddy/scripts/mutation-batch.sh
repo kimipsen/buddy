@@ -27,6 +27,7 @@
 #                             [--status] [--reset] [--dry-run]
 #   scripts/mutation-batch.sh --record FILE...
 #   scripts/mutation-batch.sh --stale
+#   scripts/mutation-batch.sh --untested
 #
 #   --max-minutes N   Keep running batches until N minutes have passed. A batch
 #                     still running at the deadline is stopped and not recorded,
@@ -49,6 +50,9 @@
 #                     date: recorded at a fingerprint (the progress line's, else
 #                     the committed one) other than their current one. Files
 #                     with no recorded fingerprint count as up to date.
+#   --untested        Prints the files that have neither a progress line nor results
+#                     in the report. Nothing is known about their mutants, which is
+#                     not the same as having no survivors.
 #
 # Env vars (overridden by flags): BATCH_SIZE, CONCURRENCY
 set -euo pipefail
@@ -93,6 +97,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --stale)
       MODE="stale"
+      shift
+      ;;
+    --untested)
+      MODE="untested"
       shift
       ;;
     --reset)
@@ -314,6 +322,25 @@ stale_files() {
   ' "$INCREMENTAL_FILE" "$FINGERPRINT_FILE" "${pairs[@]}"
 }
 
+# Prints the files nothing is known about: no progress line and no results in
+# the report. A covered file without mutants has a progress line, so it's not
+# listed.
+untested_files() {
+  local f pending=()
+  for f in "${all_files[@]}"; do
+    [[ -n "${done_hash[$f]:-}" ]] || pending+=("$f")
+  done
+  [[ "${#pending[@]}" -gt 0 ]] || return 0
+  node -e '
+    const fs = require("node:fs");
+    const [reportPath, ...files] = process.argv.slice(1);
+    const tested = fs.existsSync(reportPath)
+      ? JSON.parse(fs.readFileSync(reportPath, "utf8")).files
+      : {};
+    for (const file of files) if (tested[file] === undefined) console.log(file);
+  ' "$INCREMENTAL_FILE" "${pending[@]}"
+}
+
 compute_remaining() {
   remaining=()
   local f
@@ -369,6 +396,11 @@ load_progress
 
 if [[ "$MODE" == "stale" ]]; then
   stale_files
+  exit 0
+fi
+
+if [[ "$MODE" == "untested" ]]; then
+  untested_files
   exit 0
 fi
 
