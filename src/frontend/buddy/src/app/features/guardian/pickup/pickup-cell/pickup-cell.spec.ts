@@ -4,7 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ChildBabysitter } from '../../../../core/babysitters.service';
 import { ChildSummary, GuardianSummary } from '../../../../core/guardians.service';
-import { AssignPickupRequest, PickupOccurrence } from '../../../../core/pickups.service';
+import {
+  AssignPickupRequest,
+  PickupAssigneeKind,
+  PickupOccurrence,
+} from '../../../../core/pickups.service';
 import { PickupCell } from './pickup-cell';
 import { disableFeatures } from '../../../../../testing/features-fixture';
 
@@ -97,6 +101,40 @@ describe('PickupCell', () => {
     fixture.detectChanges();
 
     return { fixture, compiled: fixture.nativeElement as HTMLElement, onAssign, onClear };
+  }
+
+  // The protected members the direct-call tests need, kept behind one cast so a rename has one fix.
+  interface PickupCellInternals {
+    instanceId: string;
+    editing: () => boolean;
+    kind: { set(value: PickupAssigneeKind): void };
+    guardianId: () => string;
+    siblingChildId: () => string;
+    playdateHostName: () => string;
+    playdateLocation: () => string;
+    playdateContactInfo: () => string;
+    babysitterChoice: () => string;
+    time: () => string;
+    notes: () => string;
+    summaryPlaydateHost: () => string;
+    summaryBabysitterName: () => string;
+    startEditing(): void;
+    save(): void;
+  }
+
+  const internals = (fixture: { componentInstance: unknown }) =>
+    fixture.componentInstance as unknown as PickupCellInternals;
+
+  // A second cell in the same TestBed (setup() can only configure the module once per test).
+  function addCell(options: Options = {}) {
+    const fixture = TestBed.createComponent(PickupCell);
+    fixture.componentRef.setInput('guardians', options.guardians ?? []);
+    fixture.componentRef.setInput('siblings', options.siblings ?? []);
+    if (options.babysitters !== undefined) {
+      fixture.componentRef.setInput('babysitters', options.babysitters);
+    }
+    fixture.detectChanges();
+    return { fixture, compiled: fixture.nativeElement as HTMLElement };
   }
 
   // See docs/testing.md's zoneless-async note: SelectControlValueAccessor doesn't finish writing
@@ -296,14 +334,18 @@ describe('PickupCell', () => {
 
   describe('clearing an assignment', () => {
     it('emits clear and does not open the edit form', async () => {
-      const { compiled, onClear, onAssign } = await setup({
+      const { fixture, compiled, onClear, onAssign } = await setup({
         occurrence: occurrence({ assignee: { kind: 1 } }),
       });
 
       findButton(compiled, 'Clear')!.click();
+      fixture.detectChanges();
 
       expect(onClear).toHaveBeenCalledTimes(1);
       expect(onAssign).not.toHaveBeenCalled();
+      expect(internals(fixture).editing()).toBe(false);
+      expect(compiled.querySelector('[role="radiogroup"]')).toBeNull();
+      expect(findButton(compiled, 'Goes alone')).toBeTruthy();
     });
   });
 
@@ -678,6 +720,217 @@ describe('PickupCell', () => {
         babysitterId: 'b1',
         name: 'Anna',
       });
+    });
+  });
+
+  describe('mutation hardening', () => {
+    const idPattern = /^pickup-cell-(\d+)-(.+)$/;
+
+    function idAndLabelFor(compiled: HTMLElement): { id: string; labelFor: string | null } {
+      const select = compiled.querySelector('select')!;
+      const label = compiled.querySelector('label.sr-only');
+      return { id: select.id, labelFor: label?.getAttribute('for') ?? null };
+    }
+
+    it('gives each cell its own, linked control ids', async () => {
+      const { fixture, compiled } = await setup({
+        guardians: [guardian('g1', 'Anna')],
+        siblings: [sibling('s1', 'Leo')],
+        babysitters: [babysitter('g1', 'b1', 'Anna')],
+      });
+      findButton(compiled, 'Not planned')!.click();
+      fixture.detectChanges();
+
+      const second = addCell({ guardians: [guardian('g1', 'Anna')] });
+      findButton(second.compiled, 'Not planned')!.click();
+      second.fixture.detectChanges();
+
+      const first = idAndLabelFor(compiled);
+      const other = idAndLabelFor(second.compiled);
+      const firstMatch = idPattern.exec(first.id);
+      const otherMatch = idPattern.exec(other.id);
+
+      expect(firstMatch?.[2]).toBe('guardianId');
+      expect(otherMatch?.[2]).toBe('guardianId');
+      expect(first.labelFor).toBe(first.id);
+      expect(other.labelFor).toBe(other.id);
+      expect(first.id).not.toBe(other.id);
+      expect(Number(otherMatch![1])).toBe(Number(firstMatch![1]) + 1);
+
+      selectKind(compiled, 'A sibling');
+      fixture.detectChanges();
+      const sib = idAndLabelFor(compiled);
+      expect(sib.id).toBe(`pickup-cell-${firstMatch![1]}-siblingChildId`);
+      expect(sib.labelFor).toBe(sib.id);
+
+      selectKind(compiled, 'Babysitter');
+      fixture.detectChanges();
+      const baby = idAndLabelFor(compiled);
+      expect(baby.id).toBe(`pickup-cell-${firstMatch![1]}-babysitter`);
+      expect(baby.labelFor).toBe(baby.id);
+    });
+
+    it('shows the assigned guardian when several can be chosen', async () => {
+      const { compiled } = await setup({
+        guardians: [guardian('g1', 'Anna'), guardian('g2', 'Berit')],
+        occurrence: occurrence({ assignee: { kind: 0, guardianId: 'g2' } }),
+      });
+
+      expect(compiled.textContent).toContain('Berit');
+      expect(compiled.textContent).not.toContain('Anna');
+    });
+
+    it('shows the assigned sibling when several can be chosen', async () => {
+      const { compiled } = await setup({
+        siblings: [sibling('s1', 'Emil'), sibling('s2', 'Ida')],
+        occurrence: occurrence({ assignee: { kind: 2, siblingChildId: 's2' } }),
+      });
+
+      expect(compiled.textContent).toContain('Ida');
+      expect(compiled.textContent).not.toContain('Emil');
+    });
+
+    it('does not start editing when called directly while disabled', async () => {
+      const { fixture, compiled } = await setup({ disabled: true, occurrence: occurrence() });
+
+      internals(fixture).startEditing();
+      fixture.detectChanges();
+
+      expect(internals(fixture).editing()).toBe(false);
+      expect(compiled.querySelector('[role="radiogroup"]')).toBeNull();
+      expect(buttons(compiled).length).toBeGreaterThan(0);
+    });
+
+    it('does not assign when saving an incomplete draft', async () => {
+      const { fixture, compiled, onAssign } = await setup();
+      findButton(compiled, 'Not planned')!.click();
+      fixture.detectChanges();
+
+      internals(fixture).save();
+
+      expect(onAssign).not.toHaveBeenCalled();
+      expect(internals(fixture).editing()).toBe(true);
+    });
+
+    it('does not assign from a cell that was never opened', async () => {
+      const { fixture, onAssign } = await setup();
+
+      internals(fixture).save();
+
+      expect(onAssign).not.toHaveBeenCalled();
+    });
+
+    it('starts with an empty draft', async () => {
+      const { fixture } = await setup();
+      const cell = internals(fixture);
+
+      expect(cell.guardianId()).toBe('');
+      expect(cell.siblingChildId()).toBe('');
+      expect(cell.playdateHostName()).toBe('');
+      expect(cell.playdateLocation()).toBe('');
+      expect(cell.playdateContactInfo()).toBe('');
+      expect(cell.babysitterChoice()).toBe('');
+      expect(cell.time()).toBe('');
+      expect(cell.notes()).toBe('');
+    });
+
+    it('opens the other kinds’ fields empty when editing a different kind', async () => {
+      const { fixture, compiled } = await setup({
+        guardians: [guardian('g1', 'Anna')],
+        babysitters: [babysitter('g1', 'b1', 'Anna')],
+        occurrence: occurrence({ assignee: { kind: 0, guardianId: 'g1' } }),
+      });
+
+      findButton(compiled, 'Anna')!.click();
+      await settle(fixture);
+
+      selectKind(compiled, 'Playdate');
+      await settle(fixture);
+      for (const placeholder of [
+        'Who’s hosting? (required)',
+        'Location (optional)',
+        'Contact info (optional)',
+      ]) {
+        expect(
+          compiled.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)?.value,
+        ).toBe('');
+      }
+
+      selectKind(compiled, 'Babysitter');
+      await settle(fixture);
+      expect(selects(compiled)[0].value).toBe('');
+      expect(compiled.textContent).not.toContain('This babysitter was removed');
+    });
+
+    it.each([
+      ['missing', { kind: 3, hostName: 'Casper' }],
+      ['null', { kind: 3, hostName: 'Casper', location: null, contactInfo: null }],
+    ])(
+      'pre-fills empty location and contact info for a playdate with %s values',
+      async (_label, assignee) => {
+        const { fixture, compiled, onAssign } = await setup({
+          occurrence: occurrence({
+            assignee: assignee as unknown as PickupOccurrence['assignee'],
+          }),
+        });
+
+        findButton(compiled, 'Casper')!.click();
+        await settle(fixture);
+
+        expect(
+          compiled.querySelector<HTMLInputElement>('input[placeholder="Location (optional)"]')
+            ?.value,
+        ).toBe('');
+        expect(
+          compiled.querySelector<HTMLInputElement>('input[placeholder="Contact info (optional)"]')
+            ?.value,
+        ).toBe('');
+
+        findButton(compiled, 'Save')!.click();
+        expect((onAssign.mock.calls[0][0] as AssignPickupRequest).assignee).toEqual({
+          kind: 3,
+          hostName: 'Casper',
+          location: '',
+          contactInfo: '',
+        });
+      },
+    );
+
+    it('offers an unnamed babysitter slot as an empty option when babysitters are off', async () => {
+      disableFeatures('babysitters');
+      const { fixture, compiled, onAssign } = await setup({
+        babysitters: [],
+        occurrence: occurrence({
+          assignee: {
+            kind: 4,
+            guardianId: 'g1',
+            babysitterId: 'b1',
+          } as PickupOccurrence['assignee'],
+        }),
+      });
+
+      findButton(compiled, 'Babysitter')!.click();
+      await settle(fixture);
+
+      const options = Array.from(selects(compiled)[0].options);
+      expect(options).toHaveLength(2);
+      expect(options[1].textContent?.trim()).toBe('');
+      expect(findButton(compiled, 'Save')?.disabled).toBe(false);
+
+      findButton(compiled, 'Save')!.click();
+      expect((onAssign.mock.calls[0][0] as AssignPickupRequest).assignee).toEqual({
+        kind: 4,
+        guardianId: 'g1',
+        babysitterId: 'b1',
+        name: '',
+      });
+    });
+
+    it('has empty playdate and babysitter summaries for other kinds', async () => {
+      const { fixture } = await setup({ occurrence: occurrence() });
+
+      expect(internals(fixture).summaryPlaydateHost()).toBe('');
+      expect(internals(fixture).summaryBabysitterName()).toBe('');
     });
   });
 });

@@ -146,6 +146,7 @@ export class PickupCell {
             guardianId: assignee.guardianId,
             id: assignee.babysitterId,
             name: assignee.name ?? '',
+            // Stryker disable next-line StringLiteral: contactInfo of a synthesised babysitter option is never read: the cell only renders and sends name, guardianId and id
             contactInfo: '',
           },
         ]
@@ -235,11 +236,13 @@ export class PickupCell {
       case BABYSITTER: {
         // canSave() guarantees a choice from the current list. The server ignores the name and
         // sends back the one it resolves.
+        // Stryker disable next-line StringLiteral: babysitterChoice is always a guardianId|babysitterId key here (canSave requires a matching option), so split always yields two elements
         const [guardianId = '', babysitterId = ''] = this.babysitterChoice().split('|');
         return {
           kind: BABYSITTER,
           guardianId,
           babysitterId,
+          // Stryker disable next-line StringLiteral: canSave guarantees chosenBabysitter exists and its name is a string, so the fallback is never taken
           name: this.chosenBabysitter()?.name ?? '',
         };
       }
