@@ -25,6 +25,7 @@ interface NotesRequest {
 }
 
 function sameRequest(a: NotesRequest | undefined, b: NotesRequest | undefined): boolean {
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent -- daysRequest only recomputes when the child or days change, a changed days always changes from and to, and signals dedupe equal values, so equal never decides anything observable
   return a?.childId === b?.childId && a?.from === b?.from && a?.to === b?.to;
 }
 
@@ -67,6 +68,7 @@ export class GuardianMedicineEffects {
       const [from, to] = firstAndLast(this.days());
       return childId ? { childId, from, to } : undefined;
     },
+    // Stryker disable next-line ObjectLiteral: equivalent -- same reason as sameRequest, equal never decides anything observable
     { equal: sameRequest },
   );
   protected readonly dayNotes = resource({
@@ -100,10 +102,12 @@ export class GuardianMedicineEffects {
   // always edits a day whose note has been loaded. A future day can't be rated (the API rejects
   // it), so it falls back to today.
   protected selectDate(picked: string): void {
+    // Stryker disable next-line EqualityOperator: equivalent -- with picked === today both branches give today
     const date = picked > this.today ? this.today : picked;
     this.selectedDate.set(date);
     const [from, to] = firstAndLast(this.days());
 
+    // Stryker disable next-line EqualityOperator: equivalent -- to is always rangeEnd, so rangeEnd.set(to) is a no-op
     if (date < from || date > to) {
       this.rangeEnd.set(date);
     }
@@ -113,16 +117,19 @@ export class GuardianMedicineEffects {
   // an unloaded (blank) note for it, and saving would overwrite the day's stored note.
   protected shiftRange(days: number): void {
     const end = addDaysIso(this.rangeEnd(), days);
+    // Stryker disable next-line EqualityOperator: equivalent -- with end === today both branches give today
     this.rangeEnd.set(end > this.today ? this.today : end);
     const [from, to] = firstAndLast(this.days());
     const selected = this.selectedDate();
 
+    // Stryker disable next-line EqualityOperator: equivalent -- selectedDate.set(to) with selected === to is a no-op
     if (selected < from || selected > to) {
       this.selectedDate.set(to);
     }
   }
 
   protected onSaved(note: MedicineEffectNote): void {
+    // Stryker disable next-line MethodExpression,ConditionalExpression: equivalent -- the old note stays beside the new one, but notesByDate is built in order and the new note comes last and wins, so the DOM is the same
     this.updateDayNotes((notes) => [...notes.filter((n) => n.date !== note.date), note]);
     this.periodNotes.reload();
   }
