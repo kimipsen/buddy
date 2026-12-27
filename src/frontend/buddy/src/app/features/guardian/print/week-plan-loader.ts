@@ -43,7 +43,8 @@ export class WeekPlanLoader {
       // The group scope's name and tier only matter to the meal planner UI; listMealPlan uses the id.
       const scope: MealplanScope = row.mealGroupId
         ? { kind: 'group', groupId: row.mealGroupId, groupName: '', accessTier: 'None' }
-        : { kind: 'family', childId: row.childId ?? '' };
+        : // Stryker disable next-line StringLiteral: the filter above only admits a meal row with a childId or a mealGroupId, and this branch has no mealGroupId, so the '' fallback is unreachable (it satisfies the type checker); the kind: 'family' literal is killed by the exact scope assertion
+          { kind: 'family', childId: row.childId ?? '' };
       meals.set(mealSourceKey(row), scope);
     }
 
