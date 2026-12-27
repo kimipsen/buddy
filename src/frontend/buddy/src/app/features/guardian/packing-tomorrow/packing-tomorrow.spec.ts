@@ -12,6 +12,8 @@ describe('PackingTomorrow', () => {
   const evening = new Date(2026, 9, 13, 20, 0);
   const afternoon = new Date(2026, 9, 13, 16, 59);
   const tomorrow = '2026-10-14';
+  // The component's NOW_REFRESH_INTERVAL_MS is not exported.
+  const REFRESH_MS = 60_000;
 
   function child(id: string, givenName: string): ChildSummary {
     return {
@@ -70,10 +72,13 @@ describe('PackingTomorrow', () => {
   }
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+    // setTimeout stays real so settle() keeps working.
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   });
 
   afterEach(() => {
+    // Destroy fixtures while the fake clearInterval is still installed.
+    TestBed.resetTestingModule();
     vi.useRealTimers();
   });
 
@@ -100,7 +105,7 @@ describe('PackingTomorrow', () => {
   }
 
   it("lists each child's unpacked list for tomorrow after its evening time, linking to the library", async () => {
-    const { compiled, calendars } = await setup(evening, [
+    const { fixture, compiled, calendars } = await setup(evening, [
       item('bag-emil', 'lunchbox', 'emil', true),
       item('bag-emil', 'gym', 'emil'),
       item('bag-emil', 'glasses', 'emil'),
@@ -120,6 +125,10 @@ describe('PackingTomorrow', () => {
     expect(rows).toEqual([
       '🎒 Emil hasn’t packed for tomorrow: 1 of 3 items · School bag',
       '🎒 Ida hasn’t packed for tomorrow: 0 of 1 items · School bag',
+    ]);
+    expect(fixture.componentInstance['lists']().map((list) => list.key)).toEqual([
+      'cal-1:bag-emil',
+      'cal-1:bag-ida',
     ]);
     expect(card.querySelector('a')!.getAttribute('href')).toBe('/guardian/task-library?child=emil');
   });
@@ -159,5 +168,69 @@ describe('PackingTomorrow', () => {
     ]);
 
     expect(compiled.querySelector('[data-testid="packing-tomorrow"]')).toBeNull();
+  });
+
+  it.each([
+    { name: 'shows the list at exactly its evening minute', h: 17, m: 30, shown: true },
+    { name: 'stays hidden a half hour before its evening time', h: 17, m: 0, shown: false },
+    { name: 'shows the list a minute after its evening minute', h: 17, m: 31, shown: true },
+  ])('$name', async ({ h, m, shown }) => {
+    const { compiled } = await setup(new Date(2026, 9, 13, h, m), [
+      item('bag-emil', 'gym', 'emil', false, '17:30:00'),
+    ]);
+
+    const card = compiled.querySelector('[data-testid="packing-tomorrow"]');
+    expect(card === null).toBe(!shown);
+  });
+
+  it('shows the card when the minute tick moves the clock past the evening time', async () => {
+    const { fixture, compiled } = await setup(new Date(2026, 9, 13, 16, 59, 30), [
+      item('bag-emil', 'gym', 'emil'),
+    ]);
+    expect(compiled.querySelector('[data-testid="packing-tomorrow"]')).toBeNull();
+
+    vi.advanceTimersByTime(REFRESH_MS);
+    await settle(fixture);
+
+    expect(compiled.querySelector('[data-testid="packing-tomorrow"]')).not.toBeNull();
+  });
+
+  it('clears the refresh interval when destroyed', async () => {
+    const { fixture } = await setup(evening, [item('bag-emil', 'gym', 'emil')]);
+    const before = vi.getTimerCount();
+    expect(before).toBeGreaterThan(0);
+
+    fixture.destroy();
+
+    expect(vi.getTimerCount()).toBe(before - 1);
+  });
+
+  it('ignores occurrences that are not tasks with a packing checklist', async () => {
+    // The API does not send these combinations; this pins the load filter's contract defensively.
+    const noRoutine = nestOccurrence<CalendarOccurrence>({
+      ...item('no-routine', 'x', 'ida'),
+      routine: null,
+      timing: { kind: 0, startsAt: `${tomorrow}T05:45:00Z`, endsAt: `${tomorrow}T06:00:00Z` },
+    });
+    const noChecklist = nestOccurrence<CalendarOccurrence>({
+      ...item('no-checklist', 'x', 'ida'),
+      routine: {
+        subtaskId: 'x',
+        parentTitle: 'School bag',
+        parentIcon: '🎒',
+        checklist: null,
+      },
+      timing: { kind: 0, startsAt: `${tomorrow}T05:45:00Z`, endsAt: `${tomorrow}T06:00:00Z` },
+    });
+    const { fixture } = await setup(evening, [
+      item('bag-emil', 'gym', 'emil'),
+      { ...item('event-ida', 'lunchbox', 'ida'), kind: 'Event' },
+      noRoutine,
+      noChecklist,
+    ]);
+
+    expect(fixture.componentInstance['lists']().map((list) => list.key)).toEqual([
+      'cal-1:bag-emil',
+    ]);
   });
 });
