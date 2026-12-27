@@ -20,6 +20,13 @@ class Host {
   readonly received: AiProviderSettings[] = [];
 }
 
+// Mirrors ai-assistant.html, which binds only childId and leaves [canAcknowledge] at its default.
+@Component({
+  imports: [AiDataSharingNotice],
+  template: `<app-ai-data-sharing-notice childId="child-1" />`,
+})
+class DefaultHost {}
+
 describe('AiDataSharingNotice', () => {
   const acknowledgedSettings: AiProviderSettings = {
     providers: [],
@@ -114,6 +121,23 @@ describe('AiDataSharingNotice', () => {
     const compiled: HTMLElement = fixture.nativeElement;
     expect(compiled.textContent).toContain('Acknowledged on 2026-08-02.');
     expect(button(compiled)).toBeNull();
+  });
+
+  it('offers the acknowledge button by default', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DefaultHost],
+      providers: [
+        {
+          provide: AiAssistantService,
+          useValue: { acknowledgeDataSharing: vi.fn(async () => acknowledgedSettings) },
+        },
+      ],
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(DefaultHost);
+    await settle(fixture);
+
+    expect(button(fixture.nativeElement)!.textContent!.trim()).toBe('I understand, continue');
   });
 
   it('hides the button when acknowledging is not possible', async () => {
