@@ -44,6 +44,21 @@ describe('MealPicker', () => {
     return { fixture, compiled: fixture.nativeElement as HTMLElement, onMealIdChange };
   }
 
+  // setup() always sets mealId, disabled and showRecipes, so the inputs' own defaults never run.
+  // This leaves them unset, as a parent template that omits the bindings would.
+  async function setupWithDefaults(meals: Meal[] = [pancakes, tacos, soup]) {
+    await TestBed.configureTestingModule({ imports: [MealPicker] }).compileComponents();
+
+    const fixture = TestBed.createComponent(MealPicker);
+    const onMealIdChange = vi.fn();
+    fixture.componentInstance.mealIdChange.subscribe(onMealIdChange);
+
+    fixture.componentRef.setInput('meals', meals);
+    fixture.detectChanges();
+
+    return { fixture, compiled: fixture.nativeElement as HTMLElement, onMealIdChange };
+  }
+
   function textInput(compiled: HTMLElement): HTMLInputElement {
     return compiled.querySelector('input')!;
   }
@@ -108,6 +123,26 @@ describe('MealPicker', () => {
       const { compiled } = await setup({ mealId: 'does-not-exist' });
 
       expect(textInput(compiled).value).toBe('');
+    });
+
+    it('is enabled and opens on focus when disabled is not set', async () => {
+      const { fixture, compiled } = await setupWithDefaults();
+
+      expect(textInput(compiled).disabled).toBe(false);
+
+      openDropdown(fixture);
+
+      expect(compiled.querySelector('ul')).toBeTruthy();
+    });
+
+    it.each([
+      ['an empty icon', ''],
+      ['a pictogram icon', 'pictogram:brush-teeth'],
+    ])('shows just the name, with no leading space, for %s', async (_label, icon) => {
+      const porridge = meal({ id: 'meal-5', name: 'Porridge', icon });
+      const { compiled } = await setup({ meals: [porridge], mealId: porridge.id });
+
+      expect(textInput(compiled).value).toBe('Porridge');
     });
 
     it('renders the native input as disabled and does not open the dropdown on focus', async () => {
@@ -231,6 +266,16 @@ describe('MealPicker', () => {
   });
 
   describe('selecting a meal', () => {
+    it('treats an unset mealId as nothing selected, so "not planned" does not emit', async () => {
+      const { fixture, compiled, onMealIdChange } = await setupWithDefaults();
+      openDropdown(fixture);
+
+      optionButtons(compiled)[0].click();
+      fixture.detectChanges();
+
+      expect(onMealIdChange).not.toHaveBeenCalled();
+    });
+
     it('emits the id of the clicked meal', async () => {
       const { fixture, onMealIdChange } = await setup({ mealId: '' });
 
@@ -328,6 +373,36 @@ describe('MealPicker', () => {
 
       expect(onMealIdChange).not.toHaveBeenCalled();
     });
+
+    it('selects the first meal on Enter even when the picker was never opened', async () => {
+      const { fixture, onMealIdChange } = await setup();
+
+      pressKey(fixture, 'Enter');
+
+      expect(onMealIdChange).toHaveBeenCalledExactlyOnceWith('meal-1');
+    });
+
+    it('selects the first meal on Enter after Escape closed a filtered list', async () => {
+      const { fixture, onMealIdChange } = await setup();
+      openDropdown(fixture);
+      typeQuery(fixture, 'pizza');
+
+      pressKey(fixture, 'Escape');
+      pressKey(fixture, 'Enter');
+
+      expect(onMealIdChange).toHaveBeenCalledExactlyOnceWith('meal-1');
+    });
+
+    it('keeps the typed query when Escape is pressed on a picker that is already closed', async () => {
+      const { fixture, compiled, onMealIdChange } = await setup({ mealId: '' });
+
+      typeQuery(fixture, 'o'); // `typeQuery` dispatches only `input`, so the dropdown stays closed
+      expect(compiled.querySelector('ul')).toBeFalsy();
+      pressKey(fixture, 'Escape');
+      pressKey(fixture, 'Enter');
+
+      expect(onMealIdChange).toHaveBeenCalledExactlyOnceWith('meal-2');
+    });
   });
 
   describe('Escape from inside the list', () => {
@@ -343,6 +418,19 @@ describe('MealPicker', () => {
       expect(compiled.querySelector('ul')).toBeFalsy();
       expect(document.activeElement).toBe(textInput(compiled));
       expect(onMealIdChange).not.toHaveBeenCalled();
+    });
+
+    it('does not move focus to the input when Escape is pressed with focus outside the list', async () => {
+      const { fixture, compiled } = await setup({ mealId: '' });
+      const focus = vi.spyOn(textInput(compiled), 'focus');
+
+      openDropdown(fixture); // a synthetic focus event: opens the dropdown, but the input is not focused
+      expect(document.activeElement).not.toBe(textInput(compiled));
+
+      pressKey(fixture, 'Escape');
+
+      expect(compiled.querySelector('ul')).toBeFalsy();
+      expect(focus).not.toHaveBeenCalled();
     });
 
     it('leaves focus alone on Escape while the dropdown is closed', async () => {
@@ -437,6 +525,16 @@ describe('MealPicker', () => {
       );
     });
 
+    it('keeps the add-one hint while the query is only whitespace', async () => {
+      const { fixture, compiled } = await setup();
+      openDropdown(fixture);
+      typeQuery(fixture, '   ');
+
+      expect(compiled.textContent).toContain(
+        'Mark a meal as eating out in the meal library to plan meals away from home.',
+      );
+    });
+
     it('leaves the empty group out while searching', async () => {
       const { fixture, compiled } = await setup();
       openDropdown(fixture);
@@ -477,6 +575,14 @@ describe('MealPicker', () => {
 
     it('leaves the chip out while Mealie is not connected', async () => {
       const { fixture, compiled } = await setup({ meals: [lasagne] });
+
+      openDropdown(fixture);
+
+      expect(findMealOption(compiled, 'Lasagne').textContent).not.toContain('Mealie');
+    });
+
+    it('leaves the chip out when showRecipes is not set', async () => {
+      const { fixture, compiled } = await setupWithDefaults([lasagne]);
 
       openDropdown(fixture);
 
