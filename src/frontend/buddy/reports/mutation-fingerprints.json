@@ -63,6 +63,7 @@
   "src/app/features/guardian/night-duty/night-pattern-editor/night-pattern-editor.ts": "248beb55ad42",
   "src/app/features/guardian/night-duty/night-people.ts": "83b46c9050c4",
   "src/app/features/guardian/night-duty/night-week/night-week.ts": "b422f8717273",
+  "src/app/features/guardian/onboarding/task-step/task-step.ts": "2a7b8e001f73",
   "src/app/features/guardian/print/template-rows.ts": "590b4c164449",
   "src/app/features/guardian/print/week-plan-loader.ts": "c1521f1085ea",
   "src/app/features/guardian/progress/manage-progress-goals/manage-progress-goals.ts": "04a2a6b70d77",
