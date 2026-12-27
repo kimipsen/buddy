@@ -25,6 +25,7 @@ export class EffectDays {
 
   readonly days = input.required<string[]>();
   readonly notes = input.required<Partial<Record<string, MedicineEffectNote>>>();
+  // Stryker disable next-line StringLiteral: equivalent -- the only parent always binds selectedDate, and any value that is not an ISO date (including '') matches no row
   readonly selectedDate = input<string>('');
 
   readonly selectDate = output<string>();
