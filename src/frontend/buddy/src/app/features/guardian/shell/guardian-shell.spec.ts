@@ -45,6 +45,13 @@ describe('GuardianShell', () => {
               { path: 'medicine', component: Page, data: { helpTopic: 'medicine' } },
               { path: 'plain', component: Page },
               { path: 'onboarding', component: Page, data: { hideTabBar: true } },
+              {
+                path: 'nested',
+                children: [
+                  { path: 'leaf', component: Page, data: { helpTopic: 'calendar' } },
+                  { path: 'bare', component: Page, data: { hideTabBar: true } },
+                ],
+              },
             ],
           },
         ]),
@@ -126,6 +133,7 @@ describe('GuardianShell', () => {
 
     expect(scrolled).toHaveLength(1);
     expect(scrolled[0].querySelector('#page-help')).not.toBeNull();
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
 
     helpButton(root())!.click();
     harness.detectChanges();
@@ -221,6 +229,25 @@ describe('GuardianShell', () => {
     expect(root().textContent).toContain('page');
 
     await harness.navigateByUrl('/calendar');
+
+    expect(root().querySelector('app-tab-bar')).toBeTruthy();
+  });
+
+  it('takes the help topic from the deepest child of a nested route', async () => {
+    const { harness, root } = await setup('/nested/leaf');
+
+    helpButton(root())!.click();
+    harness.detectChanges();
+
+    expect(root().querySelector('#page-help h2')?.textContent).toContain(topicTitle('calendar'));
+  });
+
+  it('takes hideTabBar from the deepest child of a nested route', async () => {
+    const { harness, root } = await setup('/nested/bare');
+
+    expect(root().querySelector('app-tab-bar')).toBeNull();
+
+    await harness.navigateByUrl('/nested/leaf');
 
     expect(root().querySelector('app-tab-bar')).toBeTruthy();
   });

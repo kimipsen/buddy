@@ -35,9 +35,11 @@ export class GuardianShell {
   protected readonly helpPanelId = 'page-help';
   // The current page's topic, from its route's `data.helpTopic`. Pages without one get no button.
   protected readonly helpTopic = signal<HelpTopic | undefined>(undefined);
+  // Stryker disable next-line BooleanLiteral: onActivate() sets helpOpen before anything that reads it renders; all readers sit behind helpTopic(), which is undefined until then
   protected readonly helpOpen = signal(false);
   // The phone tab bar, except on pages whose route sets `data.hideTabBar` (the guided first-login
   // setup, which walks the guardian through its own steps).
+  // Stryker disable next-line BooleanLiteral: onActivate() always overwrites showTabBar from the route data before the tab bar is shown or hidden for good
   protected readonly showTabBar = signal(true);
 
   // Runs whenever the outlet shows another page: pick up its topic and fold away the previous
@@ -62,6 +64,7 @@ export class GuardianShell {
   protected toggleHelp(): void {
     this.helpOpen.update((open) => !open);
 
+    // Stryker disable next-line ConditionalExpression: after closing, @if (helpOpen()) has removed #helpRegion, so the afterNextRender callback finds no region and does nothing either way
     if (this.helpOpen()) {
       afterNextRender(() => this.helpRegion()?.nativeElement.scrollIntoView({ block: 'start' }), {
         injector: this.injector,
