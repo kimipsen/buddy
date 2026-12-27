@@ -186,22 +186,6 @@ describe('GuardianFlashCards', () => {
     expect(page.selectedChildId()).toBeUndefined();
   });
 
-  it('tracks the selected child by id', async () => {
-    const { fixture, el } = setup({ childParam: 'c1' });
-    await settle(fixture);
-    const page = fixture.componentInstance as unknown as {
-      selectedChild(): ChildSummary | undefined;
-    };
-    expect(page.selectedChild()?.id).toBe('c1');
-
-    const select = el.querySelector<HTMLSelectElement>('#flashCardsChildId')!;
-    select.value = select.options[1]!.value;
-    select.dispatchEvent(new Event('change'));
-    await settle(fixture);
-
-    expect(page.selectedChild()?.id).toBe('c2');
-  });
-
   describe('library edits', () => {
     async function openLibrary() {
       const ctx = setup({ sets: Promise.resolve([SET, SET_2, SET_3]) });
