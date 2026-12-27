@@ -1,10 +1,18 @@
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
+import { encode } from 'uqr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CurrentUser, UsersService } from '../../../../core/users.service';
-import { PrintTemplate, PrintTemplatesService } from '../../../../core/print-templates.service';
+import { Night } from '../../../../core/night-duty.service';
+import { PickupOccurrence } from '../../../../core/pickups.service';
+import {
+  PrintTemplate,
+  PrintTemplatesService,
+  emptyRow,
+} from '../../../../core/print-templates.service';
 import { WeekPlanLoader } from '../week-plan-loader';
+import { WeekPlanSources } from '../week-plan-model';
 import { WeekPlanPrintPage } from './week-plan-print-page';
 
 describe('WeekPlanPrintPage', () => {
@@ -34,7 +42,19 @@ describe('WeekPlanPrintPage', () => {
     vi.setSystemTime(new Date(2026, 9, 1, 12)); // Thursday
   });
 
+  const originalInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')!;
+
+  // The preview reads the viewport width once, at construction, so set it before creating the page.
+  function setViewport(width: number): void {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: width,
+    });
+  }
+
   afterEach(() => {
+    Object.defineProperty(window, 'innerWidth', originalInnerWidth);
     vi.useRealTimers();
     document.head.querySelectorAll('style[data-week-plan-print]').forEach((s) => s.remove());
   });
@@ -43,14 +63,19 @@ describe('WeekPlanPrintPage', () => {
     start: string | null,
     get = vi.fn(async () => template),
     query: Record<string, string> = {},
+    options: {
+      params?: Record<string, string>;
+      loadResult?: Partial<WeekPlanSources>;
+    } = {},
   ) {
-    const load = vi.fn(async () => ({
+    const load = vi.fn(async (): Promise<WeekPlanSources> => ({
       meals: new Map(),
       pickups: new Map(),
       workDays: new Map(),
       nights: new Map(),
       occurrences: new Map(),
       names: new Map(),
+      ...options.loadResult,
     }));
 
     await TestBed.configureTestingModule({
@@ -61,7 +86,7 @@ describe('WeekPlanPrintPage', () => {
           provide: ActivatedRoute,
           useValue: {
             snapshot: {
-              paramMap: convertToParamMap({ templateId: 't-1' }),
+              paramMap: convertToParamMap(options.params ?? { templateId: 't-1' }),
               queryParamMap: convertToParamMap({ ...(start ? { start } : {}), ...query }),
             },
           },
@@ -80,7 +105,7 @@ describe('WeekPlanPrintPage', () => {
 
     const fixture = TestBed.createComponent(WeekPlanPrintPage);
     await settle(fixture);
-    return { fixture, load, root: fixture.nativeElement as HTMLElement };
+    return { fixture, load, get, root: fixture.nativeElement as HTMLElement };
   }
 
   it('injects exactly one @page style for the template’s paper and removes it on destroy', async () => {
@@ -244,6 +269,190 @@ describe('WeekPlanPrintPage', () => {
       .click();
 
     expect(print).toHaveBeenCalledOnce();
+  });
+
+  interface PrintPageInternals {
+    changeDate(date: string): void;
+  }
+  const changeDate = (fixture: { componentInstance: unknown }, date: string) =>
+    (fixture.componentInstance as PrintPageInternals).changeDate(date);
+
+  const PX_PER_MM = 96 / 25.4;
+
+  it.each(['x2026-10-05', '2026-10-05x'])(
+    'ignores a start query parameter with stray characters (%s)',
+    async (start) => {
+      const { load } = await setup(start);
+
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(load).toHaveBeenCalledWith(template, '2026-10-04');
+    },
+  );
+
+  it.each(['x2026-10-12', '2026-10-12x', 'not a date'])(
+    'rejects an invalid date (%s) from the date picker',
+    async (date) => {
+      const { fixture, load, root } = await setup('2026-10-05');
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+      changeDate(fixture, date);
+      await settle(fixture);
+
+      expect(navigate).not.toHaveBeenCalled();
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(load).not.toHaveBeenCalledWith(template, date);
+      expect(root.querySelector<HTMLInputElement>('app-date-select input')!.value).toBe(
+        '2026-10-05',
+      );
+    },
+  );
+
+  it('accepts a valid date from the date picker', async () => {
+    const { fixture, load } = await setup('2026-10-05');
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    changeDate(fixture, '2026-10-12');
+    await settle(fixture);
+
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(load).toHaveBeenLastCalledWith(template, '2026-10-12');
+  });
+
+  describe('preview size', () => {
+    function preview(root: HTMLElement) {
+      const box =
+        root.querySelector<HTMLElement>('app-week-plan-sheet')!.parentElement!.parentElement!;
+      return {
+        width: parseFloat(box.style.width),
+        height: parseFloat(box.style.height),
+        scale: parseFloat(
+          (box.firstElementChild as HTMLElement).style.getPropertyValue('--preview-scale'),
+        ),
+      };
+    }
+
+    it.each([
+      { paper: 'A3', width: 404, height: 281 },
+      { paper: 'A4', width: 281, height: 194 },
+    ] as const)(
+      'scales a $paper sheet down to fit a narrow viewport',
+      async ({ paper, width, height }) => {
+        setViewport(800);
+        const { root } = await setup(
+          '2026-10-05',
+          vi.fn(async () => ({ ...template, paperSize: paper })),
+        );
+
+        const expectedScale = (800 - 32) / (width * PX_PER_MM);
+        const size = preview(root);
+        expect(size.scale).toBeCloseTo(expectedScale, 3);
+        expect(size.width).toBeCloseTo(width * PX_PER_MM * expectedScale, 1);
+        expect(size.height).toBeCloseTo(height * PX_PER_MM * expectedScale, 1);
+      },
+    );
+
+    it('never scales the sheet up on a wide viewport', async () => {
+      setViewport(3000);
+      const { root } = await setup('2026-10-05');
+
+      const size = preview(root);
+      expect(size.scale).toBe(1);
+      expect(size.width).toBeCloseTo(404 * PX_PER_MM, 1);
+      expect(size.height).toBeCloseTo(281 * PX_PER_MM, 1);
+    });
+
+    it('rescales when the window is resized', async () => {
+      setViewport(800);
+      const { fixture, root } = await setup('2026-10-05');
+      expect(preview(root).scale).toBeCloseTo((800 - 32) / (404 * PX_PER_MM), 3);
+
+      setViewport(1000);
+      window.dispatchEvent(new Event('resize'));
+      await settle(fixture);
+
+      const size = preview(root);
+      const expectedScale = (1000 - 32) / (404 * PX_PER_MM);
+      expect(size.scale).toBeCloseTo(expectedScale, 3);
+      expect(size.width).toBeCloseTo(404 * PX_PER_MM * expectedScale, 1);
+    });
+  });
+
+  it('loads the template named by the route', async () => {
+    const { get } = await setup('2026-10-05');
+
+    expect(get).toHaveBeenCalledWith('t-1');
+  });
+
+  it('asks for an empty template id when the route has none', async () => {
+    const { get } = await setup('2026-10-05', undefined, {}, { params: {} });
+
+    expect(get).toHaveBeenCalledWith('');
+  });
+
+  it('encodes the login page url into the QR code', async () => {
+    const { root } = await setup('2026-10-05', undefined, { qr: '1' });
+
+    const url = new URL('login', document.baseURI).href;
+    const { data } = encode(url, { ecc: 'M', border: 2 });
+    const expected = data
+      .flatMap((row, y) => row.map((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : '')))
+      .join('');
+    expect(root.querySelector('app-week-plan-sheet svg path[d]')?.getAttribute('d')).toBe(expected);
+  });
+
+  it('prints the translated pickup and overnight labels', async () => {
+    const withRows: PrintTemplate = {
+      ...template,
+      rows: [
+        { ...emptyRow('Pickup', 'Pickup'), childId: 'c1' },
+        { ...emptyRow('NightDuty', 'Night'), childId: 'c1' },
+      ],
+    };
+    const pickup = (assignee: object, date: string, slot: 'DropOff' | 'PickUp') =>
+      ({ assignee, date, slot }) as PickupOccurrence;
+    const night = {
+      date: '2026-10-05',
+      status: {
+        kind: 2,
+        entry: { responsible: { kind: 2, hostName: 'Emma', location: '' } },
+        source: 'Pattern',
+        scheduled: null,
+      },
+    } as Night;
+    const { root } = await setup(
+      '2026-10-05',
+      vi.fn(async () => withRows),
+      {},
+      {
+        loadResult: {
+          pickups: new Map([
+            [
+              'c1',
+              [
+                pickup({ kind: 1 }, '2026-10-05', 'DropOff'),
+                pickup(
+                  { kind: 3, hostName: 'Emma', location: '', contactInfo: '' },
+                  '2026-10-05',
+                  'PickUp',
+                ),
+                pickup(
+                  { kind: 4, guardianId: 'g', babysitterId: 'b', name: '' },
+                  '2026-10-06',
+                  'PickUp',
+                ),
+              ],
+            ],
+          ]),
+          nights: new Map([['c1', [night]]]),
+        },
+      },
+    );
+
+    const text = root.querySelector('app-week-plan-sheet')!.textContent ?? '';
+    expect(text).toContain('Alone');
+    expect(text).toContain('Playdate: Emma');
+    expect(text).toContain('Babysitter');
+    expect(text).toContain('Overnight: Emma');
   });
 
   it('shows an error when the template can’t be loaded', async () => {

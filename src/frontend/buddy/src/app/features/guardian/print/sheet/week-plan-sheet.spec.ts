@@ -324,4 +324,44 @@ describe('WeekPlanSheet', () => {
     expect(squares[0]).toBe('M2 2h1v1h-1z');
     expect(squares).not.toContain('M0 0h1v1h-1z');
   });
+
+  it('assembles the QR path from exactly the dark modules, with nothing between them', async () => {
+    const url = 'a';
+    const root = await render(model(), url);
+
+    const { data } = encode(url, { ecc: 'M', border: 2 });
+    const expected = data
+      .flatMap((row, y) => row.map((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : '')))
+      .join('');
+    expect(root.querySelector('svg[shape-rendering="crispEdges"] path')?.getAttribute('d')).toBe(
+      expected,
+    );
+  });
+
+  it('prints a pickup label of exactly ten characters at full size and eleven smaller', async () => {
+    const pickupRow = model().rows[0];
+    const root = await render(
+      model({
+        rows: [
+          {
+            ...pickupRow,
+            cells: [
+              {
+                type: 'pickup',
+                dropOff: { text: '0123456789', icon: null, color: null },
+                pickUp: { text: '01234567890', icon: null, color: null },
+              },
+              ...pickupRow.cells.slice(1),
+            ],
+          },
+        ],
+      }),
+    );
+    const [dropOff, pickUp] = Array.from(
+      root.querySelectorAll('[role="cell"]')[0].querySelectorAll<HTMLElement>(':scope > span'),
+    );
+
+    expect(dropOff.style.fontSize).toBe('1.2em');
+    expect(pickUp.style.fontSize).toBe('0.9em');
+  });
 });
