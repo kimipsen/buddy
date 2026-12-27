@@ -87,6 +87,35 @@ describe('GuardianMedicineEffects', () => {
     return { fixture, compiled: fixture.nativeElement as HTMLElement, medicines };
   }
 
+  async function typeDate(
+    compiled: HTMLElement,
+    fixture: ComponentFixture<unknown>,
+    iso: string,
+  ): Promise<void> {
+    const input = compiled.querySelector<HTMLInputElement>('app-date-select input')!;
+    input.value = iso;
+    input.dispatchEvent(new Event('input'));
+    await settle(fixture);
+  }
+
+  function listCalls(medicines: Partial<MedicinesService>): string[][] {
+    return vi.mocked(medicines.listEffectNotes!).mock.calls as string[][];
+  }
+
+  function dayListCalls(medicines: Partial<MedicinesService>): string[][] {
+    return listCalls(medicines).filter(([, from]) => from !== '2025-12-13');
+  }
+
+  function row(compiled: HTMLElement, label: string): HTMLElement {
+    return Array.from(compiled.querySelectorAll<HTMLElement>('app-effect-days li')).find(
+      (li) => li.querySelector('h4')?.textContent?.trim() === label,
+    )!;
+  }
+
+  function formDate(compiled: HTMLElement): string {
+    return compiled.querySelector<HTMLInputElement>('app-date-select input')!.value;
+  }
+
   function button(compiled: HTMLElement, text: string): HTMLButtonElement | undefined {
     return Array.from(compiled.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === text,
@@ -221,5 +250,105 @@ describe('GuardianMedicineEffects', () => {
 
     expect(setEffectInclusion).toHaveBeenCalledWith('c1', 'med-1', false);
     expect(summaryLoads()).toBe(2);
+  });
+
+  it('keeps the window when a day inside it is picked', async () => {
+    const { fixture, compiled, medicines } = await setup();
+
+    for (const label of ['Mon, Mar 2', 'Sat, Mar 14']) {
+      compiled.querySelector<HTMLButtonElement>(`button[aria-label="Open ${label}"]`)!.click();
+      await settle(fixture);
+    }
+
+    expect(dayListCalls(medicines).map(([, , to]) => to)).toEqual(['2026-03-15']);
+    const rows = compiled.querySelectorAll('app-effect-days li');
+    expect(rows).toHaveLength(14);
+    expect(rows[0].querySelector('h4')?.textContent?.trim()).toBe('Sun, Mar 15');
+    expect(rows[13].querySelector('h4')?.textContent?.trim()).toBe('Mon, Mar 2');
+    expect(formDate(compiled)).toBe('2026-03-14');
+  });
+
+  it('moves the window to end on a day picked outside it', async () => {
+    const { fixture, compiled, medicines } = await setup();
+
+    await typeDate(compiled, fixture, '2026-02-20');
+    expect(medicines.listEffectNotes).toHaveBeenCalledWith('c1', '2026-02-07', '2026-02-20');
+    expect(formDate(compiled)).toBe('2026-02-20');
+
+    button(compiled, '← Previous 14 days')!.click();
+    await settle(fixture);
+    expect(medicines.listEffectNotes).toHaveBeenCalledWith('c1', '2026-01-24', '2026-02-06');
+
+    await typeDate(compiled, fixture, '2026-02-25');
+    expect(medicines.listEffectNotes).toHaveBeenCalledWith('c1', '2026-02-12', '2026-02-25');
+    expect(formDate(compiled)).toBe('2026-02-25');
+  });
+
+  it('clamps a forward page at today and keeps the selected day in the window', async () => {
+    const { fixture, compiled, medicines } = await setup();
+
+    button(compiled, '← Previous 14 days')!.click();
+    await settle(fixture);
+    await typeDate(compiled, fixture, '2026-03-05');
+    expect(medicines.listEffectNotes).toHaveBeenCalledWith('c1', '2026-02-20', '2026-03-05');
+
+    button(compiled, 'Next 14 days →')!.click();
+    await settle(fixture);
+    const last = dayListCalls(medicines).at(-1);
+    expect(last).toEqual(['c1', '2026-03-02', '2026-03-15']);
+    expect(formDate(compiled)).toBe('2026-03-05');
+    expect(button(compiled, 'Next 14 days →')).toBeUndefined();
+
+    button(compiled, '← Previous 14 days')!.click();
+    await settle(fixture);
+    await typeDate(compiled, fixture, '2026-03-02');
+    button(compiled, 'Next 14 days →')!.click();
+    await settle(fixture);
+    expect(dayListCalls(medicines).at(-1)).toEqual(['c1', '2026-03-02', '2026-03-15']);
+    expect(formDate(compiled)).toBe('2026-03-02');
+  });
+
+  it('keeps the other days when a day is saved', async () => {
+    const { fixture, compiled } = await setup();
+
+    compiled.querySelector<HTMLButtonElement>('button[aria-label="Open Sat, Mar 14"]')!.click();
+    await settle(fixture);
+    const mood = compiled.querySelector('[role="radiogroup"][aria-label="Mood"]')!;
+    Array.from(mood.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'Okay')!
+      .click();
+    await settle(fixture);
+    button(compiled, 'Save day')!.click();
+    await settle(fixture);
+
+    expect(row(compiled, 'Sun, Mar 15').textContent).toContain('Focus: Good');
+    expect(row(compiled, 'Sat, Mar 14').textContent).toContain('Mood: Okay');
+  });
+
+  it('drops a cleared day and keeps the others', async () => {
+    const { fixture, compiled, medicines } = await setup();
+    const summaryLoads = () => listCalls(medicines).filter(([, from]) => from === '2025-12-13');
+    expect(summaryLoads()).toHaveLength(1);
+
+    button(compiled, 'Clear day')!.click();
+    await settle(fixture);
+
+    expect(medicines.clearEffectNote).toHaveBeenCalledWith('c1', '2026-03-15');
+    expect(row(compiled, 'Sun, Mar 15').textContent).toContain('Not rated');
+    expect(row(compiled, 'Sun, Mar 15').textContent).not.toContain('Focus: Good');
+    expect(row(compiled, 'Sat, Mar 14').textContent).toContain('Focus: Good');
+    expect(summaryLoads()).toHaveLength(2);
+  });
+
+  it('prints the page', async () => {
+    const { compiled } = await setup();
+    const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+
+    try {
+      button(compiled, 'Print')!.click();
+      expect(print).toHaveBeenCalledTimes(1);
+    } finally {
+      print.mockRestore();
+    }
   });
 });
