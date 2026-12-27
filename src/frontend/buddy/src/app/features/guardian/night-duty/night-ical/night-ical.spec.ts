@@ -246,4 +246,94 @@ describe('NightIcal', () => {
 
     expect(compiled.textContent).toContain('Unable to revoke that subscription link.');
   });
+
+  it('drops a revoke error when another child is picked', async () => {
+    const { fixture } = await setup({
+      listIcalTokens: vi.fn(async () => [token({ tokenId: 'token-a' })]),
+      revokeIcalToken: vi.fn(async () => Promise.reject(new Error('boom'))),
+    });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Revoke')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Unable to revoke that subscription link.');
+
+    fixture.componentRef.setInput('childId', 'child-2');
+    await settle(fixture);
+
+    expect(compiled.textContent).not.toContain('Unable to revoke that subscription link.');
+  });
+
+  it('hides the previous feed URL while a second link is created and after that fails', async () => {
+    let rejectSecond!: (reason: Error) => void;
+    const createIcalToken = vi
+      .fn<NightDutyService['createIcalToken']>()
+      .mockResolvedValueOnce(issuedToken())
+      .mockImplementationOnce(
+        () => new Promise<IssuedNightIcalToken>((_, reject) => (rejectSecond = reject)),
+      );
+    const { fixture } = await setup({ createIcalToken });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain(`https://api.buddy.test${feedPath}`);
+
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    fixture.detectChanges();
+    expect(findButtonByText(compiled, 'Creating…')).toBeTruthy();
+    expect(compiled.textContent).not.toContain(`https://api.buddy.test${feedPath}`);
+
+    rejectSecond(new Error('boom'));
+    await settle(fixture);
+
+    expect(compiled.textContent).toContain('Unable to create a subscription link.');
+    expect(compiled.textContent).not.toContain(`https://api.buddy.test${feedPath}`);
+  });
+
+  it('clears an earlier revoke error when a link is created', async () => {
+    const { fixture } = await setup({
+      listIcalTokens: vi.fn(async () => [token({ tokenId: 'token-a' })]),
+      revokeIcalToken: vi.fn(async () => Promise.reject(new Error('boom'))),
+    });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Revoke')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Unable to revoke that subscription link.');
+
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+
+    expect(compiled.textContent).not.toContain('Unable to revoke that subscription link.');
+    expect(findButtonByText(compiled, 'Revoke')).toBeTruthy();
+  });
+
+  it('drops the copy confirmation when a later copy is refused', async () => {
+    const writeText = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+
+    const { fixture } = await setup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+    findButtonByText(compiled, 'Copy link')!.click();
+    await settle(fixture);
+    expect(findButtonByText(compiled, 'Copied!')).toBeTruthy();
+
+    findButtonByText(compiled, 'Copied!')!.click();
+    await settle(fixture);
+
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(findButtonByText(compiled, 'Copy link')).toBeTruthy();
+    expect(findButtonByText(compiled, 'Copied!')).toBeUndefined();
+  });
 });
