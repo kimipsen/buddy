@@ -35,7 +35,11 @@ function savedNote(overrides: Partial<MedicineEffectNote> = {}): MedicineEffectN
 
 describe('EffectNoteForm', () => {
   async function setup(
-    options: { note?: MedicineEffectNote | null; service?: Partial<MedicinesService> } = {},
+    options: {
+      note?: MedicineEffectNote | null;
+      maxDate?: string;
+      service?: Partial<MedicinesService>;
+    } = {},
   ) {
     const service: Partial<MedicinesService> = {
       listDoses: vi.fn(async () => [
@@ -64,6 +68,9 @@ describe('EffectNoteForm', () => {
     fixture.componentRef.setInput('childId', 'child-1');
     fixture.componentRef.setInput('date', '2026-03-02');
     fixture.componentRef.setInput('note', options.note ?? null);
+    if (options.maxDate !== undefined) {
+      fixture.componentRef.setInput('maxDate', options.maxDate);
+    }
 
     const saved = vi.fn();
     const cleared = vi.fn();
@@ -99,6 +106,32 @@ describe('EffectNoteForm', () => {
     return Array.from(compiled.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === text,
     );
+  }
+
+  function statusText(compiled: HTMLElement): string | undefined {
+    return compiled.querySelector('[role="status"]')?.textContent?.trim();
+  }
+
+  function alertText(compiled: HTMLElement): string | undefined {
+    return compiled.querySelector('[role="alert"]')?.textContent?.trim();
+  }
+
+  function dateInput(compiled: HTMLElement): HTMLInputElement {
+    return compiled.querySelector<HTMLInputElement>('input[type="date"]')!;
+  }
+
+  function woreOffInput(compiled: HTMLElement): HTMLInputElement {
+    return compiled.querySelector<HTMLInputElement>('input[type="time"]')!;
+  }
+
+  async function type(
+    fixture: ComponentFixture<unknown>,
+    input: HTMLInputElement,
+    value: string,
+  ): Promise<void> {
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+    await settle(fixture);
   }
 
   it('starts a new day unrated, previews the regimen from the day’s doses and hints at backdating', async () => {
@@ -205,5 +238,124 @@ describe('EffectNoteForm', () => {
     expect(compiled.querySelector('[role="alert"]')?.textContent?.trim()).toBe(
       'Unable to save this day.',
     );
+  });
+
+  it('puts no latest day on the date select by default', async () => {
+    const { compiled } = await setup();
+
+    expect(dateInput(compiled).getAttribute('max')).toBeNull();
+  });
+
+  it('passes the latest rateable day on to the date select', async () => {
+    const { compiled } = await setup({ maxDate: '2026-03-02' });
+
+    expect(dateInput(compiled).getAttribute('max')).toBe('2026-03-02');
+  });
+
+  it('opens the less common side effects when only some of the rated ones are less common', async () => {
+    const { compiled } = await setup({
+      note: savedNote({
+        sideEffects: [
+          { kind: 'ReducedAppetite', severity: 'Moderate' },
+          { kind: 'Tics', severity: 'Mild' },
+        ],
+      }),
+    });
+
+    expect(checked(compiled, 'Tics')).toBe('Mild');
+    expect(button(compiled, 'Fewer side effects')).toBeDefined();
+  });
+
+  it('previews each dose time without seconds', async () => {
+    const { fixture } = await setup();
+
+    const regimen = fixture.componentInstance['regimen']();
+
+    expect(regimen).toEqual([
+      {
+        medicineId: 'med-1',
+        name: 'Ritalin',
+        dosage: '15 mg',
+        doses: [{ time: '07:30', status: 'Pending' }],
+      },
+    ]);
+  });
+
+  it('shows no saved message before a save or after the date changes', async () => {
+    const { fixture, compiled } = await setup();
+
+    expect(statusText(compiled)).toBeUndefined();
+
+    choose(compiled, 'Focus', 'Good');
+    button(compiled, 'Save day')!.click();
+    await settle(fixture);
+    expect(statusText(compiled)).toBe('Saved.');
+
+    fixture.componentRef.setInput('date', '2026-03-03');
+    await settle(fixture);
+
+    expect(statusText(compiled)).toBeUndefined();
+  });
+
+  it('saves a day that only has a wear-off time', async () => {
+    const { fixture, compiled, service } = await setup();
+
+    await type(fixture, woreOffInput(compiled), '15:45');
+    expect(woreOffInput(compiled).value).toBe('15:45');
+    button(compiled, 'Save day')!.click();
+    await settle(fixture);
+
+    expect(service.logEffectNote).toHaveBeenCalledWith(
+      'child-1',
+      '2026-03-02',
+      expect.objectContaining({ woreOffAt: '15:45' }),
+    );
+    expect(alertText(compiled)).toBeUndefined();
+  });
+
+  it('shows an error when clearing fails', async () => {
+    const { fixture, compiled, cleared } = await setup({
+      note: savedNote(),
+      service: { clearEffectNote: vi.fn(async () => Promise.reject(new Error('boom'))) },
+    });
+
+    button(compiled, 'Clear day')!.click();
+    await settle(fixture);
+
+    expect(alertText(compiled)).toBe('Unable to clear this day.');
+    expect(cleared).not.toHaveBeenCalled();
+  });
+
+  it('hides the saved message as soon as the day is edited again', async () => {
+    const { fixture, compiled } = await setup();
+
+    choose(compiled, 'Focus', 'Good');
+    button(compiled, 'Save day')!.click();
+    await settle(fixture);
+    expect(statusText(compiled)).toBe('Saved.');
+
+    choose(compiled, 'Focus', 'Okay');
+    await settle(fixture);
+
+    expect(checked(compiled, 'Focus')).toBe('Okay');
+    expect(statusText(compiled)).toBeUndefined();
+  });
+
+  it('hides the save error as soon as the day is edited again', async () => {
+    const { fixture, compiled } = await setup({
+      service: { logEffectNote: vi.fn(async () => Promise.reject(new Error('boom'))) },
+    });
+
+    choose(compiled, 'Focus', 'Okay');
+    await settle(fixture);
+    button(compiled, 'Save day')!.click();
+    await settle(fixture);
+    expect(alertText(compiled)).toBe('Unable to save this day.');
+
+    choose(compiled, 'Focus', 'Good');
+    await settle(fixture);
+
+    expect(checked(compiled, 'Focus')).toBe('Good');
+    expect(alertText(compiled)).toBeUndefined();
   });
 });
