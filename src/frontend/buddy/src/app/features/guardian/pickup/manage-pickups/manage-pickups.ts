@@ -127,7 +127,12 @@ export class ManagePickups {
       return { childId, from: first.date, to: last.date };
     },
     {
-      equal: (a, b) => a?.childId === b?.childId && a?.from === b?.from && a?.to === b?.to,
+      equal: (a, b) =>
+        a?.childId === b?.childId &&
+        // Stryker disable next-line ConditionalExpression: to is from plus 6 days, so forcing the from clause true changes nothing
+        a?.from === b?.from &&
+        // Stryker disable next-line ConditionalExpression: to is from plus 6 days, so forcing the to clause true changes nothing
+        a?.to === b?.to,
     },
   );
 
