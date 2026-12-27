@@ -145,14 +145,18 @@ export class TaskStep {
   protected readonly rows = linkedSignal<string, SubtaskRow[]>({
     source: this.templateChoice,
     computation: (choice) =>
-      // Stryker disable next-line ConditionalExpression: with no selected template stepsNeeded is MIN_SUBTASKS too, so both branches give the same rows
+      // Stryker disable next-line ConditionalExpression: with no selected template (the new-routine choice, or '' where the rows are hidden) stepsNeeded is MIN_SUBTASKS too, so both branches give the same rows
       blankRows(choice === NEW_TEMPLATE ? MIN_SUBTASKS : untracked(this.stepsNeeded)),
   });
+  // Nothing is chosen yet (''): no form until the guardian picks a routine or the new-routine option.
+  // A new routine has no template, so stepsNeeded() is MIN_SUBTASKS and the form shows for it too.
   protected readonly needsSubtasks = computed(
-    // Stryker disable next-line ConditionalExpression: a new routine has no template, so stepsNeeded() > 0 already holds for it
-    () => this.templateChoice() === NEW_TEMPLATE || this.stepsNeeded() > 0,
+    () => this.templateChoice() !== '' && this.stepsNeeded() > 0,
   );
   protected readonly canSave = computed(() => {
+    if (this.templateChoice() === '') {
+      return false;
+    }
     const filled = this.rows().filter((row) => row.title.trim() && row.minutes > 0).length;
     const nameOk = this.templateChoice() !== NEW_TEMPLATE || this.name().trim().length > 0;
     return nameOk && filled === this.rows().length && filled >= this.stepsNeeded();
