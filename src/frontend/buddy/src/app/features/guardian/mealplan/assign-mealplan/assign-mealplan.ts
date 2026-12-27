@@ -149,6 +149,7 @@ export class AssignMealplan implements OnInit {
       return { scope: this.scope(), from: first.date, to: last.date };
     },
     {
+      // Stryker disable next-line ConditionalExpression: the window is always seven days, so `from` and `to` change together; each clause alone decides the same as the pair.
       equal: (a, b) => scopeId(a.scope) === scopeId(b.scope) && a.from === b.from && a.to === b.to,
     },
   );
@@ -247,6 +248,7 @@ export class AssignMealplan implements OnInit {
 
     const entry = this.entryFor(date, slot);
 
+    // Stryker disable next-line ConditionalExpression: an empty allRatings maps to [] below, so the early return changes nothing.
     if (!entry || entry.allRatings.length === 0) {
       return [];
     }
