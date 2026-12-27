@@ -6,6 +6,7 @@
 // Usage:
 //   node scripts/mutation-issue.mjs [report.json] [--out full.md] [--out-dir dir]
 //                                   [--max-chars N] [--stale stale.txt]
+//                                   [--untested untested.txt]
 //
 // Stdout gets the full combined body (every file with findings), for local use.
 // --out writes the same full body to a file.
@@ -25,6 +26,13 @@
 // changed after the run that recorded them. Their mutants are left out of the
 // score and the checklist, since the line numbers no longer match the source
 // and the fix may already be in; they're only named, with their old count.
+//
+// --untested takes a list of files without any results yet (as
+// `scripts/mutation-batch.sh --untested` prints them), e.g. after the nightly
+// run lost its saved progress. They still count for the group layout, so a
+// partial report doesn't move files to other issues, and with --plan-sync an
+// open issue that lists one of them is left as it is: no results is not the
+// same as no findings.
 //
 // --plan-sync <issues.json> decides what to do with the rolling issues: the
 // input is the merged open + closed list of `mutation-testing` issues (as
@@ -279,7 +287,8 @@ function collectFindings(report, stale, linkBase) {
   return { counts, files, outdated };
 }
 
-// Groups: layout comes from every report file, findings only fill it in.
+// Groups: layout comes from every report file plus the untested ones, findings
+// only fill it in.
 function buildGroupDefs(paths, files, outdated) {
   const withFindings = new Map(files.map((f) => [f.path, f]));
   const outdatedByPath = new Map(outdated.map((o) => [o.path, o]));
@@ -300,6 +309,7 @@ function buildGroupDefs(paths, files, outdated) {
 export function buildIssues(report, opts = {}) {
   const {
     stale = new Set(),
+    untested = new Set(),
     maxChars = DEFAULT_MAX_CHARS,
     repo,
     sha,
@@ -335,7 +345,11 @@ export function buildIssues(report, opts = {}) {
   const intro = `${[scoreLine, '', generated, '', howTo, ''].join('\n')}\n${outdatedNote(outdated)}${empty}`;
   const full = `${intro}${files.map((f) => renderSection(f)).join('\n')}`;
 
-  const groupDefs = buildGroupDefs(Object.keys(report.files ?? {}), files, outdated);
+  const groupDefs = buildGroupDefs(
+    [...Object.keys(report.files ?? {}), ...untested],
+    files,
+    outdated,
+  );
   const ctx = { ...ctxBase, groupCount: groupDefs.length };
   const groups = groupDefs.map((g) => ({
     key: g.key,
@@ -373,6 +387,13 @@ export function markerKeyOf(body) {
   return match ? match[1] : null;
 }
 
+const LISTED_FILE_RE = /^(?:### `([^`]+)` \(\d+\)|> - `([^`]+)` \(\d+ before the change\))$/gm;
+
+// The files an issue body lists: its sections, and the ones in the stale note.
+export function filesListedIn(body) {
+  return [...normalizeNewlines(body).matchAll(LISTED_FILE_RE)].map((m) => m[1] ?? m[2]);
+}
+
 // Decides what the nightly run does with the rolling issues.
 // manifest: { groups: [{ key, title, body, file? }] } (groups with findings only).
 // existingIssues: [{ number, title, state, body, createdAt }], open and closed.
@@ -382,7 +403,13 @@ export function markerKeyOf(body) {
 // matches `core.12`). Open beats closed; of several open issues the lowest
 // number wins and the others are left alone; of several closed issues the
 // newest is reopened. Issues without a marker (legacy) are never touched.
-export function planSync(manifest, existingIssues) {
+// An open issue listing a file in `untested` is skipped rather than edited or
+// closed: the run knows nothing about that file, so its findings still stand.
+export function planSync(manifest, existingIssues, untested = new Set()) {
+  const waiting = (issue) => {
+    const count = filesListedIn(issue.body).filter((path) => untested.has(path)).length;
+    return count > 0 ? `${count} listed file(s) not tested yet` : null;
+  };
   const marked = [];
   for (const issue of existingIssues ?? []) {
     if (!issue || 'pull_request' in issue) continue;
@@ -408,9 +435,10 @@ export function planSync(manifest, existingIssues) {
       const same =
         normalizeNewlines(issue.body) === normalizeNewlines(group.body) &&
         issue.title === group.title;
+      const reason = same ? 'issue is up to date' : waiting(issue);
       actions.push(
-        same
-          ? { ...base, type: 'skip', number: issue.number, reason: 'issue is up to date' }
+        reason
+          ? { ...base, type: 'skip', number: issue.number, reason }
           : { ...base, type: 'edit', number: issue.number, reason: 'refresh findings' },
       );
     } else if (closed.length > 0) {
@@ -427,13 +455,15 @@ export function planSync(manifest, existingIssues) {
   const stale = marked
     .filter((i) => i.open && !wanted.has(i.markerKey))
     .sort((a, b) => a.number - b.number);
-  for (const issue of stale)
+  for (const issue of stale) {
+    const reason = waiting(issue);
     actions.push({
-      type: 'close',
+      type: reason ? 'skip' : 'close',
       key: issue.markerKey,
       number: issue.number,
-      reason: 'no findings left in this group',
+      reason: reason ?? 'no findings left in this group',
     });
+  }
   return actions;
 }
 
@@ -451,6 +481,13 @@ function readManifestDir(dir) {
   };
 }
 
+// One path per line; no file means an empty set.
+function readPathList(file) {
+  if (!file) return new Set();
+  const lines = readFileSync(file, 'utf8').split('\n');
+  return new Set(lines.map((line) => line.trim()).filter(Boolean));
+}
+
 function main(argv) {
   const args = [...argv];
   const flag = (name, fallback) => {
@@ -464,30 +501,24 @@ function main(argv) {
   const planFile = flag('--plan-sync');
   const outFile = flag('--out');
   const outDir = flag('--out-dir');
+  const untested = readPathList(flag('--untested'));
   const maxChars = Number(flag('--max-chars', String(DEFAULT_MAX_CHARS)));
   if (planFile) {
     if (!outDir) throw new Error('--plan-sync needs --out-dir with the manifest and bodies');
     const issues = JSON.parse(readFileSync(planFile, 'utf8'));
-    const actions = planSync(readManifestDir(outDir), issues);
+    const actions = planSync(readManifestDir(outDir), issues, untested);
     process.stdout.write(
       dryRun ? `${formatPlan(actions)}\n` : `${JSON.stringify(actions, null, 2)}\n`,
     );
     return;
   }
-  const staleFile = flag('--stale');
+  const stale = readPathList(flag('--stale'));
   const reportPath = args[0] ?? 'reports/stryker-incremental.json';
-  const stale = new Set(
-    staleFile
-      ? readFileSync(staleFile, 'utf8')
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean)
-      : [],
-  );
   const report = JSON.parse(readFileSync(reportPath, 'utf8'));
   const env = process.env;
   const { full, groups } = buildIssues(report, {
     stale,
+    untested,
     maxChars,
     repo: env.GITHUB_REPOSITORY,
     sha: env.GITHUB_SHA,

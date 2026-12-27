@@ -184,10 +184,14 @@ jobs:
       # pass over all files is done, the issue lists the findings in the files covered so far.
       # Files whose source or specs changed since their recorded results, and which this run didn't
       # reach, are only named in the issue: their old line numbers and findings no longer apply.
+      # Files without any results (the progress cache was lost and this run didn't reach them) are
+      # passed on too: an issue that lists one is left alone, never closed as if it had no findings.
       - name: Build findings list
         run: |
           ./scripts/mutation-batch.sh --stale > reports/mutation-stale.txt
-          node scripts/mutation-issue.mjs --stale reports/mutation-stale.txt --out reports/mutation-findings.md --out-dir reports/mutation-issues > reports/mutation-issue.md
+          ./scripts/mutation-batch.sh --untested > reports/mutation-untested.txt
+          echo "$(wc -l < reports/mutation-untested.txt) file(s) without results yet; issues listing them are left alone." >> "$GITHUB_STEP_SUMMARY"
+          node scripts/mutation-issue.mjs --stale reports/mutation-stale.txt --untested reports/mutation-untested.txt --out reports/mutation-findings.md --out-dir reports/mutation-issues > reports/mutation-issue.md
 
       # One rolling issue per group of at most 5 report files (see scripts/mutation-issue.mjs),
       # each rewritten from the default branch: created when its group has surviving/uncovered
@@ -221,7 +225,7 @@ jobs:
             jq -s 'add // [] | map(select(has("pull_request") | not))' > "$work/issues.json"
 
           if [ "$DRY_RUN" = "true" ]; then
-            node scripts/mutation-issue.mjs --plan-sync "$work/issues.json" --out-dir "$out_dir" --dry-run > "$work/plan.txt"
+            node scripts/mutation-issue.mjs --plan-sync "$work/issues.json" --out-dir "$out_dir" --untested reports/mutation-untested.txt --dry-run > "$work/plan.txt"
             {
               echo "### Findings issues (dry run, nothing was changed)"
               echo
@@ -234,7 +238,7 @@ jobs:
 
           gh label create "$LABEL" --color D93F0B --description "Findings from the nightly mutation-testing run" 2>/dev/null || true
 
-          node scripts/mutation-issue.mjs --plan-sync "$work/issues.json" --out-dir "$out_dir" > "$work/plan.json"
+          node scripts/mutation-issue.mjs --plan-sync "$work/issues.json" --out-dir "$out_dir" --untested reports/mutation-untested.txt > "$work/plan.json"
 
           # Runs a gh command; after a rate-limit error waits a minute and tries once more.
           gh_retry() {
