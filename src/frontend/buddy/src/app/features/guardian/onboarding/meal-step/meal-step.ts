@@ -107,6 +107,7 @@ export class MealStep {
       if (ids.length === 0) {
         return NEW_MEAL;
       }
+      // Stryker disable next-line StringLiteral: the `?? ''` fallback is unreachable (ids has exactly one entry here, so ids[0] is defined); it only satisfies the indexed-access type. The other '' on this line (several meals, no default choice) is killed by the 'several meals' specs.
       return ids.length === 1 ? (ids[0] ?? '') : '';
     },
   });
