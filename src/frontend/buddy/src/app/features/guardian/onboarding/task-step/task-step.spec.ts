@@ -93,6 +93,9 @@ describe('TaskStep', () => {
   // The row editing methods are protected; the stepper and the remove button reach them in the app.
   function component(fixture: TaskStepFixture) {
     return fixture.componentInstance as unknown as {
+      rows: { set(rows: { title: string; minutes: number }[]): void };
+      canSave(): boolean;
+      save(): Promise<void>;
       removeRow(index: number): void;
       updateRow(index: number, changes: { title?: string; minutes?: number }): void;
     };
@@ -797,6 +800,88 @@ describe('TaskStep', () => {
       const placeholder = choiceOf(compiled).querySelector<HTMLOptionElement>('option[value=""]');
       expect(placeholder).not.toBeNull();
       expect(placeholder!.disabled).toBe(true);
+    });
+
+    describe('with several routines and none chosen', () => {
+      const several = {
+        ...base,
+        templates: [
+          { childId: 'child-1', template: tpl('t1') },
+          { childId: 'child-1', template: tpl('t2') },
+        ],
+      };
+
+      it('shows no routine form', async () => {
+        const { compiled, taskLibrary } = await setup(several);
+
+        expect(choiceOf(compiled).value).toBe('');
+        expect(
+          choiceOf(compiled).querySelector<HTMLOptionElement>('option[value=""]')!.disabled,
+        ).toBe(true);
+        expect(stepInputs(compiled).length).toBe(0);
+        expect(compiled.querySelector('#onboardingTaskName')).toBeNull();
+        expect(buttonByText(compiled, 'Save routine')).toBeUndefined();
+        expect(taskLibrary.createTaskTemplate).not.toHaveBeenCalled();
+      });
+
+      it('does nothing on save', async () => {
+        const { fixture, taskLibrary, changed } = await setup(several);
+        const instance = component(fixture);
+        instance.rows.set([
+          { title: 'Brush teeth', minutes: 5 },
+          { title: 'Get dressed', minutes: 5 },
+        ]);
+
+        expect(instance.canSave()).toBe(false);
+        await instance.save();
+        await settle(fixture);
+
+        expect(taskLibrary.createTaskTemplate).not.toHaveBeenCalled();
+        expect(taskLibrary.addSubtask).not.toHaveBeenCalled();
+        expect(changed).not.toHaveBeenCalled();
+      });
+
+      it('shows the matching form once a routine or a new one is chosen', async () => {
+        const { fixture, compiled, taskLibrary } = await setup({
+          ...base,
+          templates: [
+            { childId: 'child-1', template: tpl('t1') },
+            { childId: 'child-1', template: tpl('t3', 'Short', [twoSteps[0]!]) },
+          ],
+        });
+
+        typeInto(choiceOf(compiled), 't3');
+        await settle(fixture);
+        expect(stepInputs(compiled).length).toBe(1);
+        expect(compiled.querySelector('#onboardingTaskName')).toBeNull();
+
+        typeInto(choiceOf(compiled), 'new');
+        await settle(fixture);
+        expect(compiled.querySelector('#onboardingTaskName')).not.toBeNull();
+        expect(compiled.querySelector('#onboardingTaskIcon')).not.toBeNull();
+        expect(compiled.querySelector('app-color-swatch-picker')).not.toBeNull();
+        expect(stepInputs(compiled).length).toBe(2);
+
+        await fillNewRoutine(fixture);
+        saveForm(compiled);
+        await settle(fixture);
+
+        expect(taskLibrary.createTaskTemplate).toHaveBeenCalledWith(
+          'child-1',
+          expect.objectContaining({ name: 'Morning' }),
+        );
+        expect(taskLibrary.addSubtask).toHaveBeenCalledTimes(2);
+      });
+
+      it('shows no form for a routine that already has enough steps', async () => {
+        const { fixture, compiled } = await setup(several);
+
+        typeInto(choiceOf(compiled), 't2');
+        await settle(fixture);
+
+        expect(stepInputs(compiled).length).toBe(0);
+        expect(buttonByText(compiled, 'Save routine')).toBeUndefined();
+      });
     });
 
     it('shows no step form for a routine with enough steps, and two rows for a new one', async () => {
