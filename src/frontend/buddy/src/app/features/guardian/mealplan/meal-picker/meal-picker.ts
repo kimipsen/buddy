@@ -63,6 +63,7 @@ export class MealPicker {
   private readonly matchingMeals = computed((): Meal[] => {
     const query = this.query().trim().toLowerCase();
 
+    // Stryker disable next-line ConditionalExpression,BlockStatement: an empty query matches every meal in the filter below, so the early return is only an optimisation
     if (!query) {
       return this.meals();
     }
