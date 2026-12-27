@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { exampleCard, isValidLimit, limitRange } from './math-example';
+import { KINDS, MATH_OPERATIONS, exampleCard, isValidLimit, limitRange } from './math-example';
 
 describe('math example', () => {
   it.each([
@@ -30,5 +30,27 @@ describe('math example', () => {
     expect(isValidLimit('Multiplication', 0)).toBe(false);
     expect(isValidLimit('Division', 2.5)).toBe(false);
     expect(isValidLimit('Division', Number.NaN)).toBe(false);
+  });
+
+  it.each([
+    ['Addition', 2, true],
+    ['Subtraction', 2, true],
+    ['Multiplication', 1, true],
+    ['Division', 1, true],
+    ['Addition', 1, false],
+    ['Subtraction', 1, false],
+    ['Multiplication', 0, false],
+    ['Division', 0, false],
+  ] as const)('checks the lower bound of %s at %i: %s', (operation, limit, valid) => {
+    expect(isValidLimit(operation, limit)).toBe(valid);
+  });
+
+  it('offers the four operations in order', () => {
+    expect(MATH_OPERATIONS).toEqual(['Addition', 'Subtraction', 'Multiplication', 'Division']);
+  });
+
+  it('offers only the kinds a guardian can create, never BuiltIn', () => {
+    expect(KINDS).toEqual(['Math', 'Text']);
+    expect(KINDS as readonly string[]).not.toContain('BuiltIn');
   });
 });
