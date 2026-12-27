@@ -71,8 +71,10 @@ export class WeekPlanPrintPage {
   // A missing or malformed start falls back to the next default start weekday.
   protected readonly start = linkedSignal(() => {
     if (!this.template.hasValue()) {
+      // Stryker disable next-line StringLiteral: start() is only read once the template has loaded (the date-select sits inside @if (template.hasValue()) and the sheet params check it), so this not-yet-loaded value is never observed.
       return '';
     }
+    // Stryker disable next-line StringLiteral: the replacement string fails ISO_DATE just like '', so the default start is used either way.
     const requested = this.route.snapshot.queryParamMap.get('start') ?? '';
     return ISO_DATE.test(requested)
       ? requested
