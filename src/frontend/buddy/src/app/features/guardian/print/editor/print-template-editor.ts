@@ -483,7 +483,6 @@ export class PrintTemplateEditor {
   protected setMealScope(key: number, scope: string): void {
     const [type, id] = scope.split(':');
     this.update(key, {
-      // Stryker disable next-line ConditionalExpression: draft() in template-rows clears childId whenever mealGroupId is set, and an empty scope leaves id undefined, which is as falsy as null
       childId: type === 'child' ? id : null,
       mealGroupId: type === 'group' ? id : null,
     });

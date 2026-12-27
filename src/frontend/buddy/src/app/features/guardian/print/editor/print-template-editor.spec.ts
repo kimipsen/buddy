@@ -835,6 +835,7 @@ describe('PrintTemplateEditor', () => {
 
       chooseIn(root, 'select[id^="row-meal-scope-"]', 'Family');
       await settle(fixture);
+      expect(staleFlags(root)).toEqual([false]);
       await settleSave(fixture, root);
       expect(rowsOf(templates)[0]).toMatchObject({ childId: null, mealGroupId: 'g1' });
 
