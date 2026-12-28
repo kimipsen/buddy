@@ -10,7 +10,7 @@
     [disabled]="disabled()"
     (focus)="openDropdown()"
     (input)="onQueryInput($event)"
-    (keydown.enter)="selectFirstMatch()"
+    (keydown.enter)="selectFirstMatch($event)"
   />
 
   @if (open()) {

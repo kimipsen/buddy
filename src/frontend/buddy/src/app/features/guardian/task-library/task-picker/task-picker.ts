@@ -139,12 +139,16 @@ export class TaskPicker {
     }
   }
 
-  protected selectFirstMatch(): void {
+  protected selectFirstMatch(event: Event): void {
     // closeDropdown() empties the query, so on a closed picker the "first match" would be the
     // first template of the whole library, not something the user chose.
     if (!this.open()) {
       return;
     }
+
+    // The picker lives inside forms (new calendar item): Enter picks a routine, it must not also
+    // submit the form. With nothing matching it is swallowed too, so the form keeps its old routine.
+    event.preventDefault();
 
     const [first] = this.filteredTemplates();
 
