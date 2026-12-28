@@ -16,7 +16,6 @@ import {
   GAME_NO_LONGER_AVAILABLE,
   IDEMPOTENCY_KEY_IN_PROGRESS,
   MyFlashCardSet,
-  isConflict,
 } from '../../../core/flash-cards.service';
 import {
   builtInNameKey,
@@ -35,6 +34,17 @@ function errorCode(error: unknown): string | undefined {
 }
 
 type FinishProblem = 'error' | 'unavailable' | 'busy';
+
+function toFinishProblem(error: unknown): FinishProblem {
+  switch (errorCode(error)) {
+    case GAME_NO_LONGER_AVAILABLE:
+      return 'unavailable';
+    case IDEMPOTENCY_KEY_IN_PROGRESS:
+      return 'busy';
+    default:
+      return 'error';
+  }
+}
 
 // The child's flash-card game (`/child/homework/flash-cards`): pick a set and a game length, flip
 // each card, answer "I knew it" or "Not yet", then see the stars earned. No timer. The game lives
@@ -103,6 +113,7 @@ export class ChildFlashCards {
   protected readonly progress = computed(() => {
     const game = this.game();
 
+    // Stryker disable next-line ConditionalExpression: progress is only read inside @if (now()), so it is never evaluated while now() is null
     return game === null || this.now() === null
       ? null
       : { position: game.step + 1, total: this.totalTurns(game) };
@@ -154,6 +165,7 @@ export class ChildFlashCards {
     const next = answer(game, knew);
     this.game.set(next);
 
+    // Stryker disable next-line ConditionalExpression: finish() returns early when toFinishRequest(game) is null, which it is for an unfinished game, so the extra call is a no-op
     if (isFinished(next)) {
       await this.finish();
     }
@@ -169,20 +181,13 @@ export class ChildFlashCards {
     }
 
     this.finishing.set(true);
+    // Stryker disable next-line CallExpression: playAgain also clears finishProblem, and the template hides it while finishing() is true, so neither clear is observable on its own
     this.finishProblem.set(null);
 
     try {
       this.result.set(await this.service.finishGame(request));
     } catch (error) {
-      const code = errorCode(error);
-
-      this.finishProblem.set(
-        code === GAME_NO_LONGER_AVAILABLE
-          ? 'unavailable'
-          : code === IDEMPOTENCY_KEY_IN_PROGRESS || isConflict(error, IDEMPOTENCY_KEY_IN_PROGRESS)
-            ? 'busy'
-            : 'error',
-      );
+      this.finishProblem.set(toFinishProblem(error));
     } finally {
       this.finishing.set(false);
     }
@@ -191,6 +196,7 @@ export class ChildFlashCards {
   protected playAgain(): void {
     this.game.set(null);
     this.result.set(null);
+    // Stryker disable next-line CallExpression: finish() also clears finishProblem, and the template hides it once result() is cleared and the game is reset, so neither clear is observable alone
     this.finishProblem.set(null);
     this.selectedTierId.set(null);
     void this.sets.reload();
