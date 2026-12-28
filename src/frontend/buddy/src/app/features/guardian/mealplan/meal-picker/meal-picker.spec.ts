@@ -82,6 +82,14 @@ describe('MealPicker', () => {
     fireEvent(fixture, new Event('input'));
   }
 
+  // Types more text after whatever the field currently shows, as a key press does: the closed
+  // picker shows the selection's label, so this appends to the label rather than replacing it.
+  function appendToQuery(fixture: ComponentFixture<MealPicker>, text: string): void {
+    const input = textInput(fixture.nativeElement as HTMLElement);
+    input.value += text;
+    fireEvent(fixture, new Event('input'));
+  }
+
   function pressKey(fixture: ComponentFixture<MealPicker>, key: string): void {
     // Bubbles like a real key press: Escape is handled on the component host.
     fireEvent(fixture, new KeyboardEvent('keydown', { key, bubbles: true }));
@@ -394,15 +402,14 @@ describe('MealPicker', () => {
       expect(onMealIdChange).not.toHaveBeenCalled();
     });
 
-    it('does nothing on Enter after Escape is pressed on a picker that is already closed', async () => {
+    it('typing in a closed picker reopens the list and Enter picks the first match', async () => {
       const { fixture, compiled, onMealIdChange } = await setup({ mealId: '' });
 
-      typeQuery(fixture, 'o'); // `typeQuery` dispatches only `input`, so the dropdown stays closed
-      expect(compiled.querySelector('ul')).toBeFalsy();
-      pressKey(fixture, 'Escape');
+      typeQuery(fixture, 'o'); // `typeQuery` dispatches only `input`, so the picker starts closed
+      expect(optionLabels(compiled)).toEqual(['Not planned', '🌮 Tacos', '🍅 Tomato Soup']);
       pressKey(fixture, 'Enter');
 
-      expect(onMealIdChange).not.toHaveBeenCalled();
+      expect(onMealIdChange).toHaveBeenCalledExactlyOnceWith('meal-2');
     });
 
     it('does nothing on Enter after a selection closed the list', async () => {
@@ -423,6 +430,169 @@ describe('MealPicker', () => {
 
       expect(textInput(compiled).value).toBe('🌮 Tacos');
       expect(onMealIdChange).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('typing in a closed picker', () => {
+    const selectionLabel = '🥞 Pancakes';
+
+    function reselect(fixture: ComponentFixture<MealPicker>, mealId: string): void {
+      // The parent feeds the emitted id back in, which is what makes the closed field show it.
+      fixture.componentRef.setInput('mealId', mealId);
+      fixture.detectChanges();
+    }
+
+    it('reopens the list with the single typed character as the query', async () => {
+      const { fixture, compiled } = await setup({ mealId: '' });
+
+      typeQuery(fixture, 'k');
+
+      expect(optionLabels(compiled)).toEqual(['Not planned', '🥞 Pancakes']);
+      expect(textInput(compiled).value).toBe('k');
+    });
+
+    it('does nothing on Enter without typing after Escape', async () => {
+      const { fixture, onMealIdChange } = await setup({ mealId: 'meal-2' });
+      openDropdown(fixture);
+      pressKey(fixture, 'Escape');
+
+      pressKey(fixture, 'Enter');
+
+      expect(onMealIdChange).not.toHaveBeenCalled();
+    });
+
+    it('does nothing on Enter without typing after a pick with Enter', async () => {
+      const { fixture, onMealIdChange } = await setup({ mealId: '' });
+      openDropdown(fixture);
+      pressKey(fixture, 'Enter');
+
+      pressKey(fixture, 'Enter');
+
+      expect(onMealIdChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('reopens when typing after a pick with Enter', async () => {
+      const { fixture, compiled } = await setup({ mealId: '' });
+      openDropdown(fixture);
+      pressKey(fixture, 'Enter');
+      expect(compiled.querySelector('ul')).toBeFalsy();
+
+      typeQuery(fixture, 'o');
+
+      expect(optionLabels(compiled)).toEqual(['Not planned', '🌮 Tacos', '🍅 Tomato Soup']);
+    });
+
+    it('reopens when typing after Escape', async () => {
+      const { fixture, compiled } = await setup({ mealId: '' });
+      openDropdown(fixture);
+      pressKey(fixture, 'Escape');
+      expect(compiled.querySelector('ul')).toBeFalsy();
+
+      typeQuery(fixture, 'o');
+
+      expect(optionLabels(compiled)).toEqual(['Not planned', '🌮 Tacos', '🍅 Tomato Soup']);
+    });
+
+    it('stays closed when the picker is disabled', async () => {
+      const { fixture, compiled } = await setup({ disabled: true });
+
+      typeQuery(fixture, 'o');
+
+      expect(compiled.querySelector('ul')).toBeFalsy();
+    });
+
+    it('does not reposition or reset an open picker while typing', async () => {
+      const { fixture, compiled } = await setup();
+      const rect = vi
+        .spyOn(compiled, 'getBoundingClientRect')
+        .mockReturnValue(DOMRect.fromRect({ x: 40, y: 100, width: 160, height: 32 }));
+      openDropdown(fixture);
+      typeQuery(fixture, 't');
+      const firstTop = compiled.querySelector('ul')!.style.top;
+
+      rect.mockReturnValue(DOMRect.fromRect({ x: 40, y: 300, width: 160, height: 32 }));
+      typeQuery(fixture, 'ta');
+
+      expect(textInput(compiled).value).toBe('ta');
+      expect(optionLabels(compiled)).toEqual(['Not planned', '🌮 Tacos']);
+      expect(compiled.querySelector('ul')!.style.top).toBe(firstTop);
+      expect(rect).toHaveBeenCalledTimes(1);
+    });
+
+    describe('with a meal selected', () => {
+      it('treats text typed after the label as the query alone', async () => {
+        const { fixture, compiled } = await setup({ mealId: 'meal-1' });
+
+        appendToQuery(fixture, 'k');
+
+        expect(optionLabels(compiled)).toEqual(['Not planned', '🥞 Pancakes']);
+        expect(textInput(compiled).value).toBe('k');
+      });
+
+      it('picks the first match on Enter', async () => {
+        const { fixture, onMealIdChange } = await setup({ mealId: 'meal-2' });
+
+        appendToQuery(fixture, 'k');
+        pressKey(fixture, 'Enter');
+
+        expect(onMealIdChange).toHaveBeenCalledExactlyOnceWith('meal-1');
+      });
+
+      it('treats text typed after the label as the query alone after a pick with Enter', async () => {
+        const { fixture, compiled, onMealIdChange } = await setup({ mealId: '' });
+        openDropdown(fixture);
+        typeQuery(fixture, 'o');
+        pressKey(fixture, 'Enter');
+        reselect(fixture, onMealIdChange.mock.calls[0][0]);
+        expect(textInput(compiled).value).toBe('🌮 Tacos');
+
+        appendToQuery(fixture, 't');
+
+        expect(optionLabels(compiled)).toEqual(['Not planned', '🌮 Tacos', '🍅 Tomato Soup']);
+        expect(textInput(compiled).value).toBe('t');
+      });
+
+      it('treats text typed after the label as the query alone after Escape', async () => {
+        const { fixture, compiled } = await setup({ mealId: 'meal-2' });
+        openDropdown(fixture);
+        pressKey(fixture, 'Escape');
+        expect(textInput(compiled).value).toBe('🌮 Tacos');
+
+        appendToQuery(fixture, 't');
+
+        expect(optionLabels(compiled)).toEqual(['Not planned', '🌮 Tacos', '🍅 Tomato Soup']);
+        expect(textInput(compiled).value).toBe('t');
+      });
+
+      it('lists every meal when the whole selection text is deleted', async () => {
+        const { fixture, compiled } = await setup({ mealId: 'meal-1' });
+
+        typeQuery(fixture, '');
+
+        expect(optionLabels(compiled)).toEqual([
+          'Not planned',
+          '🥞 Pancakes',
+          '🌮 Tacos',
+          '🍅 Tomato Soup',
+        ]);
+      });
+
+      it.each([
+        ['one character is deleted from the label', selectionLabel.slice(0, -1)],
+        ['a character is inserted inside the label', '🥞 Panxcakes'],
+      ])('searches the edited text as it is when %s', async (_name, edited) => {
+        const { fixture, compiled, onMealIdChange } = await setup({ mealId: 'meal-1' });
+
+        typeQuery(fixture, edited);
+
+        expect(optionLabels(compiled)).toEqual(['Not planned']);
+        expect(compiled.textContent).toContain('No meals match.');
+        expect(textInput(compiled).value).toBe(edited);
+
+        pressKey(fixture, 'Enter');
+
+        expect(onMealIdChange).not.toHaveBeenCalled();
+      });
     });
   });
 

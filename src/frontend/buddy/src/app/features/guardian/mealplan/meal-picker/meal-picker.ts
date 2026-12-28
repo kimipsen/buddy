@@ -51,14 +51,15 @@ export class MealPicker {
     () => this.meals().find((meal) => meal.id === this.mealId()) ?? null,
   );
 
-  protected readonly displayValue = computed(() => {
-    if (this.open()) {
-      return this.query();
-    }
-
+  // What the closed field shows: the selected meal's icon and name, or nothing.
+  private readonly selectionLabel = computed(() => {
     const meal = this.selectedMeal();
     return meal ? [iconText(meal.icon), meal.name].filter(Boolean).join(' ') : '';
   });
+
+  protected readonly displayValue = computed(() =>
+    this.open() ? this.query() : this.selectionLabel(),
+  );
 
   private readonly matchingMeals = computed((): Meal[] => {
     const query = this.query().trim().toLowerCase();
@@ -128,7 +129,19 @@ export class MealPicker {
   }
 
   protected onQueryInput(event: Event): void {
-    this.query.set((event.target as HTMLInputElement).value);
+    const value = (event.target as HTMLInputElement).value;
+
+    if (this.open()) {
+      this.query.set(value);
+      return;
+    }
+
+    // Typing in a closed picker reopens it. openDropdown() clears the query, and the field still
+    // holds the selection's label plus the new text, so keep only what was typed after the label;
+    // if the label itself was edited, search the text as it is.
+    const label = this.selectionLabel();
+    this.openDropdown();
+    this.query.set(label && value.startsWith(label) ? value.slice(label.length) : value);
   }
 
   protected selectMeal(meal: Meal | null): void {
