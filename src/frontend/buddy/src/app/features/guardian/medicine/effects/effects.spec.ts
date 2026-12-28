@@ -340,6 +340,90 @@ describe('GuardianMedicineEffects', () => {
     expect(summaryLoads()).toHaveLength(2);
   });
 
+  describe('a save that finishes after switching child', () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => (resolve = r));
+      return { promise, resolve };
+    }
+
+    const isPeriod = ([, from]: string[]) => from === '2025-12-13';
+
+    // c1 answers with whatever the late request stored; c2 has its own notes.
+    function perChildList(c1: () => MedicineEffectNote[], c2: MedicineEffectNote[]) {
+      return vi.fn(async (childId: string) => (childId === 'c1' ? c1() : c2));
+    }
+
+    async function switchTo(
+      fixture: ComponentFixture<unknown>,
+      compiled: HTMLElement,
+      index: number,
+    ): Promise<void> {
+      const select = compiled.querySelector<HTMLSelectElement>('#effectsChildId')!;
+      select.value = select.options[index].value;
+      select.dispatchEvent(new Event('change'));
+      await settle(fixture);
+    }
+
+    it('keeps the other child’s days when a note is saved late', async () => {
+      const save = deferred<MedicineEffectNote>();
+      let saved = false;
+      const lateNote = note('2026-03-15', { effects: [{ area: 'Mood', level: 'Okay' }] });
+      const { fixture, compiled, medicines } = await setup({
+        medicines: {
+          listEffectNotes: perChildList(
+            () => [note('2026-03-14'), saved ? lateNote : note('2026-03-15')],
+            [note('2026-03-14')],
+          ),
+          logEffectNote: vi.fn(() => save.promise),
+        },
+      });
+
+      button(compiled, 'Save day')!.click();
+      expect(medicines.logEffectNote).toHaveBeenCalledWith('c1', '2026-03-15', expect.anything());
+      await switchTo(fixture, compiled, 1);
+      const periodLoads = listCalls(medicines).filter(isPeriod).length;
+      saved = true;
+      save.resolve(lateNote);
+      await settle(fixture);
+
+      expect(row(compiled, 'Sun, Mar 15').textContent).toContain('Not rated');
+      expect(row(compiled, 'Sat, Mar 14').textContent).toContain('Focus: Good');
+      expect(formDate(compiled)).toBe('2026-03-15');
+      expect(listCalls(medicines).filter(isPeriod)).toHaveLength(periodLoads);
+
+      await switchTo(fixture, compiled, 0);
+      expect(row(compiled, 'Sun, Mar 15').textContent).toContain('Mood: Okay');
+    });
+
+    it('keeps the other child’s days when a note is cleared late', async () => {
+      const clear = deferred<void>();
+      let cleared = false;
+      const { fixture, compiled, medicines } = await setup({
+        medicines: {
+          listEffectNotes: perChildList(
+            () => (cleared ? [note('2026-03-14')] : [note('2026-03-14'), note('2026-03-15')]),
+            [note('2026-03-14'), note('2026-03-15')],
+          ),
+          clearEffectNote: vi.fn(() => clear.promise),
+        },
+      });
+
+      button(compiled, 'Clear day')!.click();
+      await switchTo(fixture, compiled, 1);
+      const periodLoads = listCalls(medicines).filter(isPeriod).length;
+      cleared = true;
+      clear.resolve();
+      await settle(fixture);
+
+      expect(row(compiled, 'Sun, Mar 15').textContent).toContain('Focus: Good');
+      expect(listCalls(medicines).filter(isPeriod)).toHaveLength(periodLoads);
+
+      await switchTo(fixture, compiled, 0);
+      expect(row(compiled, 'Sun, Mar 15').textContent).toContain('Not rated');
+    });
+  });
+
   it('prints the page', async () => {
     const { compiled } = await setup();
     const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);

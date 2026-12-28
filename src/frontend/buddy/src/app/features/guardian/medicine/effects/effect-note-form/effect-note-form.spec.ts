@@ -173,7 +173,10 @@ describe('EffectNoteForm', () => {
       woreOffAt: null,
       note: 'Great in maths',
     });
-    expect(saved).toHaveBeenCalledWith(expect.objectContaining({ date: '2026-03-02' }));
+    expect(saved).toHaveBeenCalledWith({
+      childId: 'child-1',
+      value: expect.objectContaining({ date: '2026-03-02' }),
+    });
     expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
   });
 
@@ -222,7 +225,7 @@ describe('EffectNoteForm', () => {
     await settle(fixture);
 
     expect(service.clearEffectNote).toHaveBeenCalledWith('child-1', '2026-03-02');
-    expect(cleared).toHaveBeenCalledWith('2026-03-02');
+    expect(cleared).toHaveBeenCalledWith({ childId: 'child-1', value: '2026-03-02' });
   });
 
   it('shows an error when saving fails', async () => {

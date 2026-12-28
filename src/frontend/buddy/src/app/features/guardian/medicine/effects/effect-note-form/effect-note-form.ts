@@ -32,6 +32,7 @@ import {
 import { TimeOfDayPipe } from '../../../../../core/time-of-day.pipe';
 import { createAction } from '../../../../../shared/action-state/action-state';
 import { Card } from '../../../../../shared/card/card';
+import { ChildResult } from '../../../../../shared/child-result';
 import { DateSelect } from '../../../../../shared/date-select/date-select';
 import {
   SegmentedControl,
@@ -115,8 +116,8 @@ export class EffectNoteForm {
   readonly locked = input(false);
 
   readonly dateChange = output<string>();
-  readonly saved = output<MedicineEffectNote>();
-  readonly cleared = output<string>();
+  readonly saved = output<ChildResult<MedicineEffectNote>>();
+  readonly cleared = output<ChildResult<string>>();
 
   private readonly shown = computed(() => ({
     childId: this.childId(),
@@ -230,7 +231,7 @@ export class EffectNoteForm {
       'save',
       async () => {
         const note = await this.medicines.logEffectNote(childId, date, request);
-        this.saved.emit(note);
+        this.saved.emit({ childId, value: note });
         this.savedKey.set(`${childId}|${date}`);
       },
       'medicine.effects.form.saveError',
@@ -245,7 +246,7 @@ export class EffectNoteForm {
       'clear',
       async () => {
         await this.medicines.clearEffectNote(childId, date);
-        this.cleared.emit(date);
+        this.cleared.emit({ childId, value: date });
       },
       'medicine.effects.form.clearError',
     );
