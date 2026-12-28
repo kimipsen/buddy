@@ -16,7 +16,6 @@ import {
   GAME_NO_LONGER_AVAILABLE,
   IDEMPOTENCY_KEY_IN_PROGRESS,
   MyFlashCardSet,
-  isConflict,
 } from '../../../core/flash-cards.service';
 import {
   builtInNameKey,
@@ -182,8 +181,7 @@ export class ChildFlashCards {
       this.finishProblem.set(
         code === GAME_NO_LONGER_AVAILABLE
           ? 'unavailable'
-          : // Stryker disable next-line ConditionalExpression,LogicalOperator: isConflict(error, code) is true only for a 409 with the code errorCode already read, so that operand is redundant
-            code === IDEMPOTENCY_KEY_IN_PROGRESS || isConflict(error, IDEMPOTENCY_KEY_IN_PROGRESS)
+          : code === IDEMPOTENCY_KEY_IN_PROGRESS
             ? 'busy'
             : 'error',
       );
