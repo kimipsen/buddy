@@ -6,6 +6,45 @@
 
 ## Open
 
+### Calendar create page: regenerate the screenshots (2026-12-26)
+
+Issue #274. `guardian-calendar-new` is in `screenshots/pages.ts`, but the devcontainer stack was not
+reachable, so the images were not generated.
+
+- [ ] Run `task docs:screenshots` and commit `docs/screenshots/guardian-calendar-new.png`, the mobile one, the changed
+      `guardian-calendar` images and `docs/screenshots/README.md`.
+
+### Calendar create page: run the e2e specs (2026-12-26)
+
+Issue #274. Typechecked and linted but not run, because the devcontainer stack (Postgres, Keycloak, Mailpit,
+API, frontend) was not reachable: `calendar-create-page.spec.ts` (new), `calendar-item-crud`,
+`calendar-item-alarms`, `calendar-recurrence-weekdays`, `calendar-skip-occurrence`, `reward-redemption`,
+`task-library-template-crud`, `packing-checklist-pack` and `task-complete`.
+
+- [ ] Run `task test:e2e` and fix any failing spec, in particular the phone assertions in `calendar-create-page.spec.ts`.
+
+### Subscribe in Manage calendars: run the e2e spec (2026-12-26)
+
+Issue #273. `e2e/calendar-ical-and-transfer.spec.ts` was typechecked and linted but not run, because the
+devcontainer stack (Postgres, Keycloak, Mailpit, API, frontend) was not reachable.
+
+- [ ] **Run `task test:e2e`** for `calendar-ical-and-transfer.spec.ts`: the new Viewer test, the
+      fragment-landing assertions (heading in viewport, focused, not under the sticky header) for the
+      Owner, Contributor and Viewer paths, the Revoke assertions and the one-link assertion on the
+      calendar page.
+- [ ] **Run `task docs:screenshots`** and commit the changed images: the Subscribe panel in Manage calendars
+      (`guardian-admin`) and the calendar page's link to it. The stack was not reachable.
+- [ ] **Run `task test:frontend`** and `task test:e2e` in full once the stack is up; only the targeted specs ran.
+
+### Calendar iCal feed: mine + unassigned tokens (2026-12-23)
+
+Plan in [Calendar iCal feed: mine + unassigned](docs/backend/analysis/calendar-ical-feed-mine-and-unassigned.md)
+(issue #256). The code and specs are done; these runs need the devcontainer stack (Postgres, Keycloak).
+
+- [ ] **Run `task docs:screenshots`** and commit the changed images: the Subscribe panel in Manage calendars
+      (moved there by issue #273) and the "Mine + unassigned" label on the settings page.
+- [ ] **Run `task test:e2e`**: `calendar-ical-and-transfer.spec.ts` (the existing test and the new Contributor test).
+
 ### Built-in flash-card sets: human review (2026-11-27)
 
 Plan in [Flash cards](docs/backend/analysis/flash-cards.md#built-in-sets) (issue #133). The code and tests are
@@ -952,3 +991,9 @@ assigned to, across all their children, so the slots show up in their own calend
       on-demand heavy profiles (2026-10-24).
 - [x] **Calibrate.** Regression thresholds for `load`/`soak` from five runs (four `load` runs and
       the `soak`), capacity thresholds kept for `stress`/`spike`/`breakpoint` (2026-10-26).
+
+### Calendar iCal feed: mine + unassigned tokens (2026-12-23)
+
+- [x] Feed kind per token, filter, create/list/revoke per user, auto-revoke and feed backstop (backend)
+- [x] Kind picker and labels in manage calendars, Subscribe action on the guardian calendar (frontend, en + da)
+- [x] Demo seed, Playwright Contributor scenario, analysis doc, README, deploy notes

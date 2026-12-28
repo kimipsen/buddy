@@ -13,7 +13,10 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
 }
 
 describe('HygieneNotes', () => {
-  async function setup(service: Partial<SleepDiaryService> = {}) {
+  async function setup(
+    service: Partial<SleepDiaryService> = {},
+    options: { notes?: string } = { notes: 'Curtains' },
+  ) {
     const stub: Partial<SleepDiaryService> = {
       updateHygieneNotes: vi.fn(async () => undefined),
       ...service,
@@ -26,7 +29,9 @@ describe('HygieneNotes', () => {
 
     const fixture = TestBed.createComponent(HygieneNotes);
     fixture.componentRef.setInput('childId', 'child-1');
-    fixture.componentRef.setInput('notes', 'Curtains');
+    if (options.notes !== undefined) {
+      fixture.componentRef.setInput('notes', options.notes);
+    }
     const saved = vi.fn();
     fixture.componentInstance.saved.subscribe(saved);
     await settle(fixture);
@@ -81,5 +86,66 @@ describe('HygieneNotes', () => {
 
     expect(compiled.textContent).toContain('Unable to save the notes.');
     expect(saved).not.toHaveBeenCalled();
+  });
+
+  it('starts with an empty textarea and Save disabled when no notes are stored', async () => {
+    const { textarea, save } = await setup({}, {});
+
+    expect(textarea.value).toBe('');
+    expect(save.disabled).toBe(true);
+  });
+
+  it('keeps Save disabled when the only edit is trailing whitespace', async () => {
+    const { fixture, textarea, save } = await setup();
+
+    textarea.value = 'Curtains  ';
+    textarea.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    expect(save.disabled).toBe(true);
+
+    textarea.value = 'Curtains x';
+    textarea.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    expect(save.disabled).toBe(false);
+  });
+
+  it('shows Saved. only after a save and hides it again on the next edit', async () => {
+    const { fixture, compiled, textarea, save } = await setup();
+
+    expect(compiled.querySelector('[role="status"]')).toBeNull();
+
+    textarea.value = 'Curtains, no screens';
+    textarea.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    save.click();
+    await settle(fixture);
+    // The parent passes the saved notes back in.
+    fixture.componentRef.setInput('notes', 'Curtains, no screens');
+    await settle(fixture);
+    expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
+
+    textarea.value = 'Curtains, no screens, no sugar';
+    textarea.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    expect(compiled.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('does not show Saved. for a different child after the child changes', async () => {
+    const { fixture, compiled, textarea, save } = await setup();
+
+    textarea.value = 'Curtains, no screens';
+    textarea.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    save.click();
+    await settle(fixture);
+    fixture.componentRef.setInput('notes', 'Curtains, no screens');
+    await settle(fixture);
+    expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
+
+    fixture.componentRef.setInput('childId', 'child-2');
+    fixture.componentRef.setInput('notes', 'Curtains');
+    await settle(fixture);
+
+    expect(compiled.querySelector('[role="status"]')).toBeNull();
   });
 });

@@ -37,6 +37,7 @@ export class NavMenu {
   protected toggle(): void {
     this.open.update((value) => !value);
 
+    // Stryker disable next-line ConditionalExpression: equivalent mutant, closing also schedules the callback, but the panel is already removed by then, so measurePanelTop() and the focus call do nothing
     if (this.open()) {
       afterNextRender(
         () => {

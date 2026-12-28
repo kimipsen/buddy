@@ -144,6 +144,38 @@ describe('GuardianFirstThen', () => {
     );
   }
 
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  async function switchTo(
+    fixture: ComponentFixture<unknown>,
+    compiled: HTMLElement,
+    index: number,
+  ): Promise<void> {
+    const select = compiled.querySelector<HTMLSelectElement>('#firstThenChildId')!;
+    select.value = select.options[index].value;
+    select.dispatchEvent(new Event('change'));
+    await settle(fixture);
+  }
+
+  function statusNote(compiled: HTMLElement): Element | null {
+    return compiled.querySelector('[role="status"]');
+  }
+
+  function errorAlert(compiled: HTMLElement): Element | null {
+    return compiled.querySelector('[role="alert"]');
+  }
+
+  const changedError = () =>
+    new HttpErrorResponse({ status: 409, error: { code: 'first_then_board_changed' } });
+
   it('shows the current waiting board with who changed it, Mark done and End', async () => {
     const { compiled, firstThen } = await setup();
 
@@ -366,6 +398,179 @@ describe('GuardianFirstThen', () => {
 
     expect(firstThen.getBoard).not.toHaveBeenCalled();
     expect(compiled.querySelector('#firstThenChildId')).toBeNull();
+  });
+
+  it('shows no changed note initially', async () => {
+    const { compiled } = await setup();
+
+    expect(statusNote(compiled)).toBeNull();
+  });
+
+  it('shows no today group when the occurrences fail to load', async () => {
+    const { compiled } = await setup({
+      views: { emil: view(none) },
+      occurrences: async () => {
+        throw new Error('offline');
+      },
+    });
+
+    expect(compiled.textContent).not.toContain('From today');
+  });
+
+  it('shows the load error, not the board or the none-state, when a child load fails first time', async () => {
+    const { fixture, compiled } = await setup({
+      children: [child('emil', 'Emil'), child('ida', 'Ida')],
+      firstThen: {
+        getBoard: vi.fn(async (childId: string) => {
+          if (childId === 'ida') {
+            throw new HttpErrorResponse({ status: 500 });
+          }
+          return view(board());
+        }),
+      },
+    });
+    expect(compiled.querySelector('[data-testid="guardian-first-then-board"]')).not.toBeNull();
+
+    await switchTo(fixture, compiled, 1);
+
+    expect(compiled.querySelector('[data-testid="guardian-first-then-board"]')).toBeNull();
+    expect(compiled.querySelector('[data-testid="guardian-first-then-none"]')).toBeNull();
+    expect(compiled.textContent).toContain('Could not');
+  });
+
+  it('clears the action error when switching child', async () => {
+    const { fixture, compiled } = await setup({
+      children: [child('emil', 'Emil'), child('ida', 'Ida')],
+      views: { emil: view(board()), ida: view(none) },
+      firstThen: {
+        act: vi.fn(async () => {
+          throw new HttpErrorResponse({ status: 500 });
+        }),
+      },
+    });
+    button(compiled, 'End board')!.click();
+    await settle(fixture);
+    expect(errorAlert(compiled)).not.toBeNull();
+
+    await switchTo(fixture, compiled, 1);
+
+    expect(errorAlert(compiled)).toBeNull();
+  });
+
+  it('clears the changed note when switching child', async () => {
+    const { fixture, compiled } = await setup({
+      children: [child('emil', 'Emil'), child('ida', 'Ida')],
+      views: { emil: view(board()), ida: view(none) },
+      firstThen: {
+        act: vi.fn(async () => {
+          throw changedError();
+        }),
+      },
+    });
+    button(compiled, 'End board')!.click();
+    await settle(fixture);
+    expect(statusNote(compiled)).not.toBeNull();
+
+    await switchTo(fixture, compiled, 1);
+
+    expect(statusNote(compiled)).toBeNull();
+  });
+
+  it('clears the changed note when the next action succeeds', async () => {
+    const act = vi
+      .fn<FirstThenService['act']>()
+      .mockRejectedValueOnce(changedError())
+      .mockResolvedValue(board());
+    const { fixture, compiled } = await setup({ firstThen: { act } });
+    button(compiled, 'End board')!.click();
+    await settle(fixture);
+    expect(statusNote(compiled)).not.toBeNull();
+
+    button(compiled, 'End board')!.click();
+    await settle(fixture);
+
+    expect(statusNote(compiled)).toBeNull();
+    expect(errorAlert(compiled)).toBeNull();
+  });
+
+  it('clears the error when the next action succeeds', async () => {
+    const act = vi
+      .fn<FirstThenService['act']>()
+      .mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }))
+      .mockResolvedValue(board());
+    const { fixture, compiled } = await setup({ firstThen: { act } });
+    button(compiled, 'End board')!.click();
+    await settle(fixture);
+    expect(errorAlert(compiled)).not.toBeNull();
+
+    button(compiled, 'End board')!.click();
+    await settle(fixture);
+
+    expect(errorAlert(compiled)).toBeNull();
+  });
+
+  it('clears the error when the next action ends in a changed note', async () => {
+    const act = vi
+      .fn<FirstThenService['act']>()
+      .mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }))
+      .mockRejectedValueOnce(changedError());
+    const { fixture, compiled } = await setup({ firstThen: { act } });
+    button(compiled, 'End board')!.click();
+    await settle(fixture);
+
+    button(compiled, 'End board')!.click();
+    await settle(fixture);
+
+    expect(errorAlert(compiled)).toBeNull();
+    expect(statusNote(compiled)).not.toBeNull();
+  });
+
+  it('runs only one action when Mark done and End board are clicked in the same tick', async () => {
+    const pending = deferred<FirstThenBoard>();
+    const { fixture, compiled, firstThen } = await setup({
+      firstThen: { act: vi.fn(() => pending.promise) },
+    });
+
+    button(compiled, 'Mark done')!.click();
+    button(compiled, 'End board')!.click();
+    await settle(fixture);
+
+    expect(firstThen.act).toHaveBeenCalledTimes(1);
+    expect(firstThen.act).toHaveBeenCalledWith('emil', 'first/complete', 3);
+
+    pending.resolve(board());
+    await settle(fixture);
+  });
+
+  it('disables Mark done and End board while an action is pending', async () => {
+    const pending = deferred<FirstThenBoard>();
+    const { fixture, compiled } = await setup({
+      firstThen: { act: vi.fn(() => pending.promise) },
+    });
+    expect(button(compiled, 'Mark done')!.disabled).toBe(false);
+    expect(button(compiled, 'End board')!.disabled).toBe(false);
+
+    button(compiled, 'Mark done')!.click();
+    await settle(fixture);
+    expect(button(compiled, 'Mark done')!.disabled).toBe(true);
+    expect(button(compiled, 'End board')!.disabled).toBe(true);
+
+    pending.resolve(board());
+    await settle(fixture);
+    expect(button(compiled, 'Mark done')!.disabled).toBe(false);
+    expect(button(compiled, 'End board')!.disabled).toBe(false);
+  });
+
+  it('shows no child name in the form when the selected child is unknown', async () => {
+    const { fixture, compiled } = await setup({ views: { emil: view(none) } });
+
+    // selectChild is protected; a stale id from outside the list must not name a child.
+    (fixture.componentInstance as unknown as { selectChild(id: string): void }).selectChild(
+      'ghost',
+    );
+    await settle(fixture);
+
+    expect(button(compiled, 'Show to')).toBeDefined();
   });
 
   it('polls the board while open and stops when destroyed', async () => {

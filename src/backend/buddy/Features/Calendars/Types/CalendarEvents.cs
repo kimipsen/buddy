@@ -68,6 +68,6 @@ public sealed record MemberRoleRevoked(CalendarId CalendarId, UserId MemberId, U
 // TokenHash is a SHA-256 hash of the plaintext token, never the token itself -- same reasoning as
 // User's EmailVerificationRequested: the event stream is append-only, so a bare secret in it
 // could never be revoked or purged.
-public sealed record IcalTokenIssued(CalendarId CalendarId, IcalTokenId TokenId, string TokenHash, UserId IssuedBy, DateTimeOffset OccurredAt);
+public sealed record IcalTokenIssued(CalendarId CalendarId, IcalTokenId TokenId, string TokenHash, UserId IssuedBy, IcalFeedKind Kind, DateTimeOffset OccurredAt);
 
 public sealed record IcalTokenRevoked(CalendarId CalendarId, IcalTokenId TokenId, UserId RevokedBy, DateTimeOffset OccurredAt);

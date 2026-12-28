@@ -70,6 +70,7 @@ export class ManageProgressGoals {
   }
 
   protected addRow(): void {
+    // Stryker disable next-line StringLiteral: threshold is bound to <input type="number">, which shows '' for any non-numeric string, and canSave rejects both '' and NaN, so the default is unobservable; the icon and label defaults on this line are pinned by the "adds a blank row" spec
     this.rows.update((rows) => [...rows, { threshold: '', icon: '🌱', label: '' }]);
     this.saved.set(false);
   }

@@ -291,6 +291,7 @@ function workLocationCells(row: PrintTemplateRow, context: RowContext): WeekPlan
       ? text({
           text: location.name,
           icon: location.icon,
+          // Stryker disable next-line StringLiteral: both '' and 'Stryker was here!' miss the colour map, so the colour is null either way
           color: context.colors.get(row.guardianId ?? '') ?? null,
         })
       : BLANK;
@@ -402,6 +403,7 @@ function groupRoutines(onDay: CalendarItemOccurrence[], includeSubtasks: boolean
 }
 
 function limit<T>(items: T[], maxItems: number | null): { items: T[]; overflow: number } {
+  // Stryker disable next-line EqualityOperator: at length === maxItems the slice keeps every item and the overflow is 0, the same as the else branch
   return maxItems && items.length > maxItems
     ? { items: items.slice(0, maxItems), overflow: items.length - maxItems }
     : { items, overflow: 0 };
@@ -411,6 +413,7 @@ function limit<T>(items: T[], maxItems: number | null): { items: T[]; overflow: 
 function dedupe(occurrences: CalendarItemOccurrence[]): CalendarItemOccurrence[] {
   const seen = new Set<string>();
   return occurrences.filter((o) => {
+    // Stryker disable next-line StringLiteral: the placeholder is only part of the dedupe key and is the same for every occurrence without a subtask
     const key = `${o.itemId}|${o.routine?.subtaskId ?? ''}|${o.sortAt}`;
     if (seen.has(key)) {
       return false;
@@ -433,6 +436,7 @@ function startsOn(o: CalendarItemOccurrence, date: string, timeZone: string): bo
 function coveredDates(o: CalendarItemOccurrence, timeZone: string): string[] {
   const first = toIsoDateInTimeZone(new Date(o.sortAt), timeZone);
   const { timing } = o;
+  // Stryker disable next-line ConditionalExpression,EqualityOperator: when endsAt <= startsAt the loop below does not run and the result is [first], the same as the early return
   if (timing.kind !== 0 || new Date(timing.endsAt) <= new Date(timing.startsAt)) {
     return [first];
   }

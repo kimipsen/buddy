@@ -53,6 +53,7 @@ model or permissions logic.
 - [Group-shared meal plans](analysis/group-owned-mealplans.md)
 - [Meal plan iCal feed](analysis/mealplan-ical-feed.md)
 - [Pickup iCal feed](analysis/pickup-ical-feed.md)
+- [Calendar iCal feed: mine + unassigned](analysis/calendar-ical-feed-mine-and-unassigned.md)
 - [Importing historical meal plans](analysis/mealplan-import.md)
 - [AI assistant meal filter](analysis/ai-assistant-meal-filter.md)
 - [Eating-out meals](analysis/eating-out-meals.md)

@@ -116,6 +116,23 @@ describe('ManageProgressGoals', () => {
     };
   }
 
+  const twoChildren = vi.fn(async () => [
+    child({ id: 'child-1' }),
+    child({ id: 'child-2', name: { givenName: 'Alex', familyName: 'Kid' } }),
+  ]);
+
+  async function selectChild(
+    fixture: { nativeElement: unknown; detectChanges: () => void },
+    childId: string,
+  ): Promise<void> {
+    const select = (fixture.nativeElement as HTMLElement).querySelector<HTMLSelectElement>(
+      '#selectedChildId',
+    )!;
+    select.value = childId;
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+  }
+
   it('shows the loading message before children resolve', async () => {
     const { fixture } = await setup();
     fixture.detectChanges();
@@ -195,7 +212,7 @@ describe('ManageProgressGoals', () => {
     expect(submit.disabled).toBe(true);
   });
 
-  it('saves the edited rows, parsing thresholds and blanking empty labels to null', async () => {
+  it('saves the edited rows, parsing thresholds and sending empty labels as empty strings', async () => {
     const { fixture, progress } = await setup();
     await settle(fixture);
 
@@ -350,5 +367,173 @@ describe('ManageProgressGoals', () => {
 
     expect(compiled.textContent).toContain('Unable to save goal posts.');
     expect(compiled.textContent).not.toContain('Goal posts saved.');
+  });
+
+  it('shows neither a load error nor a saved message after a successful load', async () => {
+    const { fixture } = await setup();
+    await settle(fixture);
+
+    const text = (fixture.nativeElement as HTMLElement).textContent;
+    expect(text).not.toContain('Unable to load goal posts.');
+    expect(text).not.toContain('Goal posts saved.');
+  });
+
+  it('shows a translated error when only loading the child’s goal posts fails', async () => {
+    const { fixture } = await setup({
+      progress: { getChildProgress: vi.fn(async () => Promise.reject(new Error('boom'))) },
+    });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.textContent).toContain('Unable to load goal posts.');
+    expect(findButtonByText(compiled, 'Save goal posts')).toBeDefined();
+  });
+
+  it('clears a failed save when another child is selected', async () => {
+    const { fixture } = await setup({
+      guardians: { listMyChildren: twoChildren },
+      progress: { configureGoalPosts: vi.fn(async () => Promise.reject(new Error('boom'))) },
+    });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Save goal posts')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Unable to save goal posts.');
+
+    await selectChild(fixture, 'child-2');
+    await settle(fixture);
+    expect(compiled.textContent).not.toContain('Unable to save goal posts.');
+  });
+
+  it('adds a blank row with the default seed icon', async () => {
+    const { fixture } = await setup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, '+ Add another goal')!.click();
+    await settle(fixture);
+
+    const added = rowInputs(compiled, 2);
+    expect(added.icon.value).toBe('🌱');
+    expect(added.label.value).toBe('');
+    expect(added.threshold.value).toBe('');
+  });
+
+  it.each<[string, (compiled: HTMLElement) => void]>([
+    ['add a row', (compiled) => findButtonByText(compiled, '+ Add another goal')!.click()],
+    ['remove a row', (compiled) => findButtonByText(compiled, 'Remove')!.click()],
+    ['edit a threshold', (compiled) => setInputValue(rowInputs(compiled, 0).threshold, '8')],
+    ['edit an icon', (compiled) => setInputValue(rowInputs(compiled, 0).icon, '🥇')],
+    ['edit a label', (compiled) => setInputValue(rowInputs(compiled, 0).label, 'Tree')],
+  ])('hides the saved message after any edit: %s', async (_name, action) => {
+    const { fixture } = await setup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Save goal posts')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Goal posts saved.');
+
+    action(compiled);
+    fixture.detectChanges();
+
+    expect(compiled.textContent).not.toContain('Goal posts saved.');
+  });
+
+  it('edits only the icon of the row that was changed', async () => {
+    const { fixture } = await setup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    setInputValue(rowInputs(compiled, 1).icon, '🌟');
+    await settle(fixture);
+
+    expect(rowInputs(compiled, 1).icon.value).toBe('🌟');
+    expect(rowInputs(compiled, 0).icon.value).toBe('🌱');
+  });
+
+  it('edits only the label of the row that was changed and saves it', async () => {
+    const { fixture, progress } = await setup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    setInputValue(rowInputs(compiled, 1).label, 'Tree');
+    await settle(fixture);
+
+    expect(rowInputs(compiled, 0).label.value).toBe('');
+    expect(rowInputs(compiled, 1).label.value).toBe('Tree');
+
+    findButtonByText(compiled, 'Save goal posts')!.click();
+    await settle(fixture);
+
+    expect(progress.configureGoalPosts).toHaveBeenCalledWith('child-1', [
+      { threshold: 5, icon: '🌱', label: '' },
+      { threshold: 10, icon: '🌿', label: 'Tree' },
+    ]);
+  });
+
+  it('disables save when no rows are left', async () => {
+    const { fixture } = await setup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Remove')!.click();
+    fixture.detectChanges();
+    findButtonByText(compiled, 'Remove')!.click();
+    fixture.detectChanges();
+
+    expect(compiled.querySelectorAll('input[type="number"]')).toHaveLength(0);
+    expect(findButtonByText(compiled, 'Save goal posts')!.disabled).toBe(true);
+  });
+
+  it('disables save when an icon is only whitespace', async () => {
+    const { fixture } = await setup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    setInputValue(rowInputs(compiled, 0).icon, '   ');
+    fixture.detectChanges();
+
+    expect(findButtonByText(compiled, 'Save goal posts')!.disabled).toBe(true);
+  });
+
+  it('trims the icon and label before saving', async () => {
+    const { fixture, progress } = await setup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    setInputValue(rowInputs(compiled, 0).icon, ' 🥇 ');
+    setInputValue(rowInputs(compiled, 0).label, '  Tree  ');
+    fixture.detectChanges();
+
+    findButtonByText(compiled, 'Save goal posts')!.click();
+    await settle(fixture);
+
+    expect(progress.configureGoalPosts).toHaveBeenCalledWith('child-1', [
+      { threshold: 5, icon: '🥇', label: 'Tree' },
+      { threshold: 10, icon: '🌿', label: '' },
+    ]);
+  });
+
+  it('shows the server’s version of the goal posts after saving', async () => {
+    const { fixture } = await setup({
+      progress: {
+        configureGoalPosts: vi.fn(async () =>
+          summary({ goalPosts: [{ threshold: 7, icon: '⭐', label: 'Server' }] }),
+        ),
+      },
+    });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Save goal posts')!.click();
+    await settle(fixture);
+
+    expect(compiled.querySelectorAll('input[type="number"]')).toHaveLength(1);
+    expect(rowInputs(compiled, 0).threshold.value).toBe('7');
+    expect(rowInputs(compiled, 0).icon.value).toBe('⭐');
+    expect(rowInputs(compiled, 0).label.value).toBe('Server');
+    expect(compiled.textContent).toContain('Goal posts saved.');
   });
 });

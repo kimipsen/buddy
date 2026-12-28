@@ -4,9 +4,10 @@ using buddy.Features.Users;
 
 namespace buddy.Features.Calendars;
 
-public sealed record CreateIcalToken(UserId UserId, CalendarId CalendarId)
+public sealed record CreateIcalToken(UserId UserId, CalendarId CalendarId, IcalFeedKind? Kind)
 {
-    public static CreateIcalToken FromClaims(ClaimsPrincipal principal, CalendarId calendarId) => new(principal.GetRequiredUserId(), calendarId);
+    public static CreateIcalToken FromClaims(ClaimsPrincipal principal, CalendarId calendarId, IcalFeedKind? kind) =>
+        new(principal.GetRequiredUserId(), calendarId, kind);
 }
 
 // Token is the plaintext subscription secret -- returned exactly once, on creation, and never again.

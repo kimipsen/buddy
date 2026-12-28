@@ -2,13 +2,23 @@ export const calendar = {
   backLink: 'Back to dashboard',
   eyebrow: 'Calendar',
   title: 'See what’s coming up and add new events or tasks.',
+  newItem: {
+    title: 'New task or event',
+    back: 'Back to calendar',
+    save: 'Save',
+    saveAndAddAnother: 'Save and add another',
+    cancel: 'Cancel',
+    added: 'Added "{title}".',
+  },
   agenda: {
     title: 'This week',
     loading: 'Loading your calendars…',
     loadError: 'Unable to load your calendars.',
+    subscribeLink: 'Subscribe to your calendars in Manage calendars',
     empty: 'Nothing planned this week.',
     previousWeek: 'Previous week',
     nextWeek: 'Next week',
+    newItem: 'New task or event',
     today: 'Today',
     previousDay: 'Previous day',
     nextDay: 'Next day',
@@ -84,7 +94,6 @@ export const calendar = {
       },
     },
     form: {
-      title: 'Add an event or task',
       noEligibleCalendars:
         'You need a calendar you can add to. Create one from Calendars in Settings.',
       titlePlaceholder: 'Title',
@@ -138,8 +147,36 @@ export const calendar = {
           sunShort: 'Sun',
         },
       },
-      addButton: 'Add to calendar',
       createError: 'Unable to create this event. Check the details and try again.',
+    },
+  },
+  subscribe: {
+    description:
+      'Generate a private link to subscribe to this calendar in an external calendar app (e.g. Google Calendar, Apple Calendar, Outlook).',
+    memberExplanation:
+      'Your link shows all events, plus the tasks assigned to you and tasks nobody is assigned to.',
+    loading: 'Loading links…',
+    loadError: 'Unable to load subscription links.',
+    empty: 'You have no subscription links of your own for this calendar yet.',
+    issuedOn: 'Created',
+    createButton: 'Generate new link',
+    creating: 'Generating…',
+    createError: 'Unable to generate a subscription link.',
+    newUrlHint: 'Copy this link now -- it will not be shown again.',
+    copyButton: 'Copy',
+    copiedButton: 'Copied',
+    revokeButton: 'Revoke',
+    revokeError: 'Unable to revoke this link.',
+    kindLabel: 'What the link shows',
+    kindTokenLabel: 'Shows',
+    kind: {
+      everything: 'Everything',
+      mineAndUnassigned: 'Mine + unassigned',
+    },
+    kindDescription: {
+      everything: 'Every event and task in the calendar.',
+      mineAndUnassigned:
+        'All events, plus the tasks assigned to you and tasks nobody is assigned to.',
     },
   },
 };

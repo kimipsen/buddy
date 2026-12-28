@@ -1,264 +1,35 @@
-import { WritableSignal, signal } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { ComponentFixture } from '@angular/core/testing';
+
 import { describe, expect, it, vi } from 'vitest';
 
-import { ChildSummary, GuardiansService } from '../../../../core/guardians.service';
-import {
-  Subtask,
-  TaskLibraryService,
-  TaskTemplate,
-  TaskTemplateDetails,
-} from '../../../../core/task-library.service';
+import { TaskTemplate, TaskTemplateDetails } from '../../../../core/task-library.service';
 import { ManageTasks, isArchivedExpired } from './manage-tasks';
 
+import {
+  child,
+  subtask,
+  template,
+  daysAgo,
+  archivedToggle,
+  SetupOptions,
+  setup,
+  settle,
+  findButtonByText,
+  setInputValue,
+  templateNameInput,
+  templateIconInput,
+  subtaskTitleInput,
+  subtaskDurationInput,
+  selectsOutsideForm,
+  twoChildren,
+  checklist,
+  suggestion,
+  internals,
+  lastButton,
+  switchChild,
+} from '../../../../../testing/manage-tasks-fixture';
+
 describe('ManageTasks', () => {
-  function child(overrides: Partial<ChildSummary> = {}): ChildSummary {
-    return {
-      showVisualTimers: true,
-      homeworkChunks: { focusMinutes: 15, breakMinutes: 5 },
-      timerPreferences: {
-        shape: 'Disc',
-        size: 'Large',
-        color: 'Routine',
-        showMinutes: true,
-        chime: true,
-        chimeSound: 'Bell',
-        chimeOnHome: false,
-      },
-      allowChime: true,
-      id: 'child-1',
-      name: { givenName: 'Sam', familyName: 'Kid' },
-      guardianLinkId: 'link-1',
-      kind: 'Parent',
-      language: 'en',
-      timeZoneId: 'UTC',
-      ...overrides,
-    };
-  }
-
-  function subtask(overrides: Partial<Subtask> = {}): Subtask {
-    return {
-      id: 'subtask-1',
-      title: 'Brush teeth',
-      icon: '🪥',
-      durationMinutes: 5,
-      weekdays: [],
-      ...overrides,
-    };
-  }
-
-  function template(overrides: Partial<TaskTemplate> = {}): TaskTemplate {
-    return {
-      id: 'template-1',
-      name: 'Get ready for school',
-      icon: '🎒',
-      color: '#6366f1',
-      subtasks: [],
-      totalDurationMinutes: 0,
-      isArchived: false,
-      archivedAt: null,
-      createdBy: 'guardian-1',
-      lastModifiedBy: 'guardian-1',
-      kind: 'Routine',
-      eveningBeforeFrom: null,
-      suggestions: [],
-      ...overrides,
-    };
-  }
-
-  function daysAgo(days: number): string {
-    return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-  }
-
-  function archivedToggle(compiled: HTMLElement): HTMLButtonElement | null {
-    return compiled.querySelector('button[role="switch"][aria-label="Show archived"]');
-  }
-
-  interface SetupOptions {
-    requestedChildId?: string;
-    initialTemplates?: TaskTemplate[];
-    guardians?: Partial<GuardiansService>;
-    taskLibrary?: Partial<TaskLibraryService>;
-  }
-
-  // Mirrors TaskLibraryService's real signal-mutation semantics (listTaskTemplates replaces,
-  // createTaskTemplate appends, archiveTaskTemplate marks-not-removes, subtask mutations replace
-  // the owning template) so the component -- which reads `taskLibrary.templates()` directly --
-  // behaves under test the same way it does against the real service. Same approach as
-  // manage-meals.spec.ts's mealplansStub.
-  async function setup(options: SetupOptions = {}) {
-    const templatesState: WritableSignal<TaskTemplate[]> = signal(options.initialTemplates ?? []);
-
-    function replace(updated: TaskTemplate): TaskTemplate {
-      templatesState.update((current) =>
-        current.map((existing) => (existing.id === updated.id ? updated : existing)),
-      );
-      return updated;
-    }
-
-    const taskLibraryStub: Partial<TaskLibraryService> = {
-      templates: templatesState.asReadonly(),
-      listTaskTemplates: vi.fn(async () => templatesState()),
-      createTaskTemplate: vi.fn(async (_childId: string, request: TaskTemplateDetails) => {
-        const created = template({
-          id: `template-created-${templatesState().length + 1}`,
-          ...request,
-        });
-        templatesState.update((current) => [...current, created]);
-        return created;
-      }),
-      updateTaskTemplate: vi.fn(async (templateId: string, request: TaskTemplateDetails) => {
-        return replace({ ...templatesState().find((t) => t.id === templateId)!, ...request });
-      }),
-      archiveTaskTemplate: vi.fn(async (templateId: string) => {
-        templatesState.update((current) =>
-          current.map((t) =>
-            t.id === templateId
-              ? { ...t, isArchived: true, archivedAt: new Date().toISOString() }
-              : t,
-          ),
-        );
-      }),
-      addSubtask: vi.fn(
-        async (templateId: string, title: string, icon: string | null, durationMinutes: number) => {
-          const current = templatesState().find((t) => t.id === templateId)!;
-          const added = subtask({
-            id: `subtask-created-${current.subtasks.length + 1}`,
-            title,
-            icon,
-            durationMinutes,
-          });
-          const subtasks = [...current.subtasks, added];
-          return replace({
-            ...current,
-            subtasks,
-            totalDurationMinutes: subtasks.reduce((sum, s) => sum + s.durationMinutes, 0),
-          });
-        },
-      ),
-      updateSubtask: vi.fn(
-        async (
-          templateId: string,
-          subtaskId: string,
-          title: string,
-          icon: string | null,
-          durationMinutes: number,
-        ) => {
-          const current = templatesState().find((t) => t.id === templateId)!;
-          const subtasks = current.subtasks.map((s) =>
-            s.id === subtaskId ? { ...s, title, icon, durationMinutes } : s,
-          );
-          return replace({
-            ...current,
-            subtasks,
-            totalDurationMinutes: subtasks.reduce((sum, s) => sum + s.durationMinutes, 0),
-          });
-        },
-      ),
-      removeSubtask: vi.fn(async (templateId: string, subtaskId: string) => {
-        const current = templatesState().find((t) => t.id === templateId)!;
-        const subtasks = current.subtasks.filter((s) => s.id !== subtaskId);
-        replace({
-          ...current,
-          subtasks,
-          totalDurationMinutes: subtasks.reduce((sum, s) => sum + s.durationMinutes, 0),
-        });
-      }),
-      setChecklistOptions: vi.fn(async (templateId: string, eveningBeforeFrom: string | null) =>
-        replace({ ...templatesState().find((t) => t.id === templateId)!, eveningBeforeFrom }),
-      ),
-      copyTaskTemplate: vi.fn(async (templateId: string) => ({
-        ...templatesState().find((t) => t.id === templateId)!,
-        id: 'template-copy',
-      })),
-      reorderSubtasks: vi.fn(async (templateId: string, newOrder: string[]) => {
-        const current = templatesState().find((t) => t.id === templateId)!;
-        const byId = new Map(current.subtasks.map((s) => [s.id, s]));
-        const subtasks = newOrder.map((id) => byId.get(id)!);
-        return replace({ ...current, subtasks });
-      }),
-      ...options.taskLibrary,
-    };
-
-    const guardiansStub: Partial<GuardiansService> = {
-      listMyChildren: vi.fn(async () => [child()]),
-      ...options.guardians,
-    };
-
-    await TestBed.configureTestingModule({
-      imports: [ManageTasks],
-      providers: [
-        { provide: TaskLibraryService, useValue: taskLibraryStub },
-        { provide: GuardiansService, useValue: guardiansStub },
-        ...(options.requestedChildId
-          ? [
-              {
-                provide: ActivatedRoute,
-                useValue: {
-                  snapshot: {
-                    queryParamMap: convertToParamMap({ child: options.requestedChildId }),
-                  },
-                },
-              },
-            ]
-          : []),
-      ],
-    }).compileComponents();
-
-    const fixture = TestBed.createComponent(ManageTasks);
-
-    return { fixture, taskLibrary: taskLibraryStub, guardians: guardiansStub, templatesState };
-  }
-
-  async function settle(fixture: {
-    detectChanges: () => void;
-    whenStable: () => Promise<boolean>;
-  }) {
-    fixture.detectChanges();
-
-    for (let i = 0; i < 10; i++) {
-      await fixture.whenStable();
-      fixture.detectChanges();
-    }
-  }
-
-  function findButtonByText(compiled: HTMLElement, text: string): HTMLButtonElement | undefined {
-    return Array.from(compiled.querySelectorAll('button')).find(
-      (button) => button.textContent?.trim() === text,
-    );
-  }
-
-  function setInputValue(input: HTMLInputElement, value: string): void {
-    input.value = value;
-    input.dispatchEvent(new Event('input'));
-  }
-
-  function templateNameInput(compiled: HTMLElement): HTMLInputElement {
-    return compiled.querySelector('input[name="templateName"]')!;
-  }
-
-  function templateIconInput(compiled: HTMLElement): HTMLInputElement {
-    return compiled.querySelector('input[name="templateIcon"]')!;
-  }
-
-  function subtaskTitleInput(compiled: HTMLElement): HTMLInputElement {
-    return compiled.querySelector('input[name="newSubtaskTitle"]')!;
-  }
-
-  function subtaskDurationInput(compiled: HTMLElement): HTMLInputElement {
-    return compiled
-      .querySelector('form input[name="newSubtaskTitle"]')!
-      .closest('form')!
-      .querySelector('app-stepper input[type="number"]')!;
-  }
-
-  function selectsOutsideForm(compiled: HTMLElement): HTMLSelectElement[] {
-    return Array.from(compiled.querySelectorAll<HTMLSelectElement>('select')).filter(
-      (select) => !select.closest('form'),
-    );
-  }
-
   describe('loading / empty / error states', () => {
     it('shows the loading message before children resolve', async () => {
       const { fixture } = await setup();
@@ -954,31 +725,6 @@ describe('ManageTasks', () => {
   });
 
   describe('packing lists', () => {
-    const twoChildren = [
-      child({ id: 'child-1', name: { givenName: 'Emil', familyName: 'Kid' } }),
-      child({ id: 'child-2', name: { givenName: 'Ida', familyName: 'Kid' } }),
-    ];
-
-    function checklist(overrides: Partial<TaskTemplate> = {}): TaskTemplate {
-      return template({
-        id: 'bag-1',
-        name: 'School bag',
-        kind: 'Checklist',
-        eveningBeforeFrom: '17:00',
-        subtasks: [
-          subtask({ id: 'item-1', title: 'Lunchbox', icon: null, durationMinutes: 0 }),
-          subtask({
-            id: 'item-2',
-            title: 'Gym clothes',
-            icon: null,
-            durationMinutes: 0,
-            weekdays: ['Tuesday', 'Thursday'],
-          }),
-        ],
-        ...overrides,
-      });
-    }
-
     async function setupChecklist(options: SetupOptions = {}) {
       const result = await setup({ initialTemplates: [checklist()], ...options });
       await settle(result.fixture);
@@ -989,13 +735,6 @@ describe('ManageTasks', () => {
     async function expand(result: Awaited<ReturnType<typeof setupChecklist>>) {
       findButtonByText(result.compiled, 'Edit subtasks')!.click();
       await settle(result.fixture);
-    }
-
-    function lastButton(compiled: HTMLElement, text: string): HTMLButtonElement {
-      const matches = Array.from(compiled.querySelectorAll<HTMLButtonElement>('button')).filter(
-        (button) => button.textContent?.trim() === text,
-      );
-      return matches[matches.length - 1]!;
     }
 
     it('creates a packing list with the evening view on from 17:00', async () => {
@@ -1218,6 +957,368 @@ describe('ManageTasks', () => {
       });
 
       expect(taskLibrary.listTaskTemplates).toHaveBeenCalledWith('child-2');
+    });
+  });
+
+  describe('duration display', () => {
+    it('formats subtask durations as minutes, whole hours, or hours and minutes', async () => {
+      const { fixture } = await setup({
+        initialTemplates: [
+          template({
+            totalDurationMinutes: 185,
+            subtasks: [
+              subtask({ id: 's-35', title: 'Short', durationMinutes: 35 }),
+              subtask({ id: 's-60', title: 'Hour', durationMinutes: 60 }),
+              subtask({ id: 's-90', title: 'Long', durationMinutes: 90 }),
+            ],
+          }),
+        ],
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+      findButtonByText(compiled, 'Edit subtasks')!.click();
+      await settle(fixture);
+
+      const durations = Array.from(compiled.querySelectorAll('span.text-slate-400'))
+        .map((span) => span.textContent?.trim() ?? '')
+        .filter((text) => text.startsWith('·'));
+      expect(durations).toEqual(['· 35m', '· 1h', '· 1h 30m']);
+      expect(compiled.textContent).toContain('(3h 5m total)');
+    });
+  });
+
+  describe('selected child name', () => {
+    it('names the selected child, not the first, on a pending suggestion', async () => {
+      const { fixture } = await setup({
+        requestedChildId: 'child-2',
+        guardians: { listMyChildren: vi.fn(async () => twoChildren) },
+        initialTemplates: [checklist({ suggestions: [suggestion()] })],
+      });
+      await settle(fixture);
+
+      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+      expect(text).toContain('Suggested by Ida');
+      expect(text).not.toContain('Suggested by Emil');
+    });
+  });
+
+  describe('kind options', () => {
+    it('offers a routine and a packing list, with the routine selected', async () => {
+      const { fixture } = await setup();
+      await settle(fixture);
+
+      const options = Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>(
+          '[role="radiogroup"][aria-label="Kind of template"] [role="radio"]',
+        ),
+      );
+      expect(options.map((option) => option.textContent?.trim())).toEqual([
+        'Routine',
+        'Packing list',
+      ]);
+      expect(options.map((option) => option.getAttribute('aria-checked'))).toEqual([
+        'true',
+        'false',
+      ]);
+    });
+  });
+
+  describe('initial values', () => {
+    it('opens the add-subtask form of a freshly created template empty', async () => {
+      const { fixture } = await setup();
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      setInputValue(templateNameInput(compiled), 'Bedtime');
+      fixture.detectChanges();
+      compiled.querySelector('form')!.dispatchEvent(new Event('submit'));
+      await settle(fixture);
+
+      expect(subtaskTitleInput(compiled).value).toBe('');
+      expect(compiled.querySelector<HTMLInputElement>('input[name="newSubtaskIcon"]')!.value).toBe(
+        '',
+      );
+    });
+  });
+
+  describe('switching child', () => {
+    async function setupTwoChildren(initialTemplates: TaskTemplate[]) {
+      // The same template id for both children: a stale id would still match after the switch.
+      const result = await setup({
+        guardians: { listMyChildren: vi.fn(async () => twoChildren) },
+        initialTemplates,
+      });
+      await settle(result.fixture);
+      return { ...result, compiled: result.fixture.nativeElement as HTMLElement };
+    }
+
+    it('collapses the template that was expanded for the previous child', async () => {
+      const { fixture, compiled } = await setupTwoChildren([template({ subtasks: [subtask()] })]);
+      findButtonByText(compiled, 'Edit subtasks')!.click();
+      await settle(fixture);
+      expect(compiled.textContent).toContain('Brush teeth');
+
+      await switchChild(fixture, 'child-2');
+
+      expect(compiled.textContent).not.toContain('Brush teeth');
+      expect(findButtonByText(compiled, 'Hide subtasks')).toBeUndefined();
+      expect(findButtonByText(compiled, 'Edit subtasks')).toBeDefined();
+    });
+
+    it('closes an open copy picker', async () => {
+      const { fixture, compiled } = await setupTwoChildren([template({ id: 'bag-1' })]);
+      findButtonByText(compiled, 'Copy to…')!.click();
+      await settle(fixture);
+      expect(compiled.querySelector('select[id="copyTarget-bag-1"]')).not.toBeNull();
+
+      await switchChild(fixture, 'child-2');
+
+      expect(compiled.querySelector('select[id="copyTarget-bag-1"]')).toBeNull();
+    });
+
+    it('forgets the last copy, also when switching back', async () => {
+      const { fixture, compiled } = await setupTwoChildren([template({ id: 'bag-1' })]);
+      findButtonByText(compiled, 'Copy to…')!.click();
+      await settle(fixture);
+      lastButton(compiled, 'Copy to…').click();
+      await settle(fixture);
+      expect(compiled.querySelector('[role="status"]')?.textContent).toContain('Copied to Ida.');
+
+      await switchChild(fixture, 'child-2');
+      expect(compiled.querySelector('[role="status"]')).toBeNull();
+
+      await switchChild(fixture, 'child-1');
+      expect(compiled.querySelector('[role="status"]')).toBeNull();
+    });
+  });
+
+  describe('suggestion auto-expansion', () => {
+    it('does not open a list whose suggestions are all resolved', async () => {
+      const { fixture } = await setup({
+        requestedChildId: 'child-1',
+        guardians: { listMyChildren: vi.fn(async () => twoChildren) },
+        initialTemplates: [
+          checklist({
+            id: 'bag-resolved',
+            name: 'Resolved bag',
+            subtasks: [subtask({ id: 'a', title: 'Alpha item', durationMinutes: 0 })],
+            suggestions: [
+              suggestion({ id: 'approved', status: 'Approved' }),
+              suggestion({ id: 'declined', status: 'Declined' }),
+            ],
+          }),
+          checklist({
+            id: 'bag-waiting',
+            name: 'Waiting bag',
+            subtasks: [subtask({ id: 'b', title: 'Beta item', durationMinutes: 0 })],
+            suggestions: [suggestion({ id: 'waiting', status: 'Pending' })],
+          }),
+        ],
+      });
+      await settle(fixture);
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(compiled.textContent).toContain('Beta item');
+      expect(compiled.textContent).not.toContain('Alpha item');
+    });
+
+    it('opens the waiting list once, not again when the child is reloaded', async () => {
+      const { fixture, taskLibrary } = await setup({
+        requestedChildId: 'child-1',
+        guardians: { listMyChildren: vi.fn(async () => twoChildren) },
+        initialTemplates: [checklist({ suggestions: [suggestion()] })],
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(compiled.textContent).toContain('Hide subtasks');
+
+      findButtonByText(compiled, 'Hide subtasks')!.click();
+      await settle(fixture);
+      await switchChild(fixture, 'child-2');
+      await switchChild(fixture, 'child-1');
+
+      expect(
+        vi.mocked(taskLibrary.listTaskTemplates!).mock.calls.filter(([id]) => id === 'child-1'),
+      ).toHaveLength(2);
+      expect(findButtonByText(compiled, 'Hide subtasks')).toBeUndefined();
+    });
+  });
+
+  describe('template editing', () => {
+    function swatch(compiled: HTMLElement, color: string): HTMLElement {
+      return compiled.querySelector<HTMLElement>(
+        `app-color-swatch-picker [role="radio"][aria-label="${color}"]`,
+      )!;
+    }
+
+    function editNameInput(compiled: HTMLElement): HTMLInputElement | null {
+      return compiled.querySelector<HTMLInputElement>('input[name="editTemplateName"]');
+    }
+
+    function editIconInput(compiled: HTMLElement): HTMLInputElement {
+      return compiled.querySelector<HTMLInputElement>('input[name="editTemplateIcon"]')!;
+    }
+
+    function submitEditForm(compiled: HTMLElement): void {
+      editNameInput(compiled)!.closest('form')!.dispatchEvent(new Event('submit'));
+    }
+
+    async function startEditing(fixture: ComponentFixture<ManageTasks>): Promise<HTMLElement> {
+      const compiled = fixture.nativeElement as HTMLElement;
+      findButtonByText(compiled, 'Rename')!.click();
+      await settle(fixture);
+      return compiled;
+    }
+
+    it('drops the edit form of one template when another template is toggled', async () => {
+      const { fixture } = await setup({
+        initialTemplates: [
+          template({ id: 'template-a', name: 'Alpha routine' }),
+          template({ id: 'template-b', name: 'Beta routine' }),
+        ],
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+      findButtonByText(compiled, 'Rename')!.click();
+      await settle(fixture);
+      expect(editNameInput(compiled)).not.toBeNull();
+
+      const betaToggle = Array.from(compiled.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('Beta routine'),
+      )!;
+      betaToggle.click();
+      await settle(fixture);
+
+      expect(editNameInput(compiled)).toBeNull();
+      expect(compiled.textContent).toContain('Alpha routine');
+    });
+
+    it('opens the edit form with the template name, icon and a non-default colour', async () => {
+      const { fixture } = await setup({
+        initialTemplates: [template({ name: 'Get ready', icon: '🎒', color: '#0ea5e9' })],
+      });
+      await settle(fixture);
+
+      const compiled = await startEditing(fixture);
+
+      expect(editNameInput(compiled)!.value).toBe('Get ready');
+      expect(editIconInput(compiled).value).toBe('🎒');
+      expect(swatch(compiled, '#0ea5e9').getAttribute('aria-checked')).toBe('true');
+      expect(swatch(compiled, '#6366f1').getAttribute('aria-checked')).toBe('false');
+    });
+
+    it('clears a failed-save error when the edit is cancelled and started again', async () => {
+      const { fixture } = await setup({
+        initialTemplates: [template({ name: 'Get ready' })],
+        taskLibrary: { updateTaskTemplate: vi.fn(async () => Promise.reject(new Error('boom'))) },
+      });
+      await settle(fixture);
+      const compiled = await startEditing(fixture);
+      submitEditForm(compiled);
+      await settle(fixture);
+      expect(compiled.textContent).toContain('Unable to update this task template.');
+
+      findButtonByText(compiled, 'Cancel')!.click();
+      await settle(fixture);
+      findButtonByText(compiled, 'Rename')!.click();
+      await settle(fixture);
+
+      expect(editNameInput(compiled)).not.toBeNull();
+      expect(compiled.textContent).not.toContain('Unable to update this task template.');
+    });
+
+    it('saves the trimmed name, icon and colour', async () => {
+      const { fixture, taskLibrary } = await setup({
+        initialTemplates: [template({ id: 'template-1' })],
+      });
+      await settle(fixture);
+      const compiled = await startEditing(fixture);
+
+      setInputValue(editNameInput(compiled)!, '  Morning routine  ');
+      setInputValue(editIconInput(compiled), ' 🌙 ');
+      internals(fixture).editTemplateColor.set(' #0ea5e9 ');
+      fixture.detectChanges();
+      submitEditForm(compiled);
+      await settle(fixture);
+
+      expect(taskLibrary.updateTaskTemplate).toHaveBeenCalledExactlyOnceWith('template-1', {
+        name: 'Morning routine',
+        icon: '🌙',
+        color: '#0ea5e9',
+      });
+    });
+
+    it('does not save a blank name', async () => {
+      const { fixture, taskLibrary } = await setup({ initialTemplates: [template()] });
+      await settle(fixture);
+      const compiled = await startEditing(fixture);
+
+      setInputValue(editNameInput(compiled)!, '   ');
+      fixture.detectChanges();
+      submitEditForm(compiled);
+      await settle(fixture);
+
+      expect(taskLibrary.updateTaskTemplate).not.toHaveBeenCalled();
+      expect(editNameInput(compiled)).not.toBeNull();
+    });
+
+    it('does not save a blank icon', async () => {
+      const { fixture, taskLibrary } = await setup({ initialTemplates: [template()] });
+      await settle(fixture);
+      const compiled = await startEditing(fixture);
+
+      setInputValue(editIconInput(compiled), '   ');
+      fixture.detectChanges();
+      submitEditForm(compiled);
+      await settle(fixture);
+
+      expect(taskLibrary.updateTaskTemplate).not.toHaveBeenCalled();
+      expect(editNameInput(compiled)).not.toBeNull();
+    });
+  });
+
+  describe('creating a template: colour and reset', () => {
+    it('submits the trimmed colour', async () => {
+      const { fixture, taskLibrary } = await setup();
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      setInputValue(templateNameInput(compiled), 'Bedtime');
+      internals(fixture).newTemplateColor.set(' #0ea5e9 ');
+      fixture.detectChanges();
+      compiled.querySelector('form')!.dispatchEvent(new Event('submit'));
+      await settle(fixture);
+
+      expect(taskLibrary.createTaskTemplate).toHaveBeenCalledWith(
+        'child-1',
+        expect.objectContaining({ color: '#0ea5e9' }),
+      );
+    });
+
+    it('resets the icon and colour to their defaults after a create', async () => {
+      const { fixture } = await setup();
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(templateIconInput(compiled).value).toBe('📋');
+
+      setInputValue(templateNameInput(compiled), 'Bedtime');
+      setInputValue(templateIconInput(compiled), '🌙');
+      compiled
+        .querySelector<HTMLButtonElement>(
+          'app-color-swatch-picker [role="radio"][aria-label="#0ea5e9"]',
+        )!
+        .click();
+      fixture.detectChanges();
+      compiled.querySelector('form')!.dispatchEvent(new Event('submit'));
+      await settle(fixture);
+
+      expect(templateIconInput(compiled).value).toBe('📋');
+      expect(internals(fixture).newTemplateColor()).toBe('#6366f1');
+      expect(
+        compiled
+          .querySelector('app-color-swatch-picker [role="radio"][aria-label="#6366f1"]')!
+          .getAttribute('aria-checked'),
+      ).toBe('true');
     });
   });
 });

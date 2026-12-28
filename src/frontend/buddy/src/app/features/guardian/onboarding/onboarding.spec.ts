@@ -274,6 +274,12 @@ describe('GuardianOnboarding', () => {
 
     expect(navigate).not.toHaveBeenCalled();
     expect(compiled.textContent).toContain('Unable to save your progress. Try again.');
+    // The template hard-codes the visible text, so the message handed to run() is only
+    // observable through the action state.
+    expect(fixture.componentInstance['saving'].state()).toMatchObject({
+      status: 'error',
+      message: 'onboarding.saveError',
+    });
   });
 
   it('starts the guide when a fresh guardian creates the first group', async () => {
@@ -354,5 +360,161 @@ describe('GuardianOnboarding', () => {
     await settle(fixture);
 
     expect(onboarding.saveProgress).toHaveBeenCalledWith(progress({ status: 'Completed' }));
+  });
+
+  function deferred<T>() {
+    let release!: (value: T) => void;
+    const promise = new Promise<T>((resolve) => (release = resolve));
+    return { promise, release };
+  }
+
+  it('labels every step in the progress list', async () => {
+    const { compiled } = await setup();
+
+    const labels = Array.from(compiled.querySelectorAll('nav li')).map((item) =>
+      item.querySelectorAll('span')[1]?.textContent?.trim(),
+    );
+
+    expect(labels).toEqual([
+      'Group',
+      'Children',
+      'Other adults',
+      'Calendar',
+      'Routine',
+      'Meal plan',
+      'Summary',
+    ]);
+  });
+
+  it('focuses the step heading once the page has loaded', async () => {
+    const { compiled } = await setup();
+
+    expect(document.activeElement).toBe(compiled.querySelector('h2'));
+  });
+
+  it('moves focus to the heading again when going forward and back', async () => {
+    const { compiled, fixture } = await setup({ setup: { ...COMPLETE, hasMealAssignment: false } });
+
+    // The same <h2> element is reused across steps, so release its focus before each move.
+    (document.activeElement as HTMLElement).blur();
+    buttonByText(compiled, 'Back')!.click();
+    await settle(fixture);
+    expect(heading(compiled)).toBe('Schedule a first routine');
+    expect(document.activeElement).toBe(compiled.querySelector('h2'));
+
+    (document.activeElement as HTMLElement).blur();
+    buttonByText(compiled, 'Continue')!.click();
+    await settle(fixture);
+    expect(heading(compiled)).toBe('Plan a first meal');
+    expect(document.activeElement).toBe(compiled.querySelector('h2'));
+  });
+
+  it('shows the loading indicator until the progress has loaded', async () => {
+    const pending = deferred<OnboardingProgress>();
+
+    try {
+      const { compiled, fixture } = await setup({
+        onboarding: { getProgress: vi.fn(() => pending.promise) },
+      });
+
+      expect(compiled.textContent).toContain('Loading your setup…');
+      expect(compiled.querySelector('h2')).toBeNull();
+
+      pending.release(progress());
+      await settle(fixture);
+
+      expect(compiled.textContent).not.toContain('Loading your setup…');
+      expect(heading(compiled)).toBe('Create your group');
+    } finally {
+      pending.release(progress());
+    }
+  });
+
+  it('shows the loading indicator while reloading after a conflict', async () => {
+    const pending = deferred<OnboardingProgress>();
+    const getProgress = vi
+      .fn<OnboardingService['getProgress']>()
+      .mockResolvedValueOnce(progress())
+      .mockReturnValueOnce(pending.promise);
+    const saveProgress = vi.fn(async () => {
+      throw new HttpErrorResponse({ status: 409 });
+    });
+
+    try {
+      const { compiled, fixture } = await setup({
+        setup: COMPLETE,
+        onboarding: { getProgress, saveProgress },
+      });
+
+      buttonByText(compiled, 'Finish later')!.click();
+      await settle(fixture);
+
+      expect(compiled.textContent).toContain('Loading your setup…');
+      expect(compiled.textContent).not.toContain('changed in another window');
+
+      pending.release(progress({ version: 5 }));
+      await settle(fixture);
+
+      expect(compiled.textContent).not.toContain('Loading your setup…');
+      expect(compiled.textContent).toContain('changed in another window');
+    } finally {
+      pending.release(progress({ version: 5 }));
+    }
+  });
+
+  it('keeps a deferred guide deferred when a group is chosen', async () => {
+    const loadSetup = vi
+      .fn<OnboardingService['loadSetup']>()
+      .mockResolvedValueOnce(EMPTY_SETUP)
+      .mockResolvedValue(setupWith());
+    const { compiled, fixture, onboarding } = await setup({
+      progress: progress({ status: 'Deferred', setupGroupId: null }),
+      onboarding: { loadSetup },
+    });
+    const groups = TestBed.inject(GroupsService) as unknown as Record<string, unknown>;
+    groups['createGroup'] = vi.fn(async () => ({ id: 'group-9', name: 'Home', role: 'Owner' }));
+
+    const input = compiled.querySelector<HTMLInputElement>('#onboardingGroupName')!;
+    input.value = 'Home';
+    input.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    compiled.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await settle(fixture);
+
+    expect(onboarding.saveProgress).toHaveBeenCalledWith(
+      progress({ status: 'Deferred', setupGroupId: 'group-9' }),
+    );
+  });
+
+  it('clears a stale notice when the next save succeeds', async () => {
+    const loadSetup = vi
+      .fn<OnboardingService['loadSetup']>()
+      .mockResolvedValueOnce(COMPLETE)
+      .mockResolvedValue({ ...COMPLETE, calendars: [] });
+    const { compiled, fixture, navigate } = await setup({ onboarding: { loadSetup } });
+
+    buttonByText(compiled, 'Finish setup')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Some steps aren’t finished yet.');
+    expect(heading(compiled)).toBe('Create a shared calendar');
+
+    buttonByText(compiled, 'Finish later')!.click();
+    await settle(fixture);
+
+    expect(navigate).toHaveBeenCalledWith(['/guardian']);
+    expect(compiled.textContent).not.toContain('Some steps aren’t finished yet.');
+  });
+
+  it('does not save or leave when there is no loaded progress', async () => {
+    // After the child redirect the page is left with loading off and progress null, because the
+    // mocked navigate resolves instead of tearing the page down.
+    const { compiled, fixture, onboarding, navigate } = await setup({ role: 'child' });
+
+    buttonByText(compiled, 'Finish later')!.click();
+    await settle(fixture);
+
+    expect(onboarding.saveProgress).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith(['/child']);
   });
 });

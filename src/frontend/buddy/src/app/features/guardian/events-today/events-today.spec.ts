@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CalendarOccurrence, CalendarsService } from '../../../core/calendars.service';
 import { todayIsoDate } from '../../../core/date-utils';
@@ -271,5 +271,122 @@ describe('EventsToday', () => {
     );
     expect(item?.querySelector('.line-through')).toBeFalsy();
     expect(item?.style.background).toBeFalsy();
+  });
+
+  describe('with a fake clock', () => {
+    const DAY = '2026-03-15';
+    const at = (hhmmss: string) => `${DAY}T${hhmmss}Z`;
+    // NOW_REFRESH_INTERVAL_MS in events-today.ts is not exported.
+    const REFRESH_MS = 60_000;
+
+    beforeEach(() => {
+      // Fake only Date and the interval functions: setTimeout stays real so settle() keeps working.
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    });
+
+    afterEach(() => {
+      // Destroy fixtures while the fake clearInterval is still installed, then restore real timers
+      // so nothing leaks into other specs.
+      TestBed.resetTestingModule();
+      vi.useRealTimers();
+    });
+
+    async function setupAt(now: string, event: Partial<FlatOccurrence<CalendarOccurrence>> = {}) {
+      // Before createComponent: `now` is read in a field initialiser.
+      vi.setSystemTime(new Date(at(now)));
+      const result = await setup({
+        calendars: {
+          listTodayOccurrences: vi.fn(async () => [
+            occurrence({ startsAt: at('09:00:00'), endsAt: at('10:00:00'), ...event }),
+          ]),
+        },
+      });
+      await settle(result.fixture);
+      return result;
+    }
+
+    function itemOf(fixture: { nativeElement: unknown }, title = 'Dentist') {
+      const item = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('li')).find(
+        (li) => li.textContent?.includes(title),
+      );
+      expect(item).toBeTruthy();
+      return item as HTMLLIElement;
+    }
+
+    // The percentages of the gradient only: jsdom may normalise the colour literal.
+    function fillStops(item: HTMLElement): number[] {
+      return Array.from(item.style.background.matchAll(/(\d+(?:\.\d+)?)%/g), (m) => Number(m[1]));
+    }
+
+    it.each([
+      ['09:15:00', 25],
+      ['09:30:00', 50],
+    ])(
+      'shows the share of the event that has passed as the progress fill (now %s)',
+      async (now, percent) => {
+        const { fixture } = await setupAt(now);
+        const item = itemOf(fixture);
+
+        expect(fillStops(item)).toEqual([percent, percent]);
+        expect(item.querySelector('.line-through')).toBeFalsy();
+      },
+    );
+
+    it('is done, with no progress fill, exactly when the event ends', async () => {
+      const { fixture } = await setupAt('10:00:00');
+      const item = itemOf(fixture);
+
+      expect(item.querySelector('.line-through')).toBeTruthy();
+      expect(item.textContent).toContain('✓');
+      expect(item.style.background).toBe('');
+    });
+
+    it('is in progress at 0% exactly when the event starts', async () => {
+      const { fixture } = await setupAt('09:00:00');
+      const item = itemOf(fixture);
+
+      expect(item.style.background).not.toBe('');
+      expect(fillStops(item)).toEqual([0, 0]);
+      expect(item.querySelector('.line-through')).toBeFalsy();
+    });
+
+    it('shows no progress fill for an event that is over', async () => {
+      const { fixture } = await setupAt('11:00:00');
+      const item = itemOf(fixture);
+
+      expect(item.querySelector('.line-through')).toBeTruthy();
+      expect(item.style.background).toBe('');
+    });
+
+    it('shows no progress fill for an event that has not started', async () => {
+      const { fixture } = await setupAt('08:00:00');
+      const item = itemOf(fixture);
+
+      expect(item.querySelector('.line-through')).toBeFalsy();
+      expect(item.style.background).toBe('');
+    });
+
+    it('refreshes the progress each minute while the page stays open', async () => {
+      const { fixture } = await setupAt('09:59:00');
+      expect(itemOf(fixture).style.background).not.toBe('');
+      expect(itemOf(fixture).querySelector('.line-through')).toBeFalsy();
+
+      vi.advanceTimersByTime(REFRESH_MS);
+      await settle(fixture);
+
+      const item = itemOf(fixture);
+      expect(item.querySelector('.line-through')).toBeTruthy();
+      expect(item.style.background).toBe('');
+    });
+
+    it('stops refreshing once the component is destroyed', async () => {
+      const { fixture } = await setupAt('09:30:00');
+      const before = vi.getTimerCount();
+      expect(before).toBeGreaterThan(0);
+
+      fixture.destroy();
+
+      expect(vi.getTimerCount()).toBe(before - 1);
+    });
   });
 });

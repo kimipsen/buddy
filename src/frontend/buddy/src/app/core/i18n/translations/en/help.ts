@@ -63,18 +63,28 @@ export const help = {
         },
         addItem: {
           title: 'Add an event or task',
-          body: 'An event takes up time, such as a dentist visit. A task is something to do by a certain time, and can be ticked off when it is done. You can add to any calendar you can edit.',
+          body: 'On the new page, choose the calendar and pick "Event" or "Task". An event takes up time, such as a dentist visit. A task is something to do by a certain time, and can be ticked off when it is done. You can add to any calendar you can edit.',
           steps: {
-            s1: 'Under "Add an event or task", choose the calendar and pick "Event" or "Task".',
+            s1: 'Press "New task or event" on the calendar. On a phone it is the round + button above the tab bar.',
             s2: 'Enter a title, and pick an icon and a colour if you like.',
             s3: 'Set the start and end, or the due date and time for a task, or turn on "All day".',
             s4: 'Use "Repeat" if it comes back. For a task, choose who it is for under "Assign to".',
-            s5: 'Press "Add to calendar".',
+            s5: 'Press "Save", or "Save and add another" to add several in a row. "Cancel" goes back without saving.',
           },
         },
         changeItems: {
           title: 'Change, delete or tick off',
           body: 'Each event and task has "Edit" and "Delete". "Edit" changes the title, icon, colour and times. "Delete" asks you to confirm first. Use a task\'s toggle to mark it done; for a repeating task this only marks that day. A routine with steps can only be deleted, and shows each step with its own toggle.',
+        },
+        subscribe: {
+          title: 'Subscribe from another calendar app',
+          body: 'Every calendar has private links you can add to Google Calendar, Apple Calendar or Outlook. You set this up once per calendar under Calendars in Settings, and every member can do it, whatever their role. You only see and revoke your own links. Owners choose what a link shows: "Everything" or "Mine + unassigned". Contributors and viewers always get "Mine + unassigned", which shows all events, plus the tasks assigned to you and tasks nobody is assigned to.',
+          steps: {
+            s1: 'On the calendar page, press "Subscribe to your calendars in Manage calendars". It opens Calendars in Settings.',
+            s2: 'Press "Subscribe" next to the calendar. As an owner, choose what the link shows.',
+            s3: 'Press "Generate new link" and copy it with "Copy". The link is only shown once.',
+            s4: 'Paste the link into your calendar app as a calendar subscription. Press "Revoke" to stop a link from working.',
+          },
         },
       },
     },
@@ -627,7 +637,7 @@ export const help = {
         },
         groupsAndCalendars: {
           title: 'Groups and calendars',
-          body: 'Create a group under "Groups" before you add calendars. Under "Calendars" you add a calendar to a group you own or administer. As the calendar\'s owner you can "Subscribe" from another calendar app, "Move to group", "Change icon" or delete it. See the groups and sharing help for invitations and permissions.',
+          body: 'Create a group under "Groups" before you add calendars. Under "Calendars" you add a calendar to a group you own or administer. Every member can "Subscribe" to a calendar from another calendar app (see the calendar help). As the calendar\'s owner you can also "Move to group", "Change icon" or delete it. See the groups and sharing help for invitations and permissions.',
         },
         aiAssistant: {
           title: 'Use your own AI key',

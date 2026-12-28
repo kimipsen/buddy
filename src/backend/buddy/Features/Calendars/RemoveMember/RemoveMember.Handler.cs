@@ -35,12 +35,21 @@ public static class RemoveMemberHandler
             return new Result<Unit>.Success(Unit.Value);
         }
 
+        var now = time.GetUtcNow();
+        var tokenRevocations = calendar.RevocationsFor(command.MemberId, userId, now).ToList();
+
+        // One append, so the member never keeps a feed token for a moment after losing the role.
         await calendars.AppendAsync(
             command.CalendarId,
-            [new MemberRoleRevoked(command.CalendarId, command.MemberId, userId, time.GetUtcNow())],
+            [new MemberRoleRevoked(command.CalendarId, command.MemberId, userId, now), .. tokenRevocations],
             cancellationToken);
 
         logger.CalendarMemberRemoved(command.MemberId.Value, command.CalendarId.Value, userId.Value);
+
+        if (tokenRevocations.Count > 0)
+        {
+            logger.IcalTokensAutoRevoked(command.CalendarId.Value, command.MemberId.Value, tokenRevocations.Count);
+        }
 
         return new Result<Unit>.Success(Unit.Value);
     }

@@ -66,16 +66,26 @@ export const help = {
           title: 'Tilføj en begivenhed eller opgave',
           body: 'En begivenhed optager tid, fx et tandlægebesøg. En opgave er noget, der skal gøres til et bestemt tidspunkt, og den kan markeres som udført. Du kan tilføje til alle kalendere, du kan redigere.',
           steps: {
-            s1: 'Under "Tilføj en begivenhed eller opgave" vælger du kalenderen og "Begivenhed" eller "Opgave".',
+            s1: 'Tryk "Ny opgave eller begivenhed" i kalenderen. På en telefon er det den runde +-knap over fanebjælken.',
             s2: 'Skriv en titel, og vælg gerne et ikon og en farve.',
             s3: 'Angiv start og slut, eller forfaldsdato og -tid for en opgave, eller slå "Hele dagen" til.',
             s4: 'Brug "Gentag", hvis den kommer igen. Ved en opgave vælger du under "Tildel til", hvem den er til.',
-            s5: 'Tryk "Tilføj til kalender".',
+            s5: 'Tryk "Gem", eller "Gem og tilføj endnu en" for at tilføje flere i træk. "Annuller" går tilbage uden at gemme.',
           },
         },
         changeItems: {
           title: 'Ret, slet eller markér som udført',
           body: 'Hver begivenhed og opgave har "Rediger" og "Slet". Med "Rediger" ændrer du titel, ikon, farve og tidspunkter. "Slet" beder dig bekræfte først. Brug opgavens kontakt til at markere den som udført; for en gentaget opgave gælder det kun den dag. En rutine med trin kan kun slettes, og den viser hvert trin med sin egen kontakt.',
+        },
+        subscribe: {
+          title: 'Abonnér fra en anden kalenderapp',
+          body: 'Hver kalender har private links, du kan føje til Google Kalender, Apple Kalender eller Outlook. Du sætter det op én gang pr. kalender under "Kalendere" i Indstillinger, og alle medlemmer kan gøre det, uanset rolle. Du kan kun se og tilbagekalde dine egne links. Ejere vælger, hvad et link viser: "Alt" eller "Mine + ikke tildelt". Bidragydere og læsere får altid "Mine + ikke tildelt", som viser alle begivenheder samt de opgaver, der er tildelt dig, og opgaver uden tildelt person.',
+          steps: {
+            s1: 'På kalendersiden trykker du på "Abonnér på dine kalendere under Administrer kalendere". Det åbner "Kalendere" i Indstillinger.',
+            s2: 'Tryk på "Abonnement" ud for kalenderen. Som ejer vælger du, hvad linket viser.',
+            s3: 'Tryk på "Generer nyt link", og kopiér det med "Kopiér". Linket vises kun én gang.',
+            s4: 'Indsæt linket i din kalenderapp som et kalenderabonnement. Tryk på "Tilbagekald" for at stoppe et link.',
+          },
         },
       },
     },
@@ -628,7 +638,7 @@ export const help = {
         },
         groupsAndCalendars: {
           title: 'Grupper og kalendere',
-          body: 'Opret en gruppe under "Grupper", før du tilføjer kalendere. Under "Kalendere" tilføjer du en kalender til en gruppe, du ejer eller administrerer. Som kalenderens ejer kan du bruge "Abonnement" til en anden kalenderapp, "Flyt til gruppe", "Skift ikon" eller slette den. Se hjælpen om grupper og deling for invitationer og tilladelser.',
+          body: 'Opret en gruppe under "Grupper", før du tilføjer kalendere. Under "Kalendere" tilføjer du en kalender til en gruppe, du ejer eller administrerer. Alle medlemmer kan bruge "Abonnement" til en anden kalenderapp (se hjælpen om kalendere). Som kalenderens ejer kan du desuden bruge "Flyt til gruppe", "Skift ikon" eller slette den. Se hjælpen om grupper og deling for invitationer og tilladelser.',
         },
         aiAssistant: {
           title: 'Brug din egen AI-nøgle',

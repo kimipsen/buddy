@@ -136,6 +136,7 @@ export class MealplanAiAssistant {
   protected readonly servedWithin = signal<AiServedWindow>(this.lastFilter.servedWithin);
   protected readonly servedWithinOptions = computed(
     (): SegmentedControlOption<AiServedWindow>[] => {
+      // Stryker disable next-line CallExpression: translate() reads the dictionary computed, which already tracks the language
       this.translation.language();
       return [
         {
@@ -199,6 +200,7 @@ export class MealplanAiAssistant {
         });
         writeLastMealFilter({ ratedOnly: this.ratedOnly(), servedWithin: this.servedWithin() });
         this.setSession(session);
+        // Stryker disable next-line CallExpression: startSession only runs while lastOutcome() is null, because the start form sits in the final @else and startNewSession clears it first
         this.lastOutcome.set(null);
       },
       (error) =>
@@ -280,8 +282,10 @@ export class MealplanAiAssistant {
   }
 
   protected startNewSession(): void {
+    // Stryker disable next-line CallExpression: startNewSession is only wired to the outcome view, which renders only while session is already null
     this.setSession(null);
     this.lastOutcome.set(null);
+    // Stryker disable next-line CallExpression: the outcome view only exists after a successful start, which leaves starting idle, so reset() changes nothing
     this.starting.reset();
   }
 

@@ -26,6 +26,7 @@ namespace Internal.Generated.WolverineHandlers
 
         public override async System.Threading.Tasks.Task HandleAsync(Wolverine.Runtime.MessageContext context, System.Threading.CancellationToken cancellation)
         {
+            var createIcalTokenValidator = new buddy.Features.Calendars.CreateIcalTokenValidator();
             // The actual message body
             var createIcalToken = (buddy.Features.Calendars.CreateIcalToken)context.Envelope.Message;
 
@@ -36,7 +37,7 @@ namespace Internal.Generated.WolverineHandlers
                 Wolverine.Runtime.WolverineTracing.MessageActivity(context.Envelope)?.SetTag("handler.type", "buddy.Features.Calendars.CreateIcalTokenHandler");
                 
                 // The actual message execution
-                var outgoing1 = await buddy.Features.Calendars.CreateIcalTokenHandler.Handle(createIcalToken, _calendarEventStore, _groupEventStore, _loggerForMessage, _timeProvider, cancellation).ConfigureAwait(false);
+                var outgoing1 = await buddy.Features.Calendars.CreateIcalTokenHandler.Handle(createIcalToken, createIcalTokenValidator, _calendarEventStore, _groupEventStore, _loggerForMessage, _timeProvider, cancellation).ConfigureAwait(false);
 
                 
                 // Outgoing, cascaded message

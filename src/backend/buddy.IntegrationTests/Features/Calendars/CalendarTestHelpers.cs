@@ -1,8 +1,15 @@
 using Alba;
 
+using buddy.Common.Security;
+
 using buddy.Features.Calendars;
+using buddy.Features.Users;
 using buddy.IntegrationTests.Features.Groups;
 using buddy.IntegrationTests.Fixtures;
+
+using Marten;
+
+using Microsoft.Extensions.DependencyInjection;
 
 namespace buddy.IntegrationTests.Features.Calendars;
 
@@ -157,15 +164,52 @@ internal static class CalendarTestHelpers
         return expectedStatus == 200 ? response.ReadAsJson<AssignableMemberDto[]>() : [];
     }
 
-    public static async Task<IcalTokenResponseDto> CreateIcalTokenAsync(BuddyApiFixture fixture, string ownerToken, Guid calendarId)
+    public const string EverythingKind = "Everything";
+    public const string MineAndUnassignedKind = "MineAndUnassigned";
+
+    public static async Task<IcalTokenResponseDto> CreateIcalTokenAsync(BuddyApiFixture fixture, string token, Guid calendarId, string kind = EverythingKind)
     {
         var response = await fixture.Host.Scenario(_ =>
         {
-            _.WithRequestHeader("Authorization", $"Bearer {ownerToken}");
-            _.Post.Url($"/calendars/{calendarId}/ical-tokens");
+            _.WithRequestHeader("Authorization", $"Bearer {token}");
+            _.Post.Json(new { Kind = kind }).ToUrl($"/calendars/{calendarId}/ical-tokens");
             _.StatusCodeShouldBeOk();
         });
 
         return response.ReadAsJson<IcalTokenResponseDto>();
+    }
+
+    // Grants memberId an explicit role on the calendar (owner token required).
+    public static async Task SetMemberRoleAsync(BuddyApiFixture fixture, string ownerToken, Guid calendarId, Guid memberId, CalendarRole role)
+    {
+        await fixture.Host.Scenario(_ =>
+        {
+            _.WithRequestHeader("Authorization", $"Bearer {ownerToken}");
+            _.Put.Json(new { Role = role }).ToUrl($"/calendars/{calendarId}/members/{memberId}");
+            _.StatusCodeShouldBe(204);
+        });
+    }
+
+    // A token as stored before IcalTokenIssued had a Kind: appended through the event store, then the
+    // 'Kind' property is stripped from calendars.mt_events (the inline snapshot is left alone).
+    // Returns the secret to put in the feed URL.
+    public static async Task<(Guid TokenId, string Secret)> AppendLegacyIcalTokenIssuedAsync(BuddyApiFixture fixture, Guid calendarId, Guid issuedBy)
+    {
+        var (secret, hash) = ShareSecret.Generate();
+        var id = new CalendarId(calendarId);
+        var tokenId = IcalTokenId.New();
+
+        var calendars = fixture.Host.Services.GetRequiredService<ICalendarEventStore>();
+        await calendars.AppendAsync(
+            id,
+            [new IcalTokenIssued(id, tokenId, hash, new UserId(issuedBy), IcalFeedKind.Everything, DateTimeOffset.UtcNow)],
+            CancellationToken.None);
+
+        var store = fixture.Host.Services.GetRequiredService<ICalendarsStore>();
+        await using var session = store.LightweightSession();
+        session.QueueSqlCommand("update calendars.mt_events set data = data - 'Kind' where data ->> 'TokenId' = ?", tokenId.Value.ToString());
+        await session.SaveChangesAsync();
+
+        return (tokenId.Value, secret);
     }
 }

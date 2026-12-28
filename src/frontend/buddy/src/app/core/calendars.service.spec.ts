@@ -204,7 +204,9 @@ describe('CalendarsService', () => {
 
   describe('listIcalTokens', () => {
     it('GETs the ical-tokens list for the calendar', async () => {
-      const tokens: IcalTokenSummary[] = [{ tokenId: 'token-1', issuedAt: '2026-08-01T00:00:00Z' }];
+      const tokens: IcalTokenSummary[] = [
+        { tokenId: 'token-1', issuedAt: '2026-08-01T00:00:00Z', kind: 'MineAndUnassigned' },
+      ];
 
       const promise = service.listIcalTokens('cal-1');
 
@@ -225,21 +227,31 @@ describe('CalendarsService', () => {
   });
 
   describe('createIcalToken', () => {
-    it('POSTs an empty body and resolves with the issued token', async () => {
+    it('POSTs the requested kind and resolves with the issued token', async () => {
       const issued: IssuedIcalToken = {
         tokenId: 'token-1',
         token: 'plaintext-secret',
         subscriptionPath: '/ical/token-1.ics',
       };
 
-      const promise = service.createIcalToken('cal-1');
+      const promise = service.createIcalToken('cal-1', 'Everything');
 
       const req = httpMock.expectOne(`${apiBaseUrl}/calendars/cal-1/ical-tokens`);
       expect(req.request.method).toBe('POST');
-      expect(req.request.body).toEqual({});
+      expect(req.request.body).toEqual({ kind: 'Everything' });
       req.flush(issued);
 
       await expect(promise).resolves.toEqual(issued);
+    });
+
+    it('sends MineAndUnassigned when asked for it', async () => {
+      const promise = service.createIcalToken('cal-1', 'MineAndUnassigned');
+
+      const req = httpMock.expectOne(`${apiBaseUrl}/calendars/cal-1/ical-tokens`);
+      expect(req.request.body).toEqual({ kind: 'MineAndUnassigned' });
+      req.flush({ tokenId: 't', token: 's', subscriptionPath: '/ical/t.ics' });
+
+      await expect(promise).resolves.toBeTruthy();
     });
   });
 

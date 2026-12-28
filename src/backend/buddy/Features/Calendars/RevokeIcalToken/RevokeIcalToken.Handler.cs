@@ -17,16 +17,18 @@ public static class RevokeIcalTokenHandler
             return new Result<Unit>.NotFound();
         }
 
-        var access = await CalendarAuthorization.CheckOwner(calendar, userId, groups, cancellationToken);
+        var access = await CalendarAuthorization.CheckView(calendar, userId, groups, cancellationToken);
 
         if (access != CalendarAccess.Allowed)
         {
             return access.ToDeniedResult<Unit>();
         }
 
-        if (!calendar.Tokens.ContainsKey(command.TokenId))
+        // One lookup on id AND issuer: an unknown id and someone else's token take the same
+        // branch, so the 404 bodies are identical and ids can't be probed.
+        if (!calendar.Tokens.TryGetValue(command.TokenId, out var token) || token.IssuedBy != userId)
         {
-            return new Result<Unit>.Success(Unit.Value);
+            return new Result<Unit>.NotFound();
         }
 
         await calendars.AppendAsync(

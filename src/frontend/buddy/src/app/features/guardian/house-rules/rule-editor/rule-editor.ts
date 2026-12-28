@@ -53,8 +53,11 @@ export class RuleEditor implements OnInit {
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
   private readonly titleInput = viewChild<ElementRef<HTMLInputElement>>('titleInput');
 
+  // Stryker disable next-line StringLiteral: ngOnInit sets title before the first render, so the initial '' is never observed
   protected readonly title = signal('');
+  // Stryker disable next-line StringLiteral: ngOnInit sets body before the first render, so the initial '' is never observed
   protected readonly body = signal('');
+  // Stryker disable next-line BooleanLiteral: ngOnInit sets minorFix before the first render, so the initial false is never observed
   protected readonly minorFix = signal(false);
   protected readonly maxTitleLength = MAX_TITLE_LENGTH;
   protected readonly maxBodyLength = MAX_BODY_LENGTH;

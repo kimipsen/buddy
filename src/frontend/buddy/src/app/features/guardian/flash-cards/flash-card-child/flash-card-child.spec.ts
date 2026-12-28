@@ -90,6 +90,38 @@ function enabled(el: HTMLElement, setId: string): HTMLElement {
   return el.querySelector<HTMLElement>(`[data-enabled-set="${setId}"]`)!;
 }
 
+interface Internals {
+  addRow(set: FlashCardSet): void;
+  removeRow(set: FlashCardSet, index: number): void;
+  patchRow(
+    set: FlashCardSet,
+    index: number,
+    patch: { cardCount?: string | number | null; stars?: string | number | null },
+  ): void;
+  rows(set: FlashCardSet): { id: string | undefined; cardCount: string; stars: string }[];
+  selectChild(id: string): void;
+}
+
+function internals(fixture: ComponentFixture<FlashCardChild>): Internals {
+  return fixture.componentInstance as unknown as Internals;
+}
+
+function ENABLED(...tiers: [string, number, number][]): ChildFlashCards {
+  return childData({
+    enabledSets: [
+      {
+        setId: 'plus',
+        setName: 'Plus up to 20',
+        tiers: tiers.map(([id, cardCount, stars]) => ({ id, cardCount, stars })),
+      },
+    ],
+  });
+}
+
+function tierRows(card: Element): number {
+  return card.querySelectorAll('[data-tier-row]').length;
+}
+
 describe('FlashCardChild', () => {
   it('loads the chosen child and names them', async () => {
     const { fixture, el, getChildFlashCards } = setup(childData());
@@ -99,6 +131,14 @@ describe('FlashCardChild', () => {
     expect(el.textContent).toContain('Flash cards for Emil');
     expect(el.textContent).toContain('No sets switched on yet.');
     expect(el.textContent).toContain('No games finished yet.');
+  });
+
+  it('names the child that is chosen, not the first one', async () => {
+    const { fixture, el } = setup(childData());
+    fixture.componentRef.setInput('childId', 'c2');
+    await settle(fixture);
+
+    expect(el.textContent).toContain('Flash cards for Ida');
   });
 
   it('says so when there is no child', async () => {
@@ -342,6 +382,183 @@ describe('FlashCardChild', () => {
     ]);
     expect(el.textContent).not.toContain('No games finished yet.');
   });
+
+  it('refuses to save when only the middle game length is out of range', async () => {
+    const enableSet = vi.fn().mockResolvedValue({});
+    const { fixture, el } = setup(ENABLED(['t1', 5, 1], ['t2', 10, 2], ['t3', 15, 3]), {
+      enableSet,
+    });
+    await settle(fixture);
+    const card = enabled(el, 'plus');
+
+    type(card, '[data-tier-row="1"] input[id^="tierCards"]', '2');
+    button(card, 'Save game lengths').click();
+    await settle(fixture);
+
+    expect(enableSet).not.toHaveBeenCalled();
+    expect(card.querySelector('[role="alert"]')?.textContent).toContain('3 to 50 cards');
+  });
+
+  it('adds nothing beyond five game lengths', async () => {
+    const { fixture, el } = setup(childData());
+    await settle(fixture);
+    const card = available(el, 'plus');
+
+    for (let i = 0; i < 4; i++) {
+      internals(fixture).addRow(PLUS);
+    }
+    internals(fixture).addRow(PLUS);
+    await settle(fixture);
+
+    expect(tierRows(card)).toBe(5);
+    expect(internals(fixture).rows(PLUS)).toHaveLength(5);
+  });
+
+  it('adds the fifth game length with the default values', async () => {
+    const { fixture, el } = setup(childData());
+    await settle(fixture);
+    const card = available(el, 'plus');
+
+    for (let i = 0; i < 3; i++) {
+      internals(fixture).addRow(PLUS);
+    }
+    await settle(fixture);
+    expect(tierRows(card)).toBe(4);
+
+    internals(fixture).addRow(PLUS);
+    await settle(fixture);
+
+    expect(tierRows(card)).toBe(5);
+    expect(internals(fixture).rows(PLUS)[4]).toEqual({ id: undefined, cardCount: '5', stars: '1' });
+  });
+
+  it('keeps the only game length when asked to remove it', async () => {
+    const { fixture, el } = setup(childData());
+    await settle(fixture);
+
+    internals(fixture).removeRow(PLUS, 0);
+    await settle(fixture);
+
+    expect(tierRows(available(el, 'plus'))).toBe(1);
+    expect(internals(fixture).rows(PLUS)).toEqual([{ id: undefined, cardCount: '5', stars: '1' }]);
+  });
+
+  it('removes the chosen game length when there are two', async () => {
+    const { fixture, el } = setup(childData());
+    await settle(fixture);
+    const card = available(el, 'plus');
+
+    internals(fixture).addRow(PLUS);
+    await settle(fixture);
+    type(card, '[data-tier-row="1"] input[id^="tierCards"]', '10');
+    type(card, '[data-tier-row="1"] input[id^="tierStars"]', '2');
+    await settle(fixture);
+
+    internals(fixture).removeRow(PLUS, 0);
+    await settle(fixture);
+
+    expect(tierRows(card)).toBe(1);
+    expect(internals(fixture).rows(PLUS)).toEqual([{ id: undefined, cardCount: '10', stars: '2' }]);
+  });
+
+  it('turns a cleared game length field into empty text', async () => {
+    const { fixture } = setup(childData());
+    await settle(fixture);
+
+    internals(fixture).patchRow(PLUS, 0, { cardCount: null });
+    expect(internals(fixture).rows(PLUS)[0]!.cardCount).toBe('');
+    expect(internals(fixture).rows(PLUS)[0]!.stars).toBe('1');
+
+    internals(fixture).patchRow(PLUS, 0, { stars: null });
+    expect(internals(fixture).rows(PLUS)[0]!.stars).toBe('');
+  });
+
+  it('keeps the other field when only one is edited', async () => {
+    const { fixture, el } = setup(childData());
+    await settle(fixture);
+    const card = available(el, 'plus');
+    const field = (name: string) =>
+      card.querySelector<HTMLInputElement>(`input[id^="${name}"]`)!.value;
+
+    type(card, 'input[id^="tierCards"]', '10');
+    await settle(fixture);
+    expect(field('tierCards')).toBe('10');
+    expect(field('tierStars')).toBe('1');
+
+    type(card, 'input[id^="tierStars"]', '3');
+    await settle(fixture);
+    expect(field('tierCards')).toBe('10');
+    expect(field('tierStars')).toBe('3');
+  });
+
+  it('clears the Saved message when a game length is edited', async () => {
+    const enableSet = vi.fn().mockResolvedValue({});
+    const { fixture, el } = setup(ENABLED(['t1', 5, 1]), { enableSet });
+    await settle(fixture);
+    const card = enabled(el, 'plus');
+
+    button(card, 'Save game lengths').click();
+    await settle(fixture);
+    expect(card.textContent).toContain('Saved.');
+
+    type(card, 'input[id^="tierStars"]', '4');
+    await settle(fixture);
+    expect(enabled(el, 'plus').textContent).not.toContain('Saved.');
+  });
+
+  it('clears the Saved message when another child is chosen', async () => {
+    const enableSet = vi.fn().mockResolvedValue({});
+    const { fixture, el } = setup(ENABLED(['t1', 5, 1]), { enableSet });
+    const emitted: string[] = [];
+    fixture.componentInstance.childIdChange.subscribe((id) => emitted.push(id));
+    await settle(fixture);
+
+    button(enabled(el, 'plus'), 'Save game lengths').click();
+    await settle(fixture);
+    expect(el.textContent).toContain('Saved.');
+
+    const select = el.querySelector<HTMLSelectElement>('#flashCardsChildId')!;
+    select.value = 'c2';
+    select.dispatchEvent(new Event('change'));
+    await settle(fixture);
+
+    expect(emitted).toEqual(['c2']);
+    expect(el.textContent).not.toContain('Saved.');
+  });
+
+  it('clears a save error when another child is chosen', async () => {
+    const enableSet = vi.fn().mockRejectedValue(new Error('boom'));
+    const { fixture, el } = setup(childData(), { enableSet });
+    await settle(fixture);
+
+    button(available(el, 'plus'), 'Switch on').click();
+    await settle(fixture);
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain('Could not save');
+
+    const select = el.querySelector<HTMLSelectElement>('#flashCardsChildId')!;
+    select.value = 'c2';
+    select.dispatchEvent(new Event('change'));
+    await settle(fixture);
+
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('clears the Saved message when a set is switched off', async () => {
+    const enableSet = vi.fn().mockResolvedValue({});
+    const disableSet = vi.fn().mockResolvedValue(undefined);
+    const { fixture, el } = setup(ENABLED(['t1', 5, 1]), { enableSet, disableSet });
+    await settle(fixture);
+
+    button(enabled(el, 'plus'), 'Save game lengths').click();
+    await settle(fixture);
+    expect(el.textContent).toContain('Saved.');
+
+    button(enabled(el, 'plus'), 'Switch off').click();
+    await settle(fixture);
+
+    expect(disableSet).toHaveBeenCalledExactlyOnceWith('c1', 'plus');
+    expect(el.textContent).not.toContain('Saved.');
+  });
 });
 
 describe('tiersValid', () => {
@@ -351,6 +568,12 @@ describe('tiersValid', () => {
     expect(tiersValid([row('3', '1')])).toBe(true);
     expect(tiersValid([row('50', '20')])).toBe(true);
     expect(tiersValid(Array.from({ length: 5 }, () => row('5', '1')))).toBe(true);
+  });
+
+  it('rejects a single bad row among valid ones, wherever it is', () => {
+    expect(tiersValid([row('2', '1'), row('5', '1'), row('5', '1')])).toBe(false);
+    expect(tiersValid([row('5', '1'), row('2', '1'), row('5', '1')])).toBe(false);
+    expect(tiersValid([row('5', '1'), row('5', '21')])).toBe(false);
   });
 
   it('rejects the rest', () => {

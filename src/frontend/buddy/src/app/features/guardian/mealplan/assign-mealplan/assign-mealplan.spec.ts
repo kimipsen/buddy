@@ -12,6 +12,7 @@ import {
   MealSlot,
   MealplansService,
 } from '../../../../core/mealplans.service';
+import { TranslationService } from '../../../../core/i18n/translation.service';
 import { MealieService } from '../../../../core/mealie.service';
 import { AssignMealplan } from './assign-mealplan';
 
@@ -30,7 +31,34 @@ describe('AssignMealplan', () => {
     accessTier: 'View',
   };
 
+  const otherFamilyScope: MealplanScope = { kind: 'family', childId: 'child-2' };
+  const otherGroupScope: MealplanScope = {
+    kind: 'group',
+    groupId: 'group-2',
+    groupName: 'Other',
+    accessTier: 'Manage',
+  };
+  // Same underlying id as familyScope, different kind.
+  const groupSameIdScope: MealplanScope = {
+    kind: 'group',
+    groupId: 'child-1',
+    groupName: 'Same id',
+    accessTier: 'Manage',
+  };
+
   const today = todayIsoDate();
+  const updateError = 'Unable to update the meal plan. Please try again.';
+
+  // A promise the test settles by hand, to hold a save in flight while the view changes.
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
 
   // Mirrors the component's own local-timezone day arithmetic (see parseIsoDate/buildDays in
   // assign-mealplan.ts) so tests can compute the exact date a "next/previous week" navigation or
@@ -195,6 +223,7 @@ describe('AssignMealplan', () => {
   // exercise it directly.
   interface AssignMealplanInternals {
     onMealDrop(event: CdkDragDrop<SlotRef>): Promise<void>;
+    onSlotChange(date: string, slot: MealSlot, mealId: string): Promise<void>;
   }
 
   function internals(fixture: ComponentFixture<AssignMealplan>): AssignMealplanInternals {
@@ -313,6 +342,27 @@ describe('AssignMealplan', () => {
       expect(pickerInput(compiled, today, 'Lunch').value).toBe('🌮 Tacos');
     });
 
+    it('does not reassign the slot when Enter is pressed after Escape closed the picker', async () => {
+      const { fixture, mealplans } = await setup({
+        mealplans: {
+          listMealPlan: vi.fn(async () => [
+            entry({ slot: 'Lunch', mealId: 'meal-2', mealName: 'Tacos', icon: '🌮' }),
+          ]),
+        },
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      openPicker(fixture, today, 'Lunch');
+      const input = pickerInput(compiled, today, 'Lunch');
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await settle(fixture);
+
+      expect(mealplans.assignMealToSlot).not.toHaveBeenCalled();
+      expect(pickerInput(compiled, today, 'Lunch').value).toBe('🌮 Tacos');
+    });
+
     it('sends empty notes -- the grid has no control for entering them', async () => {
       const { fixture, mealplans } = await setup();
       await settle(fixture);
@@ -346,6 +396,121 @@ describe('AssignMealplan', () => {
 
       expect(compiled.textContent).toContain('Unable to update the meal plan. Please try again.');
       expect(pickerInput(compiled, today, 'Dinner').value).toBe('');
+    });
+    it.each([
+      { mealId: 'meal-2', action: 'assign' },
+      { mealId: '', action: 'clear' },
+    ])('ignores a $action for a past day', async ({ mealId }) => {
+      const { fixture, mealplans } = await setup();
+      await settle(fixture);
+
+      await internals(fixture).onSlotChange(addDays(today, -1), 'Lunch', mealId);
+
+      expect(mealplans.assignMealToSlot).not.toHaveBeenCalled();
+      expect(mealplans.clearMealSlot).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { mealId: 'meal-2', action: 'assign' },
+      { mealId: '', action: 'clear' },
+    ])('ignores a $action in a read-only scope', async ({ mealId }) => {
+      const { fixture, mealplans } = await setup({ scope: groupViewScope });
+      await settle(fixture);
+
+      await internals(fixture).onSlotChange(today, 'Lunch', mealId);
+
+      expect(mealplans.assignMealToSlot).not.toHaveBeenCalled();
+      expect(mealplans.clearMealSlot).not.toHaveBeenCalled();
+    });
+
+    it('does not show a save result that finishes after the scope was switched', async () => {
+      const save = deferred<MealPlanEntry>();
+      const { fixture, mealplans } = await setup({
+        mealplans: { assignMealToSlot: vi.fn(() => save.promise) },
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      const saving = internals(fixture).onSlotChange(today, 'Dinner', 'meal-2');
+      fixture.componentRef.setInput('scope', otherFamilyScope);
+      await settle(fixture);
+      expect(mealplans.listMealPlan).toHaveBeenLastCalledWith(
+        otherFamilyScope,
+        expect.any(String),
+        expect.any(String),
+      );
+
+      save.resolve(entry({ date: today, slot: 'Dinner', mealId: 'meal-2', mealName: 'Tacos' }));
+      await saving;
+      await settle(fixture);
+
+      expect(pickerInput(compiled, today, 'Dinner').value).toBe('');
+    });
+  });
+
+  describe('while a save is in flight', () => {
+    it('disables only the picker of the slot being saved, until the save finishes', async () => {
+      const save = deferred<MealPlanEntry>();
+      const { fixture } = await setup({
+        mealplans: { assignMealToSlot: vi.fn(() => save.promise) },
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      openPicker(fixture, today, 'Dinner');
+      mealOption(compiled, today, 'Dinner', 'Tacos').click();
+      fixture.detectChanges();
+
+      expect(pickerInput(compiled, today, 'Dinner').disabled).toBe(true);
+      expect(pickerInput(compiled, today, 'Lunch').disabled).toBe(false);
+
+      save.resolve(entry({ date: today, slot: 'Dinner', mealId: 'meal-2', mealName: 'Tacos' }));
+      await settle(fixture);
+
+      expect(pickerInput(compiled, today, 'Dinner').disabled).toBe(false);
+    });
+
+    it.each([
+      { name: 'family to another family', from: familyScope, to: otherFamilyScope },
+      { name: 'group to another group', from: groupManageScope, to: otherGroupScope },
+      { name: 'family to a group with the same id', from: familyScope, to: groupSameIdScope },
+    ])('does not show a save error when switching $name', async ({ from, to }) => {
+      const save = deferred<MealPlanEntry>();
+      const { fixture } = await setup({
+        scope: from,
+        mealplans: { assignMealToSlot: vi.fn(() => save.promise) },
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      openPicker(fixture, today, 'Dinner');
+      mealOption(compiled, today, 'Dinner', 'Tacos').click();
+      fixture.detectChanges();
+
+      fixture.componentRef.setInput('scope', to);
+      await settle(fixture);
+      save.reject(new Error('boom'));
+      await settle(fixture);
+
+      expect(compiled.textContent).not.toContain(updateError);
+    });
+
+    it('clears a save error when the week changes', async () => {
+      const { fixture } = await setup({
+        mealplans: { assignMealToSlot: vi.fn(async () => Promise.reject(new Error('boom'))) },
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      openPicker(fixture, today, 'Dinner');
+      mealOption(compiled, today, 'Dinner', 'Tacos').click();
+      await settle(fixture);
+      expect(compiled.textContent).toContain(updateError);
+
+      findButtonByText(compiled, 'Next week →')!.click();
+      await settle(fixture);
+
+      expect(compiled.textContent).not.toContain(updateError);
     });
   });
 
@@ -460,6 +625,23 @@ describe('AssignMealplan', () => {
       expect(cell(compiled, pastDate, 'Breakfast').querySelector('ul')).toBeFalsy();
       expect(mealplans.assignMealToSlot).not.toHaveBeenCalled();
     });
+
+    it('labels the seven day headers with the short weekday, month and day', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 0, 5, 12));
+      try {
+        const { fixture } = await setup();
+        await settle(fixture);
+        const compiled = fixture.nativeElement as HTMLElement;
+
+        const headers = Array.from(compiled.querySelectorAll('table tbody th'));
+        expect(headers).toHaveLength(7);
+        expect(headers[0].textContent).toContain('Mon, Jan 5');
+        expect(headers[6].textContent).toContain('Sun, Jan 11');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe('scope handling', () => {
@@ -518,6 +700,47 @@ describe('AssignMealplan', () => {
         today,
         addDays(today, 6),
       );
+    });
+
+    it('re-fetches exactly once when the child of a family scope changes', async () => {
+      const { fixture, mealplans } = await setup({ scope: familyScope });
+      await settle(fixture);
+
+      fixture.componentRef.setInput('scope', otherFamilyScope);
+      await settle(fixture);
+
+      expect(mealplans.listMealPlan).toHaveBeenCalledTimes(2);
+      expect(mealplans.listMealPlan).toHaveBeenLastCalledWith(
+        otherFamilyScope,
+        today,
+        addDays(today, 6),
+      );
+    });
+
+    it('re-fetches exactly once when the group of a group scope changes', async () => {
+      const { fixture, mealplans } = await setup({ scope: groupManageScope });
+      await settle(fixture);
+
+      fixture.componentRef.setInput('scope', otherGroupScope);
+      await settle(fixture);
+
+      expect(mealplans.listMealPlan).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not re-fetch when the language changes and only the day labels are redrawn', async () => {
+      const { fixture, mealplans } = await setup();
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+      const labelBefore = compiled.querySelector('tbody th')!.textContent;
+      const planFetches = vi.mocked(mealplans.listMealPlan!).mock.calls.length;
+      const mealFetches = vi.mocked(mealplans.listMeals!).mock.calls.length;
+
+      await TestBed.inject(TranslationService).setLanguage('da');
+      await settle(fixture);
+
+      expect(compiled.querySelector('tbody th')!.textContent).not.toBe(labelBefore);
+      expect(mealplans.listMealPlan).toHaveBeenCalledTimes(planFetches);
+      expect(mealplans.listMeals).toHaveBeenCalledTimes(mealFetches);
     });
   });
 
@@ -599,6 +822,54 @@ describe('AssignMealplan', () => {
       await settle(fixture);
 
       expect(compiled.textContent).toContain('unresolved-child:');
+    });
+
+    it.each([
+      { stars: 0, display: '☆☆☆☆☆' },
+      { stars: 3, display: '★★★☆☆' },
+      { stars: 5, display: '★★★★★' },
+    ])('shows $stars stars as $display', async ({ stars, display }) => {
+      const { fixture } = await setup({
+        mealplans: {
+          listMealPlan: vi.fn(async (_scope, from: string) => [
+            entry({
+              date: from,
+              slot: 'Breakfast',
+              mealId: 'meal-1',
+              allRatings: [
+                { childId: 'child-1', stars, comment: '', ratedAt: '2026-01-01T00:00:00Z' },
+              ],
+            }),
+          ]),
+        },
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      findButtonByText(compiled, '← Previous week')!.click();
+      await settle(fixture);
+
+      const starSpans = Array.from(compiled.querySelectorAll('table li span[aria-hidden="true"]'));
+      expect(starSpans).toHaveLength(1);
+      expect(starSpans[0].textContent).toBe(display);
+      expect(starSpans[0].textContent).toHaveLength(5);
+    });
+
+    it('renders no rating list for a past entry without ratings', async () => {
+      const { fixture } = await setup({
+        mealplans: {
+          listMealPlan: vi.fn(async (_scope, from: string) => [
+            entry({ date: from, slot: 'Breakfast', mealId: 'meal-1', allRatings: [] }),
+          ]),
+        },
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      findButtonByText(compiled, '← Previous week')!.click();
+      await settle(fixture);
+
+      expect(compiled.querySelector('ul.mt-1')).toBeFalsy();
     });
 
     it('does not show ratings for a future day', async () => {
@@ -956,6 +1227,104 @@ describe('AssignMealplan', () => {
       await internals(fixture).onMealDrop(dragEvent(source, target));
 
       expect(mealplans.assignMealToSlot).not.toHaveBeenCalled();
+    });
+
+    it('moves a meal to the same slot on another day', async () => {
+      const source: SlotRef = { date: today, slot: 'Lunch' };
+      const target: SlotRef = { date: addDays(today, 1), slot: 'Lunch' };
+      const { fixture, mealplans } = await setup({
+        mealplans: {
+          listMealPlan: vi.fn(async () => [
+            entry({ date: source.date, slot: source.slot, mealId: 'meal-1' }),
+          ]),
+        },
+      });
+      await settle(fixture);
+
+      // The UI cannot produce a mixed-week drag, so onMealDrop is called directly.
+      await internals(fixture).onMealDrop(dragEvent(source, target));
+
+      expect(mealplans.assignMealToSlot).toHaveBeenCalledExactlyOnceWith(
+        familyScope,
+        target.date,
+        'Lunch',
+        'meal-1',
+        '',
+      );
+      expect(mealplans.clearMealSlot).toHaveBeenCalledExactlyOnceWith(
+        familyScope,
+        source.date,
+        'Lunch',
+      );
+    });
+
+    it('does nothing when a future cell is dropped onto a past day', async () => {
+      const source: SlotRef = { date: today, slot: 'Breakfast' };
+      const target: SlotRef = { date: addDays(today, -1), slot: 'Lunch' };
+      const { fixture, mealplans } = await setup({
+        mealplans: {
+          listMealPlan: vi.fn(async () => [
+            entry({ date: source.date, slot: source.slot, mealId: 'meal-1' }),
+          ]),
+        },
+      });
+      await settle(fixture);
+
+      await internals(fixture).onMealDrop(dragEvent(source, target));
+
+      expect(mealplans.assignMealToSlot).not.toHaveBeenCalled();
+      expect(mealplans.clearMealSlot).not.toHaveBeenCalled();
+    });
+
+    it('shows the translated error when the drop fails to save', async () => {
+      const source: SlotRef = { date: today, slot: 'Breakfast' };
+      const target: SlotRef = { date: addDays(today, 1), slot: 'Lunch' };
+      const { fixture } = await setup({
+        mealplans: {
+          listMealPlan: vi.fn(async () => [
+            entry({ date: source.date, slot: source.slot, mealId: 'meal-1' }),
+          ]),
+          assignMealToSlot: vi.fn(async () => Promise.reject(new Error('boom'))),
+        },
+      });
+      await settle(fixture);
+
+      await internals(fixture).onMealDrop(dragEvent(source, target));
+      await settle(fixture);
+
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+        'Unable to update the meal plan. Please try again.',
+      );
+    });
+  });
+
+  describe('dropping a meal while the save is in flight', () => {
+    it('disables the cell the meal came from until the save finishes', async () => {
+      const source: SlotRef = { date: today, slot: 'Breakfast' };
+      const target: SlotRef = { date: addDays(today, 1), slot: 'Lunch' };
+      const save = deferred<MealPlanEntry>();
+      const { fixture } = await setup({
+        mealplans: {
+          listMealPlan: vi.fn(async () => [
+            entry({ date: source.date, slot: source.slot, mealId: 'meal-1' }),
+          ]),
+          assignMealToSlot: vi.fn(() => save.promise),
+        },
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      const dropped = internals(fixture).onMealDrop(dragEvent(source, target));
+      fixture.detectChanges();
+
+      expect(pickerInput(compiled, source.date, source.slot).disabled).toBe(true);
+      expect(pickerInput(compiled, today, 'Dinner').disabled).toBe(false);
+
+      save.resolve(entry({ date: target.date, slot: target.slot, mealId: 'meal-1' }));
+      await dropped;
+      await settle(fixture);
+
+      expect(pickerInput(compiled, source.date, source.slot).disabled).toBe(false);
     });
   });
 

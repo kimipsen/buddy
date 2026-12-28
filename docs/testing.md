@@ -395,6 +395,12 @@ the line, the mutator, and the original and replacement code.
 --stale` takes that list). Its old line numbers no longer match the source,
   and the change may already have fixed them, so its mutants stay out of the
   score and the checklist until a later night re-runs it.
+- **Untested files.** A file without any results, for example because the
+  progress cache was lost and the run didn't get to it, says nothing about its
+  mutants. `scripts/mutation-batch.sh --untested` lists these files. They still
+  count for the grouping, and an open issue that lists one is neither rewritten
+  nor closed until every file it lists has results again (`mutation-issue.mjs
+--untested` takes that list, with and without `--plan-sync`).
 - **Size.** A body over GitHub's limit drops its trailing findings of the
   largest file and points at `mutation-findings.md`, which holds the complete
   list, in the artifact.

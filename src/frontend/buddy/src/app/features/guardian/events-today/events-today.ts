@@ -84,6 +84,7 @@ export class EventsToday implements OnInit, OnDestroy {
       return { isPast: false, isOngoing: false, progressPercent: 0 };
     }
 
+    // Stryker disable next-line EqualityOperator,ConditionalExpression: only reached when startMs <= nowMs < endMs, so endMs > startMs always holds for parsable dates; for unparsable ones every comparison is false, so ">=" gives the same result
     const progressPercent = endMs > startMs ? ((nowMs - startMs) / (endMs - startMs)) * 100 : 100;
     return { isPast: false, isOngoing: true, progressPercent };
   }

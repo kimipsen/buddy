@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { BabysittersService, ChildBabysitter } from '../../../../core/babysitters.service';
 import { toIsoDate } from '../../../../core/date-utils';
+import { TranslationService } from '../../../../core/i18n/translation.service';
 import {
   ChildSummary,
   GuardianSummary,
@@ -253,6 +254,49 @@ describe('ManagePickups', () => {
     await settle(fixture);
 
     expect(pickups.listSchedule).toHaveBeenLastCalledWith('child-1', weekStart, weekEnd);
+  });
+
+  it('does not refetch the schedule when only the language changes', async () => {
+    const listSchedule = vi.fn(async () => []);
+    const { fixture } = await setup({ pickups: { listSchedule } });
+    await settle(fixture);
+    const header = () =>
+      (fixture.nativeElement as HTMLElement).querySelector('tbody tr th')?.textContent?.trim();
+    const headerBefore = header();
+    const callsBefore = listSchedule.mock.calls.length;
+
+    await TestBed.inject(TranslationService).setLanguage('da');
+    await settle(fixture);
+
+    expect(header()).not.toBe(headerBefore);
+    expect(listSchedule).toHaveBeenCalledTimes(callsBefore);
+  });
+
+  it("drops a failed save's error when the schedule reloads for another week", async () => {
+    const assignPickup = vi.fn(async () => {
+      throw new Error('boom');
+    });
+    const { fixture } = await setup({ pickups: { assignPickup } });
+    await settle(fixture);
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    const cell = cellAt(fixture, 0, 0);
+    cell.querySelector<HTMLButtonElement>('button')!.click();
+    fixture.detectChanges();
+    selectKind(cell, 'Goes alone');
+    fixture.detectChanges();
+    Array.from(cell.querySelectorAll('button'))
+      .find((button) => button.textContent?.trim() === 'Save')!
+      .click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Unable to update this slot.');
+
+    Array.from(compiled.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('Next week'))!
+      .click();
+    await settle(fixture);
+
+    expect(compiled.textContent).not.toContain('Unable to update this slot.');
   });
 
   it("fetches the child's guardians and schedule for a 7-day window starting today", async () => {

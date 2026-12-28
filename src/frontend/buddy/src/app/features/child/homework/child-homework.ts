@@ -100,7 +100,11 @@ export class ChildHomework implements OnInit, OnDestroy {
   // The flash-cards entry card shows only when a guardian switched on a set the child can play; a
   // failed load just leaves the card out.
   private readonly flashCardSets = resource({
-    loader: () => this.flashCards.listMySets().catch(() => []),
+    loader: () =>
+      this.flashCards
+        .listMySets()
+        // Stryker disable next-line ArrowFunction: the failed load leaves no value and the empty fallback leaves none to play, so hasFlashCards is false either way
+        .catch(() => []),
   });
   protected readonly hasFlashCards = computed(
     () =>

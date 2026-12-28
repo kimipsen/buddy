@@ -118,10 +118,12 @@ export class ManageRewards {
   }
 
   protected statusKey(request: RewardRequest): string {
+    // Stryker disable next-line StringLiteral: only history rows call this, and history() never holds a Pending request
     return request.status === 'Pending' ? '' : STATUS_KEYS[request.status];
   }
 
   protected addRow(): void {
+    // Stryker disable next-line StringLiteral: a blank cost and a non-numeric cost are indistinguishable, the number input renders both empty and Number('') = 0 and Number(text) = NaN both fail canSave
     this.rows.update((rows) => [...rows, { id: undefined, name: '', icon: '🎁', cost: '' }]);
     this.saved.set(false);
   }

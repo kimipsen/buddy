@@ -311,6 +311,61 @@ describe('TaskPicker', () => {
 
       expect(onTemplateIdChange).not.toHaveBeenCalled();
     });
+
+    it('has template-1 as the first template, so the closed-list cases are not vacuous', () => {
+      expect(getReady.id).toBe('template-1');
+    });
+
+    it('does nothing on Enter when the picker was never opened', async () => {
+      const { fixture, onTemplateIdChange } = await setup({ templateId: 'template-2' });
+
+      pressKey(fixture, 'Enter');
+
+      expect(onTemplateIdChange).not.toHaveBeenCalled();
+    });
+
+    it('does nothing on Enter after Escape closed a filtered list', async () => {
+      const { fixture, onTemplateIdChange } = await setup({ templateId: 'template-2' });
+      openDropdown(fixture);
+      typeQuery(fixture, 'pizza');
+
+      pressKey(fixture, 'Escape');
+      pressKey(fixture, 'Enter');
+
+      expect(onTemplateIdChange).not.toHaveBeenCalled();
+    });
+
+    it('does nothing on Enter after Escape is pressed on a picker that is already closed', async () => {
+      const { fixture, compiled, onTemplateIdChange } = await setup({ templateId: 'template-2' });
+
+      typeQuery(fixture, 'chores'); // dispatches only `input`, so the dropdown stays closed
+      expect(compiled.querySelector('ul')).toBeFalsy();
+      pressKey(fixture, 'Escape');
+      pressKey(fixture, 'Enter');
+
+      expect(onTemplateIdChange).not.toHaveBeenCalled();
+    });
+
+    it('does nothing on Enter after a selection closed the list', async () => {
+      const { fixture, compiled, onTemplateIdChange } = await setup({ templateId: '' });
+      openDropdown(fixture);
+      findTemplateOption(compiled, 'Bedtime routine').click();
+      fixture.detectChanges();
+
+      pressKey(fixture, 'Enter');
+
+      expect(onTemplateIdChange).toHaveBeenCalledTimes(1);
+      expect(onTemplateIdChange).toHaveBeenCalledWith('template-2');
+    });
+
+    it('keeps the shown value unchanged on Enter on a closed picker', async () => {
+      const { fixture, compiled, onTemplateIdChange } = await setup({ templateId: 'template-2' });
+
+      pressKey(fixture, 'Enter');
+
+      expect(textInput(compiled).value).toBe('🌙 Bedtime routine');
+      expect(onTemplateIdChange).not.toHaveBeenCalled();
+    });
   });
 
   describe('Escape from inside the list', () => {

@@ -94,6 +94,7 @@ export class GuardianOnboarding implements OnInit {
   protected readonly stepLabels = STEP_LABELS;
   protected readonly stepTitles = STEP_TITLES;
 
+  // Stryker disable next-line BooleanLiteral: ngOnInit() calls load(), which sets loading to true before the first render, so the initial value is never rendered
   protected readonly loading = signal(true);
   protected readonly loadError = signal<string | null>(null);
   protected readonly progress = signal<OnboardingProgress | null>(null);
@@ -155,6 +156,7 @@ export class GuardianOnboarding implements OnInit {
     const progress = this.progress();
 
     if (progress === null) {
+      // Stryker disable next-line BooleanLiteral: finish() returns earlier when progress is null and the step (changed) handlers ignore this result, and progress is never reset to null
       return false;
     }
 

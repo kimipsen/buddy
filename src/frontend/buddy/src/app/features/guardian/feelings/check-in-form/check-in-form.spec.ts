@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
+import { FEELING_WORDS, MAX_TAGS } from '../../../../core/feelings';
 import { FeelingCheckIn, FeelingsService } from '../../../../core/feelings.service';
 import { FeelingsCheckInForm } from './check-in-form';
 
@@ -18,6 +19,41 @@ function button(el: HTMLElement, text: string): HTMLButtonElement {
   ) as HTMLButtonElement;
 }
 
+function savedShown(el: HTMLElement): boolean {
+  return el.querySelector('[role="status"]') !== null;
+}
+
+function pressed(el: HTMLElement, label: string): boolean {
+  return button(el, label).getAttribute('aria-pressed') === 'true';
+}
+
+async function pickZone(
+  fixture: ComponentFixture<unknown>,
+  el: HTMLElement,
+  zone: string,
+): Promise<void> {
+  (el.querySelector(`button[data-zone="${zone}"]`) as HTMLButtonElement).click();
+  await settle(fixture);
+}
+
+// Logs a Blue observation and leaves the "Saved." notice showing.
+async function saveOne(fixture: ComponentFixture<unknown>, el: HTMLElement): Promise<void> {
+  await pickZone(fixture, el, 'Blue');
+  button(el, 'Save').click();
+  await settle(fixture);
+}
+
+async function setNote(
+  fixture: ComponentFixture<unknown>,
+  el: HTMLElement,
+  text: string,
+): Promise<void> {
+  const textarea = el.querySelector('textarea') as HTMLTextAreaElement;
+  textarea.value = text;
+  textarea.dispatchEvent(new Event('input'));
+  await settle(fixture);
+}
+
 const observation: FeelingCheckIn = {
   id: 'c1',
   zone: 'Red',
@@ -31,7 +67,10 @@ const observation: FeelingCheckIn = {
 };
 
 describe('FeelingsCheckInForm', () => {
-  async function setup(editing: FeelingCheckIn | null = null) {
+  async function setup(
+    editing: FeelingCheckIn | null = null,
+    { render = true }: { render?: boolean } = {},
+  ) {
     const feelings = {
       logCheckIn: vi.fn(async () => observation),
       editCheckIn: vi.fn(async () => observation),
@@ -46,7 +85,9 @@ describe('FeelingsCheckInForm', () => {
     fixture.componentRef.setInput('childId', 'child-1');
     fixture.componentRef.setInput('defaultDate', '2026-10-12');
     fixture.componentRef.setInput('editing', editing);
-    await settle(fixture);
+    if (render) {
+      await settle(fixture);
+    }
     return { fixture, feelings, el: fixture.nativeElement as HTMLElement };
   }
 
@@ -131,5 +172,247 @@ describe('FeelingsCheckInForm', () => {
     await settle(fixture);
 
     expect(el.textContent).toContain('Unable to save the check-in.');
+  });
+
+  it('deselects a tag by clicking it again', async () => {
+    const { fixture, feelings, el } = await setup();
+
+    await pickZone(fixture, el, 'Yellow');
+    button(el, 'Worried').click();
+    button(el, 'Frustrated').click();
+    await settle(fixture);
+    button(el, 'Worried').click();
+    await settle(fixture);
+
+    expect(pressed(el, 'Worried')).toBe(false);
+    expect(pressed(el, 'Frustrated')).toBe(true);
+    button(el, 'Save').click();
+    await settle(fixture);
+    expect(feelings.logCheckIn).toHaveBeenCalledWith(
+      'child-1',
+      { zone: 'Yellow', tags: ['Frustrated'], note: '' },
+      null,
+      null,
+    );
+  });
+
+  it('never keeps more than the maximum number of tags', async () => {
+    const { fixture, feelings, el } = await setup();
+    const words = FEELING_WORDS.Yellow;
+    const kept = words.slice(0, MAX_TAGS);
+    const extra = words[MAX_TAGS];
+
+    await pickZone(fixture, el, 'Yellow');
+    for (const word of kept) {
+      button(el, word).click();
+    }
+    await settle(fixture);
+    // The chip is disabled once full, so the over-limit toggle goes straight to the handler.
+    fixture.componentInstance['toggleTag'](extra);
+    await settle(fixture);
+
+    const tags = fixture.componentInstance['tags']();
+    expect(tags).toHaveLength(MAX_TAGS);
+    expect(tags).not.toContain(extra);
+    button(el, 'Save').click();
+    await settle(fixture);
+    expect(feelings.logCheckIn).toHaveBeenCalledWith(
+      'child-1',
+      { zone: 'Yellow', tags: [...kept], note: '' },
+      null,
+      null,
+    );
+  });
+
+  it('takes the selected day when Earlier is chosen with an empty date', async () => {
+    const { fixture, el } = await setup();
+
+    button(el, 'Earlier').click();
+    await settle(fixture);
+
+    expect(fixture.componentInstance['date']()).toBe('2026-10-12');
+  });
+
+  it('keeps a date that is already set when Earlier is chosen', async () => {
+    const { fixture, feelings, el } = await setup();
+
+    await pickZone(fixture, el, 'Blue');
+    fixture.componentInstance['date'].set('2026-10-10');
+    button(el, 'Earlier').click();
+    await settle(fixture);
+    fixture.componentInstance['time'].set('09:00');
+    await settle(fixture);
+    button(el, 'Save').click();
+    await settle(fixture);
+
+    expect(feelings.logCheckIn).toHaveBeenCalledWith(
+      'child-1',
+      { zone: 'Blue', tags: [], note: '' },
+      '2026-10-10',
+      '09:00',
+    );
+  });
+
+  it('leaves an empty date alone when Now is chosen', async () => {
+    const { fixture, el } = await setup();
+
+    button(el, 'Now').click();
+    await settle(fixture);
+
+    expect(fixture.componentInstance['date']()).toBe('');
+  });
+
+  it('needs both a date and a time for an earlier moment', async () => {
+    const { fixture, el } = await setup();
+
+    await pickZone(fixture, el, 'Blue');
+    button(el, 'Earlier').click();
+    await settle(fixture);
+    fixture.componentInstance['time'].set('15:10');
+    fixture.componentInstance['date'].set('');
+    await settle(fixture);
+    expect(button(el, 'Save').disabled).toBe(true);
+
+    fixture.componentInstance['date'].set('2026-10-12');
+    await settle(fixture);
+    expect(button(el, 'Save').disabled).toBe(false);
+
+    fixture.componentInstance['time'].set('');
+    await settle(fixture);
+    expect(button(el, 'Save').disabled).toBe(true);
+  });
+
+  it('trims the note before saving', async () => {
+    const { fixture, feelings, el } = await setup();
+
+    await pickZone(fixture, el, 'Blue');
+    await setNote(fixture, el, '  At pickup  ');
+    button(el, 'Save').click();
+    await settle(fixture);
+
+    expect(feelings.logCheckIn).toHaveBeenCalledWith(
+      'child-1',
+      { zone: 'Blue', tags: [], note: 'At pickup' },
+      null,
+      null,
+    );
+  });
+
+  it('shows no "Saved." notice on a fresh form', async () => {
+    const { el } = await setup();
+
+    expect(savedShown(el)).toBe(false);
+  });
+
+  it('clears the "Saved." notice when a zone is picked', async () => {
+    const { fixture, el } = await setup();
+
+    await saveOne(fixture, el);
+    expect(savedShown(el)).toBe(true);
+    await pickZone(fixture, el, 'Yellow');
+
+    expect(savedShown(el)).toBe(false);
+  });
+
+  it('clears the "Saved." notice when an edit starts', async () => {
+    const { fixture, el } = await setup();
+
+    await saveOne(fixture, el);
+    expect(savedShown(el)).toBe(true);
+    fixture.componentRef.setInput('editing', observation);
+    await settle(fixture);
+
+    expect(savedShown(el)).toBe(false);
+    expect(el.querySelector('button[data-zone="Red"]')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('keeps the "Saved." notice when the edit ends', async () => {
+    const { fixture, el } = await setup(observation);
+
+    button(el, 'Save').click();
+    await settle(fixture);
+    expect(savedShown(el)).toBe(true);
+    fixture.componentRef.setInput('editing', null);
+    await settle(fixture);
+
+    expect(savedShown(el)).toBe(true);
+  });
+
+  it('empties the form after a save', async () => {
+    const { fixture, el } = await setup();
+
+    await pickZone(fixture, el, 'Blue');
+    button(el, 'Tired').click();
+    await setNote(fixture, el, 'x');
+    button(el, 'Save').click();
+    await settle(fixture);
+
+    expect(fixture.componentInstance['zone']()).toBeNull();
+    expect(fixture.componentInstance['tags']()).toEqual([]);
+    expect((el.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
+    expect(el.querySelector('button[data-zone][aria-pressed="true"]')).toBeNull();
+  });
+
+  it('pre-selects the tags of the observation being edited', async () => {
+    const { el } = await setup(observation);
+
+    expect(pressed(el, 'Angry')).toBe(true);
+    expect((el.querySelector('textarea') as HTMLTextAreaElement).value).toBe('At pickup');
+    expect(button(el, 'Now')).toBeUndefined();
+    expect(button(el, 'Earlier')).toBeUndefined();
+  });
+
+  it('clears the form and tells the page when an edit is cancelled', async () => {
+    const { fixture, el } = await setup(observation);
+    let cancelled = 0;
+    fixture.componentInstance.cancelled.subscribe(() => cancelled++);
+
+    button(el, 'Cancel').click();
+    await settle(fixture);
+
+    expect(cancelled).toBe(1);
+    expect(fixture.componentInstance['zone']()).toBeNull();
+    expect(fixture.componentInstance['tags']()).toEqual([]);
+    expect((el.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('hides the "Saved." notice when an edit is cancelled', async () => {
+    const { fixture, el } = await setup(observation);
+
+    button(el, 'Save').click();
+    await settle(fixture);
+    expect(savedShown(el)).toBe(true);
+    button(el, 'Cancel').click();
+    await settle(fixture);
+
+    expect(savedShown(el)).toBe(false);
+  });
+
+  it('clears a save error when an edit is cancelled', async () => {
+    const { fixture, feelings, el } = await setup(observation);
+    feelings.editCheckIn.mockRejectedValueOnce(new Error('400'));
+
+    button(el, 'Save').click();
+    await settle(fixture);
+    expect(el.textContent).toContain('Unable to save the check-in.');
+    button(el, 'Cancel').click();
+    await settle(fixture);
+
+    expect(el.textContent).not.toContain('Unable to save the check-in.');
+  });
+
+  it('offers Now next to Earlier', async () => {
+    const { el } = await setup();
+
+    expect(button(el, 'Now')).toBeDefined();
+    expect(button(el, 'Earlier')).toBeDefined();
+  });
+
+  it('starts with empty fields before the first render', async () => {
+    const { fixture } = await setup(null, { render: false });
+
+    expect(fixture.componentInstance['note']()).toBe('');
+    expect(fixture.componentInstance['date']()).toBe('');
+    expect(fixture.componentInstance['time']()).toBe('');
   });
 });

@@ -82,7 +82,12 @@ export class DosesToday {
     const children = await this.guardians.listMyChildren();
 
     if (children.length === 0) {
-      return { hasChildren: false, multipleChildren: false, doses: [] };
+      return {
+        hasChildren: false,
+        // Stryker disable next-line BooleanLiteral: multipleChildren is only read in the template's @else branch, which is unreachable when hasChildren is false
+        multipleChildren: false,
+        doses: [],
+      };
     }
 
     const today = todayIsoDate();

@@ -208,6 +208,7 @@ export class PrintTemplateEditor {
   protected readonly weekdays = WEEKDAYS_MONDAY_FIRST;
   protected readonly usesCalendars = usesCalendars;
 
+  // Stryker disable next-line StringLiteral: the route is :templateId, so the '' fallback never runs in the app
   private readonly templateId = this.route.snapshot.paramMap.get('templateId') ?? '';
   private nextKey = 0;
 
@@ -220,8 +221,10 @@ export class PrintTemplateEditor {
   // Shared by Save and Delete: either one disables both, and their errors show in one place.
   protected readonly saving = createAction();
   protected readonly confirmingDelete = signal(false);
+  // Stryker disable next-line BooleanLiteral: true still gives savedStatus() false, because JSON.stringify(draftTemplate()) is never '' (the savedDraft start value)
   private readonly justSaved = signal(false);
   // The draft as last saved -- "Template saved." only shows while the draft still matches it.
+  // Stryker disable next-line StringLiteral: justSaved is false until a save, and a save sets savedDraft first, so the start value is never compared
   private readonly savedDraft = signal('');
   protected readonly savedStatus = computed(
     () => this.justSaved() && JSON.stringify(this.draftTemplate()) === this.savedDraft(),
@@ -240,17 +243,20 @@ export class PrintTemplateEditor {
     this.editor.hasValue() ? this.editor.value().groups : [],
   );
   protected readonly babysitters = computed(() =>
+    // Stryker disable next-line ArrayDeclaration: the fallback only runs while the resource has no value, when the babysitter colors card (inside the loaded branch) is not rendered
     this.editor.hasValue() ? this.editor.value().babysitters : [],
   );
   protected readonly workLocations = computed((): ReadonlyMap<string, WorkLocation[]> =>
     this.editor.hasValue() ? this.editor.value().workLocations : new Map<string, WorkLocation[]>(),
   );
 
+  // Stryker disable next-line StringLiteral: the '' fallback only runs while template() is undefined, when draftTemplate() is null and the name input is not rendered
   protected readonly name = linkedSignal(() => this.template()?.name ?? '');
   protected readonly paperSize = linkedSignal((): PaperSize => this.template()?.paperSize ?? 'A4');
   protected readonly startWeekday = linkedSignal(
     (): Weekday => this.template()?.defaultStartWeekday ?? 'Monday',
   );
+  // Stryker disable next-line BooleanLiteral: the fallback only runs while template() is undefined, and a loaded template always carries a boolean
   protected readonly showWeekNumber = linkedSignal(() => this.template()?.showWeekNumber ?? true);
   protected readonly rows = linkedSignal(() =>
     (this.template()?.rows ?? []).map((row) => this.draft(row)),
@@ -272,6 +278,7 @@ export class PrintTemplateEditor {
   private readonly previewSources = signal<WeekPlanSources>(EMPTY_SOURCES);
 
   protected readonly paperOptions = computed((): SegmentedControlOption<PaperSize>[] => {
+    // Stryker disable next-line CallExpression: a redundant dependency: translate() reads the dictionary, which reads the language state, and the A4/A3 labels are the same in English and Danish
     this.translation.language();
     return [
       { value: 'A4', label: this.translation.translate('print.editor.paperA4') },
@@ -384,7 +391,8 @@ export class PrintTemplateEditor {
           this.previewStart(),
           template.rows.map((r) => [r.kind, r.childId, r.mealGroupId, r.guardianId, r.calendarIds]),
         ])
-      : '';
+      : // Stryker disable next-line StringLiteral: a truthy key with a null template only schedules a timer whose loadPreview returns at once, and the real key replaces that timer after the load
+        '';
   });
 
   private previewTimer: ReturnType<typeof setTimeout> | null = null;
@@ -417,6 +425,7 @@ export class PrintTemplateEditor {
 
     effect(() => {
       const key = this.previewSourceKey();
+      // Stryker disable next-line ConditionalExpression,BlockStatement: falling through only schedules the same no-op timer as the '' fallback of previewSourceKey (loadPreview returns at once without a template)
       if (!key) {
         return;
       }
@@ -427,6 +436,7 @@ export class PrintTemplateEditor {
   protected rowIsStale(row: PrintTemplateRow): boolean {
     const location = row.workLocationId
       ? this.workLocations()
+          // Stryker disable next-line StringLiteral: a Map.get key: workLocations has no '' key and no 'Stryker was here!' key, so both look-ups give undefined
           .get(row.guardianId ?? '')
           ?.find((l) => l.id === row.workLocationId)
       : undefined;
@@ -457,6 +467,7 @@ export class PrintTemplateEditor {
   }
 
   protected locationsFor(row: PrintTemplateRow): WorkLocation[] {
+    // Stryker disable next-line StringLiteral: a Map.get key: workLocations has no '' key and no 'Stryker was here!' key, so both look-ups give undefined
     const all = this.workLocations().get(row.guardianId ?? '') ?? [];
     return all.filter((l) => !l.isArchived || l.id === row.workLocationId);
   }
@@ -478,6 +489,7 @@ export class PrintTemplateEditor {
   }
 
   protected hasCalendar(row: PrintTemplateRow, calendarId: string): boolean {
+    // Stryker disable next-line ArrayDeclaration: the fallback only differs for a calendar whose id is exactly 'Stryker was here'
     return (row.calendarIds ?? []).includes(calendarId);
   }
 
@@ -489,7 +501,8 @@ export class PrintTemplateEditor {
   ): void {
     const current = row.calendarIds ?? [];
     const next = checked
-      ? [...current.filter((id) => id !== calendarId), calendarId]
+      ? // Stryker disable next-line ConditionalExpression,MethodExpression: the filter is a defensive dedupe: a toggle only emits true when the calendar is unticked, so calendarId is never already in current
+        [...current.filter((id) => id !== calendarId), calendarId]
       : current.filter((id) => id !== calendarId);
     this.update(key, { calendarIds: next });
   }
@@ -640,6 +653,7 @@ export class PrintTemplateEditor {
   }
 
   private draft(row: PrintTemplateRow): DraftRow {
+    // Stryker disable next-line UpdateOperator: row keys only need to be unique, and nextKey-- is just as unique
     return { key: this.nextKey++, row };
   }
 
@@ -656,6 +670,7 @@ export class PrintTemplateEditor {
       return;
     }
 
+    // Stryker disable next-line UpdateOperator: the counter is only compared for identity, and --latestPreview stays strictly monotonic
     const load = ++this.latestPreview;
     const sources = await this.loader.load(template, this.previewStart());
     if (load === this.latestPreview) {
@@ -684,6 +699,7 @@ export class PrintTemplateEditor {
       id: me.id,
       name: me.name,
       callingName: me.callingName,
+      // Stryker disable next-line StringLiteral: nothing in the editor or its template reads guardianLinkId of the guardian themself
       guardianLinkId: '',
       kind: 'Parent',
     };

@@ -1,5 +1,5 @@
 import { SEEDED_USERS, expect, test } from './support/auth-fixture';
-import { createCalendar, createGroup, uniqueName } from './support/guardian-data';
+import { addCalendarItem, createCalendar, createGroup, uniqueName } from './support/guardian-data';
 
 test('guardian creates, edits, and deletes a calendar event', async ({ page, loginAs }) => {
   await loginAs(SEEDED_USERS.carol);
@@ -10,19 +10,16 @@ test('guardian creates, edits, and deletes a calendar event', async ({ page, log
   const originalTitle = uniqueName('E2E Event');
   const editedTitle = uniqueName('E2E Event Edited');
 
-  await page.goto('/guardian/calendar');
-  await expect(page.getByRole('heading', { name: 'This week' })).toBeVisible();
-
-  const calendarSelect = page.locator('#itemCalendar');
-  await expect(calendarSelect).toContainText(calendarName);
-  await calendarSelect.selectOption({ label: calendarName });
-
-  await page.getByRole('radio', { name: 'Event', exact: true }).click();
-  await page.getByLabel('Title').fill(originalTitle);
-  await page.getByRole('radio', { name: '#10b981' }).click();
-  await page.getByLabel('Start time').fill('09:30');
-  await page.getByLabel('End time').fill('10:30');
-  await page.getByRole('button', { name: 'Add to calendar' }).click();
+  await addCalendarItem(page, {
+    calendarName,
+    kind: 'Event',
+    title: originalTitle,
+    fillExtra: async (p) => {
+      await p.getByRole('radio', { name: '#10b981' }).click();
+      await p.getByLabel('Start time').fill('09:30');
+      await p.getByLabel('End time').fill('10:30');
+    },
+  });
 
   await expect(page.getByText(originalTitle, { exact: true })).toBeVisible();
 

@@ -33,6 +33,7 @@ export class SuggestionPanel {
   );
 
   protected readonly approvingId = signal<string | null>(null);
+  // Stryker disable next-line StringLiteral: overwritten by startApprove before any read
   protected readonly approveTitle = signal('');
   protected readonly approveWeekdays = signal<DayOfWeek[]>([]);
   protected readonly resolving = createAction<string>();

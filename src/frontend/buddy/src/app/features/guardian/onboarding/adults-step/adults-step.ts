@@ -132,6 +132,7 @@ export class AdultsStep {
         status: 'pending' as const,
       })),
       {
+        // Stryker disable next-line StringLiteral: the key only tells the requests apart, and "" is just as unique as 'group'
         key: 'group',
         childId: null,
         label: this.i18n.translate('onboarding.adults.requestGroup'),
@@ -185,6 +186,7 @@ export class AdultsStep {
       // Ready for the next adult; the sent list stays visible until then.
       this.email.set('');
       this.role.set(null);
+      // Stryker disable next-line CallExpression: equivalent mutant, submit() overwrites batch before the next run and retry is hidden once nothing failed
       this.batch.set(null);
     }
 

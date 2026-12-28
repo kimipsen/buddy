@@ -204,6 +204,7 @@ export function exampleRows(input: ExampleInputs): PrintTemplateRow[] {
 
   // A big family can overflow the backend's 12-row limit: drop the rows past it but keep the
   // trailing notes row. Labels built from long names are cut to the backend's label limit.
+  // Stryker disable next-line EqualityOperator: at exactly 12 rows the capped branch returns those same 12 rows in order, so > and >= can't be told apart
   const capped = rows.length > 12 ? [...rows.slice(0, 11), ...rows.slice(-1)] : rows;
   return capped.map((row) => ({ ...row, label: row.label.slice(0, MAX_LABEL_LENGTH) }));
 }

@@ -33,6 +33,13 @@ function entry(overrides: Partial<SleepEntry> = {}): SleepEntry {
 }
 
 describe('SleepEntryForm', () => {
+  const twoWakeUps = entry({
+    nightWakeUps: [
+      { startTime: '03:30', durationMinutes: 30 },
+      { startTime: '05:00', durationMinutes: 10 },
+    ],
+  });
+
   async function setup(
     options: { entry?: SleepEntry | null; service?: Partial<SleepDiaryService> } = {},
   ) {
@@ -71,6 +78,10 @@ describe('SleepEntryForm', () => {
       throw new Error(`No input labelled ${label}`);
     }
     return input;
+  }
+
+  function allByLabel(compiled: HTMLElement, label: string): HTMLInputElement[] {
+    return Array.from(compiled.querySelectorAll<HTMLInputElement>(`[aria-label="${label}"]`));
   }
 
   function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
@@ -236,5 +247,180 @@ describe('SleepEntryForm', () => {
     type(byLabel(compiled, 'Night of'), '2026-02-20');
 
     expect(dateChange).toHaveBeenCalledWith('2026-02-20');
+  });
+
+  it('adds a nap row with its own labels', async () => {
+    const { fixture, compiled } = await setup();
+
+    expect(button(compiled, '+ Add nap')).toBeDefined();
+    button(compiled, '+ Add nap')!.click();
+    await settle(fixture);
+
+    expect(byLabel(compiled, 'Nap started at')).toBeDefined();
+    expect(byLabel(compiled, 'Minutes').value).toBe('15');
+  });
+
+  it('shows no saved status or suggestion hint on a blank night', async () => {
+    const { compiled } = await setup();
+
+    expect(compiled.textContent).not.toContain('Suggested from the times above.');
+    expect(compiled.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('offers the suggestion only after a total is typed that differs', async () => {
+    const { fixture, compiled } = await setup();
+
+    type(byLabel(compiled, 'Falls asleep'), '21:00');
+    type(byLabel(compiled, 'Wakes up in the morning'), '07:00');
+    await settle(fixture);
+    expect(compiled.textContent).not.toContain('Use suggestion');
+
+    type(byLabel(compiled, 'Hours slept'), '10');
+    await settle(fixture);
+    expect(byLabel(compiled, 'Hours slept').value).toBe('10');
+    expect(byLabel(compiled, 'Minutes slept').value).toBe('0');
+    expect(compiled.textContent).not.toContain('Use suggestion');
+
+    type(byLabel(compiled, 'Hours slept'), '8');
+    await settle(fixture);
+    expect(button(compiled, 'Use suggestion (10 h 0 min)')).toBeDefined();
+  });
+
+  it('does not offer a suggestion when the times give none', async () => {
+    const { fixture, compiled } = await setup();
+
+    type(byLabel(compiled, 'Minutes slept'), '30');
+    await settle(fixture);
+
+    expect(compiled.textContent).not.toContain('Use suggestion');
+  });
+
+  it('hides Saved. once the date changes', async () => {
+    const { fixture, compiled } = await setup();
+
+    button(compiled, 'Save night')!.click();
+    await settle(fixture);
+    expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
+
+    fixture.componentRef.setInput('date', '2026-03-03');
+    await settle(fixture);
+
+    expect(compiled.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('hides Saved. once the child changes', async () => {
+    const { fixture, compiled } = await setup();
+
+    button(compiled, 'Save night')!.click();
+    await settle(fixture);
+    expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
+
+    fixture.componentRef.setInput('childId', 'child-2');
+    await settle(fixture);
+
+    expect(compiled.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('starts a new wake-up at 15 minutes with no start time', async () => {
+    const { fixture, compiled, service } = await setup();
+
+    button(compiled, '+ Add wake-up')!.click();
+    await settle(fixture);
+    expect(byLabel(compiled, 'Minutes').value).toBe('15');
+
+    button(compiled, 'Save night')!.click();
+    await settle(fixture);
+
+    expect(vi.mocked(service.logEntry!).mock.calls[0][2].nightWakeUps).toEqual([]);
+  });
+
+  it('removes only the chosen wake-up', async () => {
+    const { fixture, compiled, service } = await setup({ entry: twoWakeUps });
+    expect(allByLabel(compiled, 'Woke up at')).toHaveLength(2);
+
+    button(compiled, 'Remove')!.click();
+    await settle(fixture);
+    expect(allByLabel(compiled, 'Woke up at')).toHaveLength(1);
+
+    button(compiled, 'Save night')!.click();
+    await settle(fixture);
+    expect(vi.mocked(service.logEntry!).mock.calls[0][2].nightWakeUps).toEqual([
+      { startTime: '05:00', durationMinutes: 10 },
+    ]);
+  });
+
+  it('edits one wake-up without touching the others', async () => {
+    const { fixture, compiled, service } = await setup({ entry: twoWakeUps });
+
+    type(allByLabel(compiled, 'Minutes')[1], '45');
+    await settle(fixture);
+    button(compiled, 'Save night')!.click();
+    await settle(fixture);
+
+    expect(vi.mocked(service.logEntry!).mock.calls[0][2].nightWakeUps).toEqual([
+      { startTime: '03:30', durationMinutes: 30 },
+      { startTime: '05:00', durationMinutes: 45 },
+    ]);
+  });
+
+  it('keeps minutes up to 59 and combines hours and minutes', async () => {
+    const { fixture, compiled, service } = await setup();
+
+    type(byLabel(compiled, 'Minutes slept'), '30');
+    await settle(fixture);
+    expect(byLabel(compiled, 'Minutes slept').value).toBe('30');
+
+    type(byLabel(compiled, 'Hours slept'), '8');
+    await settle(fixture);
+    type(byLabel(compiled, 'Minutes slept'), '15');
+    await settle(fixture);
+    button(compiled, 'Save night')!.click();
+    await settle(fixture);
+
+    expect(vi.mocked(service.logEntry!).mock.calls[0][2].totalSleepMinutes).toBe(495);
+  });
+
+  it('clears Saved. when the suggestion is used', async () => {
+    const { fixture, compiled } = await setup();
+
+    type(byLabel(compiled, 'Falls asleep'), '21:00');
+    type(byLabel(compiled, 'Wakes up in the morning'), '07:00');
+    await settle(fixture);
+    type(byLabel(compiled, 'Hours slept'), '8');
+    await settle(fixture);
+    button(compiled, 'Save night')!.click();
+    await settle(fixture);
+    expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
+
+    button(compiled, 'Use suggestion (10 h 0 min)')!.click();
+    await settle(fixture);
+
+    expect(compiled.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('clears Saved. when a field is edited after saving', async () => {
+    const { fixture, compiled } = await setup();
+
+    button(compiled, 'Save night')!.click();
+    await settle(fixture);
+    expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
+
+    type(compiled.querySelector('textarea')!, 'Woke early');
+    await settle(fixture);
+
+    expect(compiled.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('shows an error when clearing fails', async () => {
+    const { fixture, compiled, cleared } = await setup({
+      entry: entry(),
+      service: { clearEntry: vi.fn(async () => Promise.reject(new Error('boom'))) },
+    });
+
+    button(compiled, 'Clear this night')!.click();
+    await settle(fixture);
+
+    expect(compiled.textContent).toContain('Unable to clear this night.');
+    expect(cleared).not.toHaveBeenCalled();
   });
 });

@@ -56,9 +56,6 @@ export class GuardianFlashCards {
     const children = this.children();
     return children.find((child) => child.id === this.requestedChildId)?.id ?? children[0]?.id;
   });
-  protected readonly selectedChild = computed(() =>
-    this.children().find((child) => child.id === this.selectedChildId()),
-  );
   protected readonly loading = computed(() => this.loaded.isLoading());
   protected readonly failed = computed(() => this.loaded.error() !== undefined);
 

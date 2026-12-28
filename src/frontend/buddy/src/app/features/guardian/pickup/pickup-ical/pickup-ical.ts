@@ -26,6 +26,7 @@ export class PickupIcal {
 
   // The plaintext URL is only available right after creation, as on the server.
   protected readonly newIcalUrl = signal<string | null>(null);
+  // Stryker disable next-line BooleanLiteral: reset by createIcalToken before the copy button can render
   protected readonly icalCopied = signal(false);
 
   protected async createIcalToken(): Promise<void> {

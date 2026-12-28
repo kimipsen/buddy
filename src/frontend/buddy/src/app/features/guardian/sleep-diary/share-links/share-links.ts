@@ -57,6 +57,7 @@ export class SleepShareLinks {
     source: this.childId,
     computation: () => null,
   });
+  // Stryker disable next-line BooleanLiteral: create() resets it before the new link, and with it the Copy button, is shown
   protected readonly copied = linkedSignal({ source: this.childId, computation: () => false });
 
   protected async create(): Promise<void> {
@@ -71,7 +72,14 @@ export class SleepShareLinks {
       true,
       async () => {
         const created = await this.sleepDiary.createShareLink(childId, expiresAt);
-        this.newLinkUrl.set(`${window.location.origin}${SHARED_SLEEP_DIARY_PATH}${created.token}`);
+
+        // The guardian switched child while it was created: never show one child's link under
+        // another's card. The link is in the list it reloads to, and can be revoked there.
+        if (this.childId() === childId) {
+          this.newLinkUrl.set(
+            `${window.location.origin}${SHARED_SLEEP_DIARY_PATH}${created.token}`,
+          );
+        }
         this.revoking().clearError();
         this.links.reload();
       },

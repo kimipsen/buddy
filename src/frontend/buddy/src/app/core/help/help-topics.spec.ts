@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { da } from '../i18n/translations/da';
+import { en } from '../i18n/translations/en';
 import { findHelpTopic, HELP_TOPICS } from './help-topics';
 
 describe('findHelpTopic', () => {
@@ -26,4 +28,14 @@ describe('findHelpTopic', () => {
       expect(findHelpTopic(id)).toBeUndefined();
     },
   );
+});
+
+describe('calendar help: subscribe section', () => {
+  it('registers the section with as many steps as both dictionaries hold', () => {
+    const section = findHelpTopic('calendar')?.sections.find((s) => s.id === 'subscribe');
+
+    expect(section?.steps).toBe(4);
+    expect(Object.keys(en.help.topics.calendar.sections.subscribe.steps)).toHaveLength(4);
+    expect(Object.keys(da.help.topics.calendar.sections.subscribe.steps)).toHaveLength(4);
+  });
 });

@@ -85,6 +85,9 @@ describe('GuardianPrint', () => {
     expect(root.querySelector<HTMLInputElement>('app-date-select input')!.value).toBe('2026-10-05');
     expect(root.textContent).toContain('Family week');
     expect(root.textContent).toContain('(Familien)');
+    expect(root.textContent).not.toContain('Unable to load your print templates.');
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    expect(root.querySelector<HTMLInputElement>('#new-template-name')!.value).toBe('');
 
     button(root, 'Preview').click();
     await settle(fixture);
@@ -130,6 +133,51 @@ describe('GuardianPrint', () => {
     expect(root.textContent).toContain('Unable to load your print templates.');
   });
 
+  it('does not remember a template whose load was superseded by another choice', async () => {
+    const { fixture, root, service } = await setup();
+    let resolveFamily!: (value: PrintTemplate) => void;
+    service.get.mockImplementationOnce(
+      () =>
+        new Promise<PrintTemplate>((resolve) => {
+          resolveFamily = resolve;
+        }),
+    );
+    const select = root.querySelector<HTMLSelectElement>('#print-template')!;
+
+    select.value = 'family';
+    select.dispatchEvent(new Event('change'));
+    await settle(fixture);
+    select.value = 'school';
+    select.dispatchEvent(new Event('change'));
+    await settle(fixture);
+    resolveFamily(template('family', 'Sunday'));
+    await settle(fixture);
+
+    expect(localStorage.getItem('buddy_print_last_template')).toBe('school');
+  });
+
+  it('shows the create error and clears it when another template is chosen', async () => {
+    const { fixture, root, service } = await setup();
+    service.create.mockRejectedValueOnce(new Error('500'));
+    const name = root.querySelector<HTMLInputElement>('#new-template-name')!;
+    name.value = 'Ferieuge';
+    name.dispatchEvent(new Event('input'));
+    await settle(fixture);
+
+    button(root, 'Create template').click();
+    await settle(fixture);
+
+    expect(root.textContent).toContain('Unable to create the template.');
+
+    const select = root.querySelector<HTMLSelectElement>('#print-template')!;
+    select.value = 'family';
+    select.dispatchEvent(new Event('change'));
+    await settle(fixture);
+
+    expect(root.textContent).not.toContain('Unable to create the template.');
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('shows the empty hint without templates', async () => {
     const { root } = await setup([]);
 
@@ -152,6 +200,7 @@ describe('GuardianPrint', () => {
 
     expect(service.create).toHaveBeenCalledWith('Ferieuge', 'g-1');
     expect(navigate).toHaveBeenCalledWith(['/guardian/print/templates', 'new']);
+    expect(localStorage.getItem('buddy_print_last_template')).toBe('new');
   });
 
   it('creates a personal template when "Just me" is chosen', async () => {

@@ -1,4 +1,3 @@
-import { DatePipe } from '@angular/common';
 import { Component, computed, inject, linkedSignal, resource, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
@@ -11,7 +10,7 @@ import { browserTimeZoneId, listTimeZoneIds } from '../../../../core/date-utils'
 import { GroupSummary, GroupsService } from '../../../../core/groups.service';
 import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { createAction } from '../../../../shared/action-state/action-state';
-import { IcalSubscribeLinks } from '../../../../shared/ical-subscribe-links/ical-subscribe-links';
+import { CalendarSubscribePanel } from './calendar-subscribe-panel/calendar-subscribe-panel';
 import { Card } from '../../../../shared/card/card';
 import { Icon } from '../../../../shared/icon/icon';
 
@@ -36,7 +35,7 @@ function resolveDefaultTimeZoneId(candidates: readonly string[]): string {
 
 @Component({
   selector: 'app-manage-calendars',
-  imports: [Icon, FormsModule, DatePipe, TranslatePipe, IcalSubscribeLinks, Card],
+  imports: [Icon, FormsModule, TranslatePipe, Card, CalendarSubscribePanel],
   templateUrl: './manage-calendars.html',
 })
 export class ManageCalendars {
@@ -76,19 +75,9 @@ export class ManageCalendars {
   protected readonly confirmingDeleteCalendarId = signal<string | null>(null);
   protected readonly deleting = createAction<string>();
 
-  protected readonly icalCalendarId = signal<string | null>(null);
-  // Loads the open panel's tokens; idle while no panel is open.
-  protected readonly icalTokens = resource({
-    params: () => this.icalCalendarId() ?? undefined,
-    loader: ({ params }) => this.calendars.listIcalTokens(params),
-  });
-  protected readonly icalCreating = createAction();
-  protected readonly icalRevoking = createAction<string>();
-  // The plaintext URL is only ever available right after creation -- once this panel closes or a
-  // new token is issued, it's gone from the client just like it's gone from the server.
-  protected readonly newIcalUrl = signal<string | null>(null);
-  // Stryker disable next-line BooleanLiteral: only read next to newIcalUrl, and createIcalToken() resets it to false before a URL can appear
-  protected readonly icalCopied = signal(false);
+  // The calendar whose subscription panel is open. The panel owns everything else (tokens, kind,
+  // plaintext URL), so closing it here drops that state with it.
+  protected readonly subscribeCalendarId = signal<string | null>(null);
 
   protected async createCalendar(): Promise<void> {
     const name = this.newCalendarName().trim();
@@ -115,7 +104,7 @@ export class ManageCalendars {
 
   protected startMove(calendarId: string): void {
     this.confirmingDeleteCalendarId.set(null);
-    this.icalCalendarId.set(null);
+    this.subscribeCalendarId.set(null);
     this.editingIconCalendarId.set(null);
 
     if (this.movingCalendarId() === calendarId) {
@@ -131,7 +120,7 @@ export class ManageCalendars {
   protected startEditIcon(calendar: CalendarSummary): void {
     this.movingCalendarId.set(null);
     this.confirmingDeleteCalendarId.set(null);
-    this.icalCalendarId.set(null);
+    this.subscribeCalendarId.set(null);
 
     if (this.editingIconCalendarId() === calendar.id) {
       this.editingIconCalendarId.set(null);
@@ -181,7 +170,7 @@ export class ManageCalendars {
 
   protected requestDelete(calendarId: string): void {
     this.movingCalendarId.set(null);
-    this.icalCalendarId.set(null);
+    this.subscribeCalendarId.set(null);
     this.editingIconCalendarId.set(null);
     this.deleting.clearError();
     this.confirmingDeleteCalendarId.set(calendarId);
@@ -203,57 +192,12 @@ export class ManageCalendars {
     );
   }
 
-  protected toggleIcal(calendarId: string): void {
+  protected toggleSubscribe(calendarId: string): void {
     this.movingCalendarId.set(null);
     this.confirmingDeleteCalendarId.set(null);
     this.editingIconCalendarId.set(null);
 
-    if (this.icalCalendarId() === calendarId) {
-      this.icalCalendarId.set(null);
-      return;
-    }
-
-    this.icalCalendarId.set(calendarId);
-    this.newIcalUrl.set(null);
-    this.icalCreating.clearError();
-    this.icalRevoking.clearError();
-  }
-
-  protected async createIcalToken(calendarId: string): Promise<void> {
-    this.newIcalUrl.set(null);
-    this.icalCopied.set(false);
-
-    await this.icalCreating.run(
-      true,
-      async () => {
-        const issued = await this.calendars.createIcalToken(calendarId);
-        this.newIcalUrl.set(this.calendars.icalFeedUrl(issued.subscriptionPath));
-        // The reload replaces whatever the last revoke reported.
-        this.icalRevoking.clearError();
-        this.icalTokens.reload();
-      },
-      'admin.manageCalendars.ical.createError',
-    );
-  }
-
-  protected async revokeIcalToken(calendarId: string, tokenId: string): Promise<void> {
-    await this.icalRevoking.run(
-      tokenId,
-      async () => {
-        await this.calendars.revokeIcalToken(calendarId, tokenId);
-        this.icalTokens.reload();
-      },
-      'admin.manageCalendars.ical.revokeError',
-    );
-  }
-
-  protected async copyIcalUrl(url: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(url);
-      this.icalCopied.set(true);
-    } catch {
-      this.icalCopied.set(false);
-    }
+    this.subscribeCalendarId.set(this.subscribeCalendarId() === calendarId ? null : calendarId);
   }
 
   private async loadManageableGroups(): Promise<GroupSummary[]> {

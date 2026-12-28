@@ -62,6 +62,23 @@ describe('AdultsStep', () => {
     )!;
   }
 
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  const emailInput = (compiled: HTMLElement) =>
+    compiled.querySelector<HTMLInputElement>('#onboardingAdultEmail')!;
+  const submitButton = (compiled: HTMLElement) =>
+    compiled.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const checkedRadios = (compiled: HTMLElement) =>
+    compiled.querySelectorAll('button[role="radio"][aria-checked="true"]');
+
   async function fill(fixture: Awaited<ReturnType<typeof setup>>['fixture'], role?: string) {
     const compiled = fixture.nativeElement as HTMLElement;
     typeInto(compiled.querySelector<HTMLInputElement>('#onboardingAdultEmail')!, 'aunt@buddy.test');
@@ -162,5 +179,193 @@ describe('AdultsStep', () => {
 
     expect(skip).toHaveBeenCalled();
     expect(groups.inviteToGroup).not.toHaveBeenCalled();
+  });
+
+  it('starts with an empty form that is not skipped and has no role error', async () => {
+    const { fixture, compiled } = await setup();
+
+    expect(compiled.textContent).not.toContain('You skipped this step');
+    expect(emailInput(compiled).value).toBe('');
+    expect(compiled.querySelector('[role="alert"]')).toBeNull();
+
+    fixture.componentRef.setInput('skipped', true);
+    await settle(fixture);
+
+    expect(compiled.textContent).toContain('You skipped this step');
+  });
+
+  it('shows the sending state and locks the buttons while an invitation is pending', async () => {
+    const group = deferred<never>();
+    const { fixture, compiled } = await setup({
+      groups: { inviteToGroup: vi.fn(() => group.promise) },
+    });
+
+    await fill(fixture, 'Member');
+    submit(compiled);
+    await settle(fixture);
+
+    expect(compiled.textContent).toContain('Sending…');
+    expect(compiled.textContent).toContain('Sent');
+    expect(submitButton(compiled).disabled).toBe(true);
+    expect(buttonByText(compiled, 'Skip for now')!.disabled).toBe(true);
+    expect(buttonByText(compiled, 'Retry failed invitations')).toBeUndefined();
+
+    group.resolve({} as never);
+    await settle(fixture);
+
+    expect(compiled.textContent).not.toContain('Sending…');
+    expect(buttonByText(compiled, 'Skip for now')!.disabled).toBe(false);
+  });
+
+  it('blocks sending while an invitation has failed and allows it again once none have', async () => {
+    const inviteGuardian = vi
+      .fn()
+      .mockRejectedValueOnce(new HttpErrorResponse({ status: 500 }))
+      .mockResolvedValue({});
+    const { fixture, compiled } = await setup({ guardians: { inviteGuardian } });
+
+    await fill(fixture, 'Admin');
+    expect(submitButton(compiled).disabled).toBe(false);
+
+    submit(compiled);
+    await settle(fixture);
+
+    expect(emailInput(compiled).value).toBe('aunt@buddy.test');
+    expect(submitButton(compiled).disabled).toBe(true);
+
+    buttonByText(compiled, 'Retry failed invitations')!.click();
+    await settle(fixture);
+    await fill(fixture);
+
+    expect(submitButton(compiled).disabled).toBe(false);
+  });
+
+  it('labels the relationship and lists one row per child plus the group', async () => {
+    const { fixture, compiled } = await setup();
+
+    expect(radio(compiled, 'Parent')).toBeDefined();
+    expect(radio(compiled, 'Parent').textContent?.trim().startsWith('Parent')).toBe(true);
+
+    await fill(fixture, 'Member');
+    submit(compiled);
+    await settle(fixture);
+
+    const rows = Array.from(compiled.querySelectorAll('[role="status"] li')).map((li) =>
+      li.textContent?.trim(),
+    );
+    expect(rows.length).toBe(3);
+    expect(rows[0]).toContain('Guardian invitation for Ada');
+    expect(rows[1]).toContain('Guardian invitation for Emil');
+    expect(rows[2]).toContain('Invitation to the group');
+  });
+
+  it('invites a child who was unticked and ticked again', async () => {
+    const { fixture, compiled, guardians, groups } = await setup();
+    const emil = () =>
+      compiled.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Emil"]')!;
+
+    emil().click();
+    await settle(fixture);
+    emil().click();
+    await settle(fixture);
+    await fill(fixture, 'Member');
+    submit(compiled);
+    await settle(fixture);
+
+    expect(guardians.inviteGuardian).toHaveBeenCalledTimes(2);
+    expect(guardians.inviteGuardian).toHaveBeenCalledWith('c1', expect.anything());
+    expect(guardians.inviteGuardian).toHaveBeenCalledWith('c2', expect.anything());
+    expect(groups.inviteToGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the role error once a role is chosen', async () => {
+    const { fixture, compiled } = await setup();
+
+    await fill(fixture);
+    submit(compiled);
+    await settle(fixture);
+    expect(compiled.querySelector('[role="alert"]')).not.toBeNull();
+
+    radio(compiled, 'Member').click();
+    await settle(fixture);
+
+    expect(compiled.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('trims the email before inviting', async () => {
+    const { fixture, compiled, guardians, groups } = await setup();
+
+    // An <input type="email"> strips the padding itself, so set the signal the form reads.
+    fixture.componentInstance['email'].set('  aunt@buddy.test  ');
+    radio(compiled, 'Member').click();
+    await settle(fixture);
+    submit(compiled);
+    await settle(fixture);
+
+    expect(guardians.inviteGuardian).toHaveBeenCalledWith('c1', {
+      email: 'aunt@buddy.test',
+      kind: 'Parent',
+    });
+    expect(groups.inviteToGroup).toHaveBeenCalledWith('group-1', {
+      email: 'aunt@buddy.test',
+      role: 'Member',
+    });
+  });
+
+  it.each(['', '   '])('sends nothing for the blank email %j', async (blank) => {
+    const { fixture, compiled, guardians, groups } = await setup();
+
+    fixture.componentInstance['email'].set(blank);
+    radio(compiled, 'Member').click();
+    await settle(fixture);
+    submit(compiled);
+    await settle(fixture);
+
+    expect(guardians.inviteGuardian).not.toHaveBeenCalled();
+    expect(groups.inviteToGroup).not.toHaveBeenCalled();
+    expect(compiled.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('ignores a second submit while invitations are pending', async () => {
+    const group = deferred<never>();
+    const { fixture, compiled, guardians, groups } = await setup({
+      groups: { inviteToGroup: vi.fn(() => group.promise) },
+    });
+
+    await fill(fixture, 'Member');
+    submit(compiled);
+    await settle(fixture);
+    submit(compiled);
+    await settle(fixture);
+
+    expect(guardians.inviteGuardian).toHaveBeenCalledTimes(2);
+    expect(groups.inviteToGroup).toHaveBeenCalledTimes(1);
+
+    group.resolve({} as never);
+    await settle(fixture);
+  });
+
+  it('resets the form after a clean send', async () => {
+    const { fixture, compiled } = await setup();
+
+    await fill(fixture, 'Member');
+    submit(compiled);
+    await settle(fixture);
+
+    expect(emailInput(compiled).value).toBe('');
+    expect(checkedRadios(compiled).length).toBe(1);
+    expect(radio(compiled, 'Member').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('keeps the email and role after a send with failures', async () => {
+    const inviteGuardian = vi.fn().mockRejectedValue(new HttpErrorResponse({ status: 500 }));
+    const { fixture, compiled } = await setup({ guardians: { inviteGuardian } });
+
+    await fill(fixture, 'Member');
+    submit(compiled);
+    await settle(fixture);
+
+    expect(emailInput(compiled).value).toBe('aunt@buddy.test');
+    expect(radio(compiled, 'Member').getAttribute('aria-checked')).toBe('true');
   });
 });

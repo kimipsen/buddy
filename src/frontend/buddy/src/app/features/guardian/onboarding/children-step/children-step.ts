@@ -37,6 +37,7 @@ export class ChildrenStep {
   protected readonly joining = createAction<string>();
   protected readonly resetting = createAction<string>();
   protected readonly credentials = signal<ShownCredentials | null>(null);
+  // Stryker disable next-line BooleanLiteral: the Copy button only renders while credentials are shown, and showCredentials resets copied to false whenever it sets them
   protected readonly copied = signal(false);
 
   protected async add(): Promise<void> {

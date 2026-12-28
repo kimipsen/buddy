@@ -65,6 +65,7 @@ export class PackingTomorrow implements OnInit, OnDestroy {
     const now = new Date(this.now());
 
     // Just after midnight the loaded "tomorrow" is today's, until the new one has loaded.
+    // Stryker disable next-line ConditionalExpression: equivalent mutant, the resource resets its value synchronously when the date param changes, so hasValue() is already false before the date can differ
     if (!loaded || loaded.date !== addDaysIso(toIsoDate(now), 1)) {
       return [];
     }

@@ -1,9 +1,9 @@
 import { expect, test } from './support/auth-fixture';
-import { createCalendar, createGroup, uniqueName } from './support/guardian-data';
+import { addCalendarItem, createCalendar, createGroup, uniqueName } from './support/guardian-data';
 
 // An alarm set on one calendar item reaches the subscribed iCal feed as a VALARM
 // (docs/backend/analysis/calendar-item-alarms.md): the guardian picks "2 hours before" in the
-// agenda's create form, sees the bell on the row, finds the chip still selected when reopening the
+// create page, sees the bell on the row, finds the chip still selected when reopening the
 // item, and the feed fetched through a fresh subscription link carries TRIGGER:-PT2H. Buddy never
 // fires the alarm itself, so the feed text is the observable outcome.
 //
@@ -19,21 +19,17 @@ test('guardian sets a 2-hours-before alarm on an event, sees it on reopening, an
   const calendarName = await createCalendar(page, groupName);
   const title = uniqueName('E2E Alarm');
 
-  await page.goto('/guardian/calendar');
-  await expect(page.getByRole('heading', { name: 'This week' })).toBeVisible();
-
-  // #itemCalendar has no accessible name of its own beyond the shared "Calendar" label text.
-  const calendarSelect = page.locator('#itemCalendar');
-  await expect(calendarSelect).toContainText(calendarName);
-  await calendarSelect.selectOption({ label: calendarName });
-
-  await page.getByLabel('Title').fill(title);
-  const createChip = page
-    .locator('app-alarm-picker')
-    .getByRole('button', { name: '2 hours before' });
-  await createChip.click();
-  await expect(createChip).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Add to calendar' }).click();
+  await addCalendarItem(page, {
+    calendarName,
+    title,
+    fillExtra: async (p) => {
+      const createChip = p
+        .locator('app-alarm-picker')
+        .getByRole('button', { name: '2 hours before' });
+      await createChip.click();
+      await expect(createChip).toHaveAttribute('aria-pressed', 'true');
+    },
+  });
 
   const row = page.locator('li', { hasText: title });
   await expect(row).toHaveCount(1);

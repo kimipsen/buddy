@@ -1,5 +1,11 @@
 import { expect, test } from './support/auth-fixture';
-import { createCalendar, createChild, createGroup, uniqueName } from './support/guardian-data';
+import {
+  addCalendarItem,
+  createCalendar,
+  createChild,
+  createGroup,
+  uniqueName,
+} from './support/guardian-data';
 import { makeChildLoginUsable } from './support/keycloak-admin-client';
 
 // Reward redemption end to end (docs/backend/analysis/reward-redemption.md): a guardian adds a
@@ -38,15 +44,14 @@ test('a child spends a star on a reward once the guardian approves it', async ({
 
   // A task for today, assigned to the child: completing it earns one star.
   const taskTitle = uniqueName('E2E Reward task');
-  await page.goto('/guardian/calendar');
-  await expect(page.getByRole('heading', { name: 'This week' })).toBeVisible();
-  const calendarSelect = page.locator('#itemCalendar');
-  await expect(calendarSelect).toContainText(calendarName);
-  await calendarSelect.selectOption({ label: calendarName });
-  await page.getByRole('radio', { name: 'Task', exact: true }).click();
-  await page.getByLabel('Title').fill(taskTitle);
-  await page.getByLabel('Assign to').selectOption({ label: childLabel });
-  await page.getByRole('button', { name: 'Add to calendar' }).click();
+  await addCalendarItem(page, {
+    calendarName,
+    kind: 'Task',
+    title: taskTitle,
+    fillExtra: async (p) => {
+      await p.getByLabel('Assign to').selectOption({ label: childLabel });
+    },
+  });
   await expect(page.getByText(taskTitle, { exact: true })).toBeVisible();
 
   // The reward, costing exactly the one star the child is about to earn.

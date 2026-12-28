@@ -54,6 +54,23 @@ describe('FirstThenBoardForm', () => {
     input.dispatchEvent(new Event('input'));
   }
 
+  const inputById = (compiled: HTMLElement, id: string) =>
+    compiled.querySelector<HTMLInputElement>(`#${id}`)!;
+
+  const lengthSelect = (compiled: HTMLElement) =>
+    compiled.querySelector<HTMLSelectElement>('#firstThenLength')!;
+
+  function selectLength(compiled: HTMLElement, value: string): void {
+    const select = lengthSelect(compiled);
+    select.value = value;
+    select.dispatchEvent(new Event('change'));
+  }
+
+  // A valid Then card, so a test about the First card only needs to vary the First.
+  function fillThen(compiled: HTMLElement): void {
+    chip(compiled, 1, 'iPad')!.click();
+  }
+
   function groupLabels(compiled: HTMLElement, side: 0 | 1): string[] {
     const fieldset = compiled.querySelectorAll('fieldset')[side];
     return [...fieldset.querySelectorAll('p')].map((p) => p.textContent!.trim());
@@ -124,9 +141,7 @@ describe('FirstThenBoardForm', () => {
     type(compiled, 'firstThenFirstTitle', '  Homework ');
     type(compiled, 'firstThenFirstIcon', ' 📚 ');
     chip(compiled, 1, 'iPad')!.click();
-    const length = compiled.querySelector<HTMLSelectElement>('#firstThenLength')!;
-    length.value = '20';
-    length.dispatchEvent(new Event('change'));
+    selectLength(compiled, '20');
     await settle(fixture);
 
     button(compiled, 'Show to Emil')!.click();
@@ -207,5 +222,146 @@ describe('FirstThenBoardForm', () => {
 
     expect(compiled.querySelector<HTMLInputElement>('#firstThenFirstTitle')!.value).toBe('');
     expect(compiled.querySelector<HTMLInputElement>('#firstThenFirstIcon')!.value).toBe('');
+  });
+
+  it('starts with empty inputs', async () => {
+    const { compiled } = await setup();
+
+    expect(inputById(compiled, 'firstThenFirstTitle').value).toBe('');
+    expect(inputById(compiled, 'firstThenFirstIcon').value).toBe('');
+    expect(inputById(compiled, 'firstThenThenTitle').value).toBe('');
+    expect(inputById(compiled, 'firstThenThenIcon').value).toBe('');
+    expect(button(compiled, 'Show to Emil')!.disabled).toBe(true);
+  });
+
+  it('accepts a First title of 60 characters and rejects 61', async () => {
+    const { fixture, compiled } = await setup();
+    fillThen(compiled);
+    type(compiled, 'firstThenFirstIcon', '📚');
+
+    type(compiled, 'firstThenFirstTitle', 'a'.repeat(60));
+    await settle(fixture);
+    expect(button(compiled, 'Show to Emil')!.disabled).toBe(false);
+
+    type(compiled, 'firstThenFirstTitle', 'a'.repeat(61));
+    await settle(fixture);
+    expect(button(compiled, 'Show to Emil')!.disabled).toBe(true);
+  });
+
+  it('accepts an emoji icon of 16 characters and rejects 17', async () => {
+    const { fixture, compiled } = await setup();
+    fillThen(compiled);
+    type(compiled, 'firstThenFirstTitle', 'Homework');
+
+    type(compiled, 'firstThenFirstIcon', 'a'.repeat(16));
+    await settle(fixture);
+    expect(button(compiled, 'Show to Emil')!.disabled).toBe(false);
+
+    type(compiled, 'firstThenFirstIcon', 'a'.repeat(17));
+    await settle(fixture);
+    expect(button(compiled, 'Show to Emil')!.disabled).toBe(true);
+  });
+
+  it('accepts a pictogram icon longer than 16 characters', async () => {
+    const { fixture, compiled } = await setup();
+
+    chip(compiled, 0, 'Homework')!.click();
+    fillThen(compiled);
+    await settle(fixture);
+
+    expect(button(compiled, 'Show to Emil')!.disabled).toBe(false);
+  });
+
+  it('trims the First icon and title before validating them', async () => {
+    const { fixture, compiled } = await setup();
+    fillThen(compiled);
+    type(compiled, 'firstThenFirstTitle', 'Homework');
+
+    type(compiled, 'firstThenFirstIcon', `  ${'a'.repeat(16)}  `);
+    await settle(fixture);
+    expect(button(compiled, 'Show to Emil')!.disabled).toBe(false);
+
+    type(compiled, 'firstThenFirstIcon', '   ');
+    await settle(fixture);
+    expect(button(compiled, 'Show to Emil')!.disabled).toBe(true);
+
+    type(compiled, 'firstThenFirstIcon', 'a');
+    type(compiled, 'firstThenFirstTitle', '   ');
+    await settle(fixture);
+    expect(button(compiled, 'Show to Emil')!.disabled).toBe(true);
+  });
+
+  it('trims the typed Then card too', async () => {
+    const { fixture, compiled, submitted } = await setup();
+
+    chip(compiled, 0, 'Homework')!.click();
+    type(compiled, 'firstThenThenTitle', '  iPad time ');
+    type(compiled, 'firstThenThenIcon', ' 📱 ');
+    await settle(fixture);
+    button(compiled, 'Show to Emil')!.click();
+    await settle(fixture);
+
+    expect(submitted).toEqual([
+      {
+        first: { title: 'Homework', icon: 'pictogram:homework' },
+        then: { title: 'iPad time', icon: '📱' },
+        thenMinutes: null,
+      },
+    ]);
+  });
+
+  it('reset clears the Then card, the length and the replace prompt', async () => {
+    const { fixture, compiled } = await setup({ hasCurrentBoard: true });
+
+    type(compiled, 'firstThenFirstTitle', 'Homework');
+    type(compiled, 'firstThenFirstIcon', '📚');
+    type(compiled, 'firstThenThenTitle', 'iPad');
+    type(compiled, 'firstThenThenIcon', '📱');
+    selectLength(compiled, '20');
+    await settle(fixture);
+    expect(lengthSelect(compiled).value).toBe('20');
+
+    button(compiled, 'Show to Emil')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Replace the current board?');
+
+    fixture.componentInstance.reset();
+    await settle(fixture);
+
+    expect(inputById(compiled, 'firstThenFirstTitle').value).toBe('');
+    expect(inputById(compiled, 'firstThenFirstIcon').value).toBe('');
+    expect(inputById(compiled, 'firstThenThenTitle').value).toBe('');
+    expect(inputById(compiled, 'firstThenThenIcon').value).toBe('');
+    expect(lengthSelect(compiled).value).toBe('');
+    expect(lengthSelect(compiled).selectedOptions[0]?.textContent?.trim()).toBe('No time limit');
+    expect(compiled.textContent).not.toContain('Replace the current board?');
+    expect(button(compiled, 'Show to Emil')).toBeDefined();
+  });
+
+  it('shows No time limit until a length is chosen, and again after choosing it back', async () => {
+    const { fixture, compiled, submitted } = await setup();
+
+    expect(lengthSelect(compiled).value).toBe('');
+    expect(lengthSelect(compiled).selectedIndex).toBe(0);
+    expect(lengthSelect(compiled).selectedOptions[0]?.textContent?.trim()).toBe('No time limit');
+
+    chip(compiled, 0, 'Homework')!.click();
+    fillThen(compiled);
+    selectLength(compiled, '30');
+    await settle(fixture);
+    expect(lengthSelect(compiled).value).toBe('30');
+
+    button(compiled, 'Show to Emil')!.click();
+    await settle(fixture);
+    expect(submitted.at(-1)?.thenMinutes).toBe(30);
+
+    selectLength(compiled, '');
+    await settle(fixture);
+    expect(lengthSelect(compiled).value).toBe('');
+
+    button(compiled, 'Show to Emil')!.click();
+    await settle(fixture);
+    expect(submitted).toHaveLength(2);
+    expect(submitted.at(-1)?.thenMinutes).toBeNull();
   });
 });

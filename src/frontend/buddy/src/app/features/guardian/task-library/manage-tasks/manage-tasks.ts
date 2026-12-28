@@ -101,6 +101,7 @@ export class ManageTasks {
   });
   protected readonly selectedChildName = computed(
     () =>
+      // Stryker disable next-line StringLiteral: selectedChildName is only rendered for a selected child that exists, so the ?? '' fallback is never shown
       this.childList().find((child) => child.id === this.selectedChildId())?.name.givenName ?? '',
   );
   // The children a template can be copied to: every other linked child.
@@ -175,6 +176,7 @@ export class ManageTasks {
 
   // "Copy to..." picker: the template it is open for, and the last copy made (for the message).
   protected readonly copyingTemplateId = signal<string | null>(null);
+  // Stryker disable next-line StringLiteral: copyTargetId is overwritten by openCopy before the picker renders
   protected readonly copyTargetId = signal('');
   protected readonly copiedTo = signal<{ templateId: string; name: string } | null>(null);
   protected readonly copying = createAction<string>();
@@ -182,7 +184,9 @@ export class ManageTasks {
   protected readonly archiving = createAction<string>();
 
   protected readonly editingTemplateId = signal<string | null>(null);
+  // Stryker disable next-line StringLiteral: editTemplateName is overwritten by startEditTemplate before the form renders
   protected readonly editTemplateName = signal('');
+  // Stryker disable next-line StringLiteral: editTemplateIcon is overwritten by startEditTemplate before the form renders
   protected readonly editTemplateIcon = signal('');
   protected readonly editTemplateColor = signal(DEFAULT_COLOR);
   protected readonly savingTemplate = createAction<string>();
@@ -193,7 +197,9 @@ export class ManageTasks {
   protected readonly newSubtaskWeekdays = signal<DayOfWeek[]>([]);
 
   protected readonly editingSubtaskId = signal<string | null>(null);
+  // Stryker disable next-line StringLiteral: editSubtaskTitle is overwritten by startEditSubtask before the form renders
   protected readonly editSubtaskTitle = signal('');
+  // Stryker disable next-line StringLiteral: editSubtaskIcon is overwritten by startEditSubtask before the form renders
   protected readonly editSubtaskIcon = signal('');
   protected readonly editSubtaskDuration = signal(DEFAULT_SUBTASK_DURATION_MINUTES);
   protected readonly editSubtaskWeekdays = signal<DayOfWeek[]>([]);

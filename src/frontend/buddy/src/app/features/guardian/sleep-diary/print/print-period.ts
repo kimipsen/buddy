@@ -4,6 +4,7 @@ import { addDaysIso, buildDateRangeIso } from '../../../../core/date-utils';
 // and allows 92 of them (to - from <= 91), like the visit summary's period.
 export const MAX_PRINT_NIGHTS = 92;
 
+// Stryker disable next-line Regex: without the $, isIsoDate's addDaysIso round trip still rejects any suffix
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 // A real calendar date written YYYY-MM-DD: addDaysIso rebuilds the date from its local parts, so an

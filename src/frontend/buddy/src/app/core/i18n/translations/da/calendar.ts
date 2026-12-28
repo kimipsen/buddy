@@ -2,13 +2,23 @@ export const calendar = {
   backLink: 'Tilbage til dashboard',
   eyebrow: 'Kalender',
   title: 'Se hvad der er i vente, og tilføj nye begivenheder eller opgaver.',
+  newItem: {
+    title: 'Ny opgave eller begivenhed',
+    back: 'Tilbage til kalenderen',
+    save: 'Gem',
+    saveAndAddAnother: 'Gem og tilføj endnu en',
+    cancel: 'Annuller',
+    added: 'Tilføjede "{title}".',
+  },
   agenda: {
     title: 'Denne uge',
     loading: 'Indlæser dine kalendere…',
     loadError: 'Kunne ikke indlæse dine kalendere.',
+    subscribeLink: 'Abonnér på dine kalendere under Administrer kalendere',
     empty: 'Intet planlagt denne uge.',
     previousWeek: 'Forrige uge',
     nextWeek: 'Næste uge',
+    newItem: 'Ny opgave eller begivenhed',
     today: 'I dag',
     previousDay: 'Forrige dag',
     nextDay: 'Næste dag',
@@ -84,7 +94,6 @@ export const calendar = {
       },
     },
     form: {
-      title: 'Tilføj en begivenhed eller opgave',
       noEligibleCalendars:
         'Du skal have en kalender, du kan tilføje til. Opret en under Kalendere i Indstillinger.',
       titlePlaceholder: 'Titel',
@@ -138,8 +147,36 @@ export const calendar = {
           sunShort: 'Søn',
         },
       },
-      addButton: 'Tilføj til kalender',
       createError: 'Kunne ikke oprette denne begivenhed. Kontrollér oplysningerne, og prøv igen.',
+    },
+  },
+  subscribe: {
+    description:
+      'Generer et privat link til at abonnere på denne kalender i en ekstern kalenderapp (f.eks. Google Kalender, Apple Kalender, Outlook).',
+    memberExplanation:
+      'Dit link viser alle begivenheder samt de opgaver, der er tildelt dig, og opgaver uden tildelt person.',
+    loading: 'Indlæser links…',
+    loadError: 'Kunne ikke indlæse abonnementslinks.',
+    empty: 'Du har endnu ingen egne abonnementslinks til denne kalender.',
+    issuedOn: 'Oprettet',
+    createButton: 'Generer nyt link',
+    creating: 'Genererer…',
+    createError: 'Kunne ikke generere et abonnementslink.',
+    newUrlHint: 'Kopier dette link nu -- det vises ikke igen.',
+    copyButton: 'Kopiér',
+    copiedButton: 'Kopieret',
+    revokeButton: 'Tilbagekald',
+    revokeError: 'Kunne ikke tilbagekalde dette link.',
+    kindLabel: 'Hvad linket viser',
+    kindTokenLabel: 'Viser',
+    kind: {
+      everything: 'Alt',
+      mineAndUnassigned: 'Mine + ikke tildelt',
+    },
+    kindDescription: {
+      everything: 'Alle begivenheder og opgaver i kalenderen.',
+      mineAndUnassigned:
+        'Alle begivenheder samt de opgaver, der er tildelt dig, og opgaver uden en tildelt person.',
     },
   },
 };

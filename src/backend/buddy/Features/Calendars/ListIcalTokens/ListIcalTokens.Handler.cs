@@ -17,15 +17,17 @@ public static class ListIcalTokensHandler
             return new Result<IReadOnlyCollection<IcalTokenSummary>>.NotFound();
         }
 
-        var access = await CalendarAuthorization.CheckOwner(calendar, userId, groups, cancellationToken);
+        var access = await CalendarAuthorization.CheckView(calendar, userId, groups, cancellationToken);
 
         if (access != CalendarAccess.Allowed)
         {
             return access.ToDeniedResult<IReadOnlyCollection<IcalTokenSummary>>();
         }
 
+        // Only the caller's own tokens: a token is a bearer secret tied to its issuer.
         var tokens = calendar.Tokens
-            .Select(kv => new IcalTokenSummary(kv.Key.Value, kv.Value.IssuedAt))
+            .Where(kv => kv.Value.IssuedBy == userId)
+            .Select(kv => new IcalTokenSummary(kv.Key.Value, kv.Value.IssuedAt, kv.Value.Kind))
             .ToArray();
 
         return new Result<IReadOnlyCollection<IcalTokenSummary>>.Success(tokens);

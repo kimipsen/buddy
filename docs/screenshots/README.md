@@ -58,6 +58,16 @@ Shared family calendars with events and tasks.
 
 <img src="mobile/guardian-calendar.png" alt="Calendar on a phone" width="320">
 
+## New task or event
+
+The page for adding a task or an event to a calendar.
+
+![New task or event](guardian-calendar-new.png)
+
+<img src="tablet/guardian-calendar-new.png" alt="New task or event on a tablet" width="384">
+
+<img src="mobile/guardian-calendar-new.png" alt="New task or event on a phone" width="320">
+
 ## Task library
 
 Reusable routines broken into small, timed steps, and packing lists whose items can apply on some weekdays only. A child’s suggestions wait above the list for a guardian to approve.
@@ -80,7 +90,7 @@ Completed tasks earn stars. The guardian answers reward requests, keeps the rewa
 
 ## Flash cards
 
-The library of card sets (maths rules such as addition up to 20, or text sets with questions and answers) and, per child, which sets they can play, the game lengths (cards and stars) and the finished games.
+The library of card sets (maths rules such as addition up to 20, or text sets with questions and answers), the built-in sets (clock, sight words, letters, English words and countries, each with an example card, the clock face included) and, per child, which sets they can play, the game lengths (cards and stars) and the finished games.
 
 ![Flash cards](guardian-flash-cards.png)
 

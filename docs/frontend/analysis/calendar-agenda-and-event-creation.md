@@ -2,6 +2,9 @@
 
 Status: Guardian workflow implemented; child calendar access implemented (view + task completion only) at `/child/calendar`.
 
+Partly superseded: creating an item no longer happens on the agenda. It moved to `/guardian/calendar/new`; see
+[A page for creating calendar tasks and events](calendar-create-page.md). The rest of this document still applies.
+
 The original requirement was to let a user create events in calendars they can
 contribute to and browse occurrences from every calendar they can access,
 whether access is explicit or group-derived (guardian-derived access to user-owned

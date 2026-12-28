@@ -147,6 +147,29 @@ describe('PickupIcal', () => {
     expect(compiled.textContent).not.toContain('it will not be shown again');
   });
 
+  it('hides the previous feed URL when a later create fails', async () => {
+    const createIcalToken = vi
+      .fn<PickupsService['createIcalToken']>()
+      .mockResolvedValueOnce(issuedToken())
+      .mockRejectedValueOnce(new Error('boom'));
+    const { fixture } = await setup({ createIcalToken });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain(
+      'https://api.buddy.test/pickups/feeds/guardian-1/ical/plaintext-secret',
+    );
+
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+
+    expect(compiled.textContent).toContain('Unable to create a subscription link.');
+    expect(compiled.textContent).not.toContain('plaintext-secret');
+    expect(compiled.textContent).not.toContain('it will not be shown again');
+  });
+
   it('copies the newly issued feed URL to the clipboard and shows a confirmation', async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
@@ -183,6 +206,31 @@ describe('PickupIcal', () => {
     expect(findButtonByText(compiled, 'Copied!')).toBeUndefined();
   });
 
+  it('shows the copy button unconfirmed again when a later copy attempt fails', async () => {
+    const writeText = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+
+    const { fixture } = await setup();
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+    findButtonByText(compiled, 'Copy link')!.click();
+    await settle(fixture);
+    expect(findButtonByText(compiled, 'Copied!')).toBeTruthy();
+
+    findButtonByText(compiled, 'Copied!')!.click();
+    await settle(fixture);
+
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(findButtonByText(compiled, 'Copy link')).toBeTruthy();
+    expect(findButtonByText(compiled, 'Copied!')).toBeUndefined();
+  });
+
   it('revokes a token and reloads the token list', async () => {
     let loadCount = 0;
     const listIcalTokens = vi.fn(async () =>
@@ -212,5 +260,25 @@ describe('PickupIcal', () => {
     await settle(fixture);
 
     expect(compiled.textContent).toContain('Unable to revoke that subscription link.');
+  });
+
+  it('clears an earlier revoke error when a new link is created', async () => {
+    const { fixture } = await setup({
+      listIcalTokens: vi.fn(async () => [token({ tokenId: 'token-a' })]),
+      revokeIcalToken: vi.fn(async () => Promise.reject(new Error('boom'))),
+    });
+    await settle(fixture);
+
+    const compiled = fixture.nativeElement as HTMLElement;
+    findButtonByText(compiled, 'Revoke')!.click();
+    await settle(fixture);
+    expect(compiled.textContent).toContain('Unable to revoke that subscription link.');
+    expect(findButtonByText(compiled, 'Revoke')).toBeUndefined();
+
+    findButtonByText(compiled, 'Create subscription link')!.click();
+    await settle(fixture);
+
+    expect(compiled.textContent).not.toContain('Unable to revoke that subscription link.');
+    expect(findButtonByText(compiled, 'Revoke')).toBeTruthy();
   });
 });

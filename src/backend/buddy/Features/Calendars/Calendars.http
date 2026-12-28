@@ -55,3 +55,43 @@ Content-Type: application/json
 }
 
 ###
+
+# Create a subscription link for a calendar feed. The body is required: "kind" is "Everything"
+# (every item) or "MineAndUnassigned" (only the caller's own and unassigned tasks, plus events).
+# The token is shown once; subscriptionPath is the feed URL path.
+# 400 when kind is missing or unknown, 403 when the caller cannot view the calendar,
+# 404 when the calendar does not exist.
+POST {{buddy_HostAddress}}/calendars/{{calendarId}}/ical-tokens
+Authorization: Bearer {{login.response.body.access_token}}
+Content-Type: application/json
+
+{
+  "kind": "MineAndUnassigned"
+}
+
+###
+
+# Same, for the feed with every item.
+POST {{buddy_HostAddress}}/calendars/{{calendarId}}/ical-tokens
+Authorization: Bearer {{login.response.body.access_token}}
+Content-Type: application/json
+
+{
+  "kind": "Everything"
+}
+
+###
+
+# List the caller's own subscription links on a calendar (no secrets; each carries its kind).
+GET {{buddy_HostAddress}}/calendars/{{calendarId}}/ical-tokens
+Authorization: Bearer {{login.response.body.access_token}}
+
+###
+
+# Revoke one of your own subscription links. 404 when the id is unknown or the link was issued
+# by someone else (the same answer, so ids cannot be probed); 403 when you cannot view the calendar.
+@icalTokenId = 00000000-0000-0000-0000-000000000000
+DELETE {{buddy_HostAddress}}/calendars/{{calendarId}}/ical-tokens/{{icalTokenId}}
+Authorization: Bearer {{login.response.body.access_token}}
+
+###

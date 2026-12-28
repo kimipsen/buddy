@@ -36,6 +36,24 @@ describe('cleanRow', () => {
     ).toEqual({ ...emptyRow(PRINT_ROW_KIND.nightDuty, 'Nat'), childId: 'signe' });
   });
 
+  it('keeps only the guardian and the location on a work location row', () => {
+    expect(
+      cleanRow(
+        row(PRINT_ROW_KIND.workLocation, {
+          label: ' Arbejde ',
+          guardianId: 'dad',
+          workLocationId: 'stil',
+          childId: 'signe',
+          calendarIds: ['a'],
+        }),
+      ),
+    ).toEqual({
+      ...emptyRow(PRINT_ROW_KIND.workLocation, 'Arbejde'),
+      guardianId: 'dad',
+      workLocationId: 'stil',
+    });
+  });
+
   it('keeps exactly one meal scope, preferring the group when both are set', () => {
     expect(
       cleanRow(
@@ -65,6 +83,25 @@ describe('cleanRow', () => {
       showAssignee: true,
       childId: null,
       calendarIds: ['a'],
+    });
+  });
+
+  it('keeps only the calendars and the trimmed title filter on a calendar marker', () => {
+    const cleaned = cleanRow(
+      row(PRINT_ROW_KIND.calendarMarker, {
+        calendarIds: ['a'],
+        titleFilter: '  x  ',
+        assignedToId: 'signe',
+        maxItems: 3,
+        showTime: true,
+        showAssignee: true,
+      }),
+    );
+
+    expect(cleaned).toEqual({
+      ...emptyRow(PRINT_ROW_KIND.calendarMarker, 'Row'),
+      calendarIds: ['a'],
+      titleFilter: 'x',
     });
   });
 
@@ -122,6 +159,11 @@ describe('missingField', () => {
       'print.editor.missing.labelTooLong',
     );
     expect(missingField(row(PRINT_ROW_KIND.blank, { label: 'x'.repeat(40) }))).toBeNull();
+    // Padding is not counted: 40 characters plus spaces is still within the limit.
+    expect(missingField(row(PRINT_ROW_KIND.blank, { label: `  ${'x'.repeat(40)}  ` }))).toBeNull();
+    // The limit is inclusive: exactly 10 calendars are accepted, 11 are not.
+    const ten = Array.from({ length: 10 }, (_, i) => `c${i}`);
+    expect(missingField(row(PRINT_ROW_KIND.calendarMarker, { calendarIds: ten }))).toBeNull();
     const eleven = Array.from({ length: 11 }, (_, i) => `c${i}`);
     expect(missingField(row(PRINT_ROW_KIND.calendarMarker, { calendarIds: eleven }))).toBe(
       'print.editor.missing.tooManyCalendars',
@@ -174,7 +216,60 @@ describe('exampleRows', () => {
       [PRINT_ROW_KIND.blank, 'Notes'],
     ]);
     expect(rows.every((r) => missingField(r) === null)).toBe(true);
-    expect(rows[3]).toMatchObject({ calendarIds: ['family'], assignedToId: 'signe' });
+    expect(rows[3]).toMatchObject({
+      calendarIds: ['family'],
+      assignedToId: 'signe',
+      showTime: true,
+      maxItems: 3,
+      heightWeight: 2,
+    });
+    expect(rows[5]).toMatchObject({ label: 'Appointments', showTime: true, heightWeight: 3 });
+  });
+
+  it('uses at most 10 calendars on the calendar rows', () => {
+    const calendars = Array.from(
+      { length: 11 },
+      (_, i) => ({ id: `cal${i}`, name: `Cal ${i}`, icon: '📅', role: 'Owner' }) as never,
+    );
+    const rows = exampleRows({
+      children: [child('signe', 'Signe')],
+      guardians: [],
+      calendars,
+      workLocations: new Map(),
+      labels,
+    });
+    const expected = Array.from({ length: 10 }, (_, i) => `cal${i}`);
+
+    const calendarRows = rows.filter(
+      (r) => r.kind === PRINT_ROW_KIND.calendarEvents || r.kind === PRINT_ROW_KIND.taskChecklist,
+    );
+    expect(calendarRows).toHaveLength(3);
+    for (const r of calendarRows) {
+      expect(r.calendarIds).toHaveLength(10);
+      expect(r.calendarIds).toEqual(expected);
+    }
+    expect(rows.every((r) => missingField(r) === null)).toBe(true);
+  });
+
+  it('skips archived work locations', () => {
+    const rows = exampleRows({
+      children: [child('signe', 'Signe')],
+      guardians: [guardian('dad', 'Far')],
+      calendars: [],
+      workLocations: new Map([
+        [
+          'dad',
+          [
+            { id: 'old', name: 'Gammel', icon: '🏢', color: '#000', isArchived: true },
+            { id: 'stil', name: 'Stil', icon: '🏢', color: '#000', isArchived: false },
+          ],
+        ],
+      ]),
+      labels,
+    });
+
+    const locations = rows.filter((r) => r.kind === PRINT_ROW_KIND.workLocation);
+    expect(locations.map((r) => [r.label, r.workLocationId])).toEqual([['Far at Stil', 'stil']]);
   });
 
   it('labels a work-location row with the calling name the children use', () => {

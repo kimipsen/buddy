@@ -22,6 +22,7 @@ export type CalendarSummary = Schemas['CalendarSummaryResponse'];
 // GET /calendars/{id}: one calendar with its owning group (CalendarResponse).
 export type CalendarDetail = Schemas['CalendarResponse'];
 
+export type IcalFeedKind = Schemas['IcalFeedKind'];
 export type IcalTokenSummary = Schemas['IcalTokenSummary'];
 
 // Returned exactly once, at creation -- the plaintext token is never retrievable again after this.
@@ -150,12 +151,12 @@ export class CalendarsService {
     );
   }
 
-  createIcalToken(calendarId: string): Promise<IssuedIcalToken> {
+  createIcalToken(calendarId: string, kind: IcalFeedKind): Promise<IssuedIcalToken> {
     return firstValueFrom(
       postIdempotent<IssuedIcalToken>(
         this.http,
         `${this.runtimeConfig.apiBaseUrl}/calendars/${calendarId}/ical-tokens`,
-        {},
+        { kind },
       ),
     );
   }

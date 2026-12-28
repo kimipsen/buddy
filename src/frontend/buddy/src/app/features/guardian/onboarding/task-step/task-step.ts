@@ -78,10 +78,12 @@ export class TaskStep {
 
   // Kept across reloads of the setup while the chosen child is still in it.
   protected readonly childId = linkedSignal<string, string>({
+    // Stryker disable ArrowFunction: the computation reads setup() itself, so it re-runs on every setup change and the key's ids never decide
     source: () =>
       this.setup()
         .children.map((child) => child.id)
         .join(),
+    // Stryker restore ArrowFunction
     computation: (_, previous) => {
       const ids = this.setup().children.map((child) => child.id);
       return previous && ids.includes(previous.value) ? previous.value : (ids[0] ?? '');
@@ -116,6 +118,7 @@ export class TaskStep {
       if (templateIds.length === 0) {
         return NEW_TEMPLATE;
       }
+      // Stryker disable next-line StringLiteral: templateIds[0] is always defined when the length is 1, so the fallback is never used
       return templateIds.length === 1 ? (templateIds[0] ?? '') : '';
     },
   });
@@ -142,12 +145,18 @@ export class TaskStep {
   protected readonly rows = linkedSignal<string, SubtaskRow[]>({
     source: this.templateChoice,
     computation: (choice) =>
+      // Stryker disable next-line ConditionalExpression: with no selected template (the new-routine choice, or '' where the rows are hidden) stepsNeeded is MIN_SUBTASKS too, so both branches give the same rows
       blankRows(choice === NEW_TEMPLATE ? MIN_SUBTASKS : untracked(this.stepsNeeded)),
   });
+  // Nothing is chosen yet (''): no form until the guardian picks a routine or the new-routine option.
+  // A new routine has no template, so stepsNeeded() is MIN_SUBTASKS and the form shows for it too.
   protected readonly needsSubtasks = computed(
-    () => this.templateChoice() === NEW_TEMPLATE || this.stepsNeeded() > 0,
+    () => this.templateChoice() !== '' && this.stepsNeeded() > 0,
   );
   protected readonly canSave = computed(() => {
+    if (this.templateChoice() === '') {
+      return false;
+    }
     const filled = this.rows().filter((row) => row.title.trim() && row.minutes > 0).length;
     const nameOk = this.templateChoice() !== NEW_TEMPLATE || this.name().trim().length > 0;
     return nameOk && filled === this.rows().length && filled >= this.stepsNeeded();
@@ -160,6 +169,7 @@ export class TaskStep {
       if (previous !== undefined && ids.includes(previous.value)) {
         return previous.value;
       }
+      // Stryker disable next-line StringLiteral: ids[0] is always defined when the length is 1, so the fallback is never used
       return ids.length === 1 ? (ids[0] ?? '') : '';
     },
   });
