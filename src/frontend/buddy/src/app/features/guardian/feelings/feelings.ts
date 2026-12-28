@@ -16,6 +16,7 @@ import { MedicinesService } from '../../../core/medicines.service';
 import { SleepDiaryService } from '../../../core/sleep-diary.service';
 import { Card } from '../../../shared/card/card';
 import { FeelingsTrend, TrendDose } from '../../../shared/feelings-trend/feelings-trend';
+import { ChildResult } from '../../../shared/child-result';
 import { Page } from '../../../shared/page/page';
 import {
   SegmentedControl,
@@ -185,7 +186,12 @@ export class GuardianFeelings {
     this.rangeEnd.set(end > this.today ? this.today : end);
   }
 
-  protected onSaved(checkIn: FeelingCheckIn): void {
+  protected onSaved({ childId, value: checkIn }: ChildResult<FeelingCheckIn>): void {
+    // A save that finishes after another child was picked belongs to the child it was for.
+    if (childId !== this.selectedChildId()) {
+      return;
+    }
+
     this.editing.set(null);
     this.selectedDate.set(checkIn.date);
     this.updateLoaded((journal) => ({

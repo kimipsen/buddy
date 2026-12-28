@@ -21,6 +21,7 @@ import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { TranslationService } from '../../../../core/i18n/translation.service';
 import { createAction } from '../../../../shared/action-state/action-state';
 import { Card } from '../../../../shared/card/card';
+import { ChildResult } from '../../../../shared/child-result';
 import { DateSelect } from '../../../../shared/date-select/date-select';
 import { FeelingTagChips } from '../../../../shared/feeling-tag-chips/feeling-tag-chips';
 import { FeelingZoneButtons } from '../../../../shared/feeling-zone-buttons/feeling-zone-buttons';
@@ -60,7 +61,7 @@ export class FeelingsCheckInForm {
   readonly defaultDate = input.required<string>();
   readonly editing = input<FeelingCheckIn | null>(null);
 
-  readonly saved = output<FeelingCheckIn>();
+  readonly saved = output<ChildResult<FeelingCheckIn>>();
   readonly cancelled = output<void>();
 
   protected readonly zone = signal<FeelingZone | null>(null);
@@ -139,21 +140,41 @@ export class FeelingsCheckInForm {
       return;
     }
 
+    // Everything the request needs is read before the await: the form may move to another child
+    // while it runs.
+    const childId = this.childId();
+    const when = this.when();
+    const date = this.date();
+    const time = this.time();
     const content = { zone, tags: this.tags(), note: this.note().trim() };
 
     await this.saving.run(
       true,
       async () => {
-        const saved = editing
-          ? await this.feelings.editCheckIn(this.childId(), editing.id, {
-              ...content,
-              date: this.date(),
-              time: this.time(),
-            })
-          : this.when() === 'now'
-            ? await this.feelings.logCheckIn(this.childId(), content, null, null)
-            : await this.feelings.logCheckIn(this.childId(), content, this.date(), this.time());
-        this.saved.emit(saved);
+        let saved: FeelingCheckIn;
+
+        try {
+          saved = editing
+            ? await this.feelings.editCheckIn(childId, editing.id, { ...content, date, time })
+            : when === 'now'
+              ? await this.feelings.logCheckIn(childId, content, null, null)
+              : await this.feelings.logCheckIn(childId, content, date, time);
+        } catch (error: unknown) {
+          // A failure for a child no longer shown is not this form's to report.
+          if (this.childId() !== childId) {
+            return;
+          }
+
+          throw error;
+        }
+
+        this.saved.emit({ childId, value: saved });
+
+        // The form now belongs to another child: leave its content, notice and busy state alone.
+        if (this.childId() !== childId) {
+          return;
+        }
+
         this.reset(null);
         this.savedNotice.set(true);
       },

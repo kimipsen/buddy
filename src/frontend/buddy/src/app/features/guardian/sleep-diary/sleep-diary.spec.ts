@@ -357,6 +357,132 @@ describe('GuardianSleepDiary', () => {
     expect(button(compiled, 'Save notes')!.disabled).toBe(true);
   });
 
+  describe('a save that finishes after switching child', () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => (resolve = r));
+      return { promise, resolve };
+    }
+
+    // c1 and c2 each have their own history; c1's list answers with whatever the late save stored.
+    function perChildList(c1: () => SleepDiaryEntries, c2Extra: SleepEntry[] = []) {
+      return vi.fn(async (childId: string): Promise<SleepDiaryEntries> => {
+        if (childId === 'c1') {
+          return c1();
+        }
+        return {
+          sleepHygieneNotes: 'Sam notes',
+          entries: [entry('2026-03-14', '22:15'), ...c2Extra],
+        };
+      });
+    }
+
+    async function switchTo(
+      fixture: ComponentFixture<unknown>,
+      compiled: HTMLElement,
+      index: number,
+    ): Promise<void> {
+      const select = compiled.querySelector<HTMLSelectElement>('#sleepDiaryChildId')!;
+      select.value = select.options[index].value;
+      select.dispatchEvent(new Event('change'));
+      await settle(fixture);
+    }
+
+    function expectChild2Untouched(compiled: HTMLElement, fixture: ComponentFixture<unknown>) {
+      const rows = rowsOf(compiled);
+      expect(rows).toHaveLength(14);
+      expect(rows[1].textContent).toContain('10:15');
+      expect(rows[0].textContent).not.toContain('7:45');
+      expect(compiled.querySelector<HTMLTextAreaElement>('#sleepHygieneNotes')!.value).toBe(
+        'Sam notes',
+      );
+      expect(
+        (fixture.componentInstance as unknown as { selectedDate(): string }).selectedDate(),
+      ).toBe('2026-03-15');
+    }
+
+    it('keeps the other child’s history when a night is saved late', async () => {
+      const save = deferred<SleepEntry>();
+      let saved = false;
+      const { fixture, compiled } = await setup({
+        sleepDiary: {
+          listEntries: perChildList(() => ({
+            sleepHygieneNotes: 'Curtains',
+            entries: saved ? [entry('2026-03-15', '19:45')] : [],
+          })),
+          logEntry: vi.fn(() => save.promise),
+        },
+      });
+
+      button(compiled, 'Save night')!.click();
+      await switchTo(fixture, compiled, 1);
+      saved = true;
+      save.resolve(entry('2026-03-15', '19:45'));
+      await settle(fixture);
+
+      expectChild2Untouched(compiled, fixture);
+
+      await switchTo(fixture, compiled, 0);
+      expect(rowsOf(compiled)[0].textContent).toContain('7:45');
+    });
+
+    it('keeps the other child’s history when a night is cleared late', async () => {
+      const clear = deferred<void>();
+      let cleared = false;
+      const { fixture, compiled } = await setup({
+        sleepDiary: {
+          // Sam has a 15 March night too, so applying the clear to Sam would remove it.
+          listEntries: perChildList(
+            () => ({
+              sleepHygieneNotes: 'Curtains',
+              entries: cleared ? [] : [entry('2026-03-15', '21:00')],
+            }),
+            [entry('2026-03-15', '23:30')],
+          ),
+          clearEntry: vi.fn(() => clear.promise),
+        },
+      });
+
+      button(compiled, 'Clear this night')!.click();
+      await switchTo(fixture, compiled, 1);
+      cleared = true;
+      clear.resolve();
+      await settle(fixture);
+
+      expectChild2Untouched(compiled, fixture);
+      expect(rowsOf(compiled)[0].textContent).toContain('11:30');
+
+      await switchTo(fixture, compiled, 0);
+      expect(rowsOf(compiled)[0].textContent).not.toContain('9:00');
+    });
+
+    it('keeps the other child’s notes when notes are saved late', async () => {
+      const save = deferred<void>();
+      let notes = 'Curtains';
+      const { fixture, compiled } = await setup({
+        sleepDiary: {
+          listEntries: perChildList(() => ({ sleepHygieneNotes: notes, entries: [] })),
+          updateHygieneNotes: vi.fn(() => save.promise),
+        },
+      });
+
+      type(compiled.querySelector<HTMLTextAreaElement>('#sleepHygieneNotes')!, 'Blackout blinds');
+      await settle(fixture);
+      button(compiled, 'Save notes')!.click();
+      await switchTo(fixture, compiled, 1);
+      notes = 'Blackout blinds';
+      save.resolve();
+      await settle(fixture);
+
+      expectChild2Untouched(compiled, fixture);
+
+      await switchTo(fixture, compiled, 0);
+      expect(compiled.querySelector<HTMLTextAreaElement>('#sleepHygieneNotes')!.value).toBe(
+        'Blackout blinds',
+      );
+    });
+  });
+
   it('does not reload when the child and window come back the same', async () => {
     const { fixture, compiled, sleepDiary } = await setup();
     const select = compiled.querySelector<HTMLSelectElement>('#sleepDiaryChildId')!;

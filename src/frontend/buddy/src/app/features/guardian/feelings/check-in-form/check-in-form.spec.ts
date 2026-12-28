@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { FEELING_WORDS, MAX_TAGS } from '../../../../core/feelings';
 import { FeelingCheckIn, FeelingsService } from '../../../../core/feelings.service';
+import { ChildResult } from '../../../../shared/child-result';
 import { FeelingsCheckInForm } from './check-in-form';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -141,7 +142,7 @@ describe('FeelingsCheckInForm', () => {
 
   it('edits an observation in full and emits it', async () => {
     const { fixture, feelings, el } = await setup(observation);
-    const saved: FeelingCheckIn[] = [];
+    const saved: ChildResult<FeelingCheckIn>[] = [];
     fixture.componentInstance.saved.subscribe((c) => saved.push(c));
 
     expect(el.textContent).toContain('Edit the observation');
@@ -159,7 +160,145 @@ describe('FeelingsCheckInForm', () => {
       date: '2026-10-12',
       time: '15:10',
     });
-    expect(saved).toEqual([observation]);
+    expect(saved).toEqual([{ childId: 'child-1', value: observation }]);
+  });
+
+  describe('a save that finishes after the child changed', () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    async function switchTo(fixture: ComponentFixture<unknown>, id: string) {
+      fixture.componentRef.setInput('childId', id);
+      await settle(fixture);
+    }
+
+    it('keeps the new child’s form, Save disabled and no notice, until its own save finishes', async () => {
+      const { fixture, feelings, el } = await setup();
+      const first = deferred<FeelingCheckIn>();
+      const second = deferred<FeelingCheckIn>();
+      feelings.logCheckIn.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+      await pickZone(fixture, el, 'Blue');
+      button(el, 'Save').click();
+      await settle(fixture);
+      await switchTo(fixture, 'child-2');
+      await pickZone(fixture, el, 'Red');
+      button(el, 'Save').click();
+      await settle(fixture);
+
+      first.resolve(observation);
+      await settle(fixture);
+
+      expect(el.querySelector('button[data-zone="Red"]')?.getAttribute('aria-pressed')).toBe(
+        'true',
+      );
+      expect(button(el, 'Save').disabled).toBe(true);
+      expect(savedShown(el)).toBe(false);
+
+      second.resolve(observation);
+      await settle(fixture);
+
+      expect(feelings.logCheckIn).toHaveBeenLastCalledWith(
+        'child-2',
+        { zone: 'Red', tags: [], note: '' },
+        null,
+        null,
+      );
+      expect(savedShown(el)).toBe(true);
+      expect(el.querySelector('button[data-zone][aria-pressed="true"]')).toBeNull();
+    });
+
+    it('still tells the page which child the late save was for', async () => {
+      const { fixture, feelings, el } = await setup();
+      const first = deferred<FeelingCheckIn>();
+      feelings.logCheckIn.mockReturnValueOnce(first.promise);
+      const saved: ChildResult<FeelingCheckIn>[] = [];
+      fixture.componentInstance.saved.subscribe((c) => saved.push(c));
+
+      await pickZone(fixture, el, 'Blue');
+      button(el, 'Save').click();
+      await settle(fixture);
+      await switchTo(fixture, 'child-2');
+      first.resolve(observation);
+      await settle(fixture);
+
+      expect(saved).toEqual([{ childId: 'child-1', value: observation }]);
+      expect(savedShown(el)).toBe(false);
+    });
+
+    it('shows no error for the new child when the first save fails', async () => {
+      const { fixture, feelings, el } = await setup();
+      const first = deferred<FeelingCheckIn>();
+      feelings.logCheckIn.mockReturnValueOnce(first.promise);
+
+      await pickZone(fixture, el, 'Blue');
+      button(el, 'Save').click();
+      await settle(fixture);
+      await switchTo(fixture, 'child-2');
+      first.reject(new Error('500'));
+      await settle(fixture);
+
+      expect(el.textContent).not.toContain('Unable to save the check-in.');
+    });
+
+    it('still shows the error when the save for the shown child fails', async () => {
+      const { fixture, feelings, el } = await setup();
+      feelings.logCheckIn.mockRejectedValueOnce(new Error('500'));
+
+      await pickZone(fixture, el, 'Blue');
+      button(el, 'Save').click();
+      await settle(fixture);
+
+      expect(el.textContent).toContain('Unable to save the check-in.');
+    });
+
+    it('uses the child, moment and date the save was started with', async () => {
+      const { fixture, feelings, el } = await setup();
+      const first = deferred<FeelingCheckIn>();
+      feelings.logCheckIn.mockReturnValueOnce(first.promise);
+
+      await pickZone(fixture, el, 'Blue');
+      button(el, 'Earlier').click();
+      await settle(fixture);
+      fixture.componentInstance['time'].set('15:10');
+      await settle(fixture);
+      button(el, 'Save').click();
+      await switchTo(fixture, 'child-2');
+
+      expect(feelings.logCheckIn).toHaveBeenCalledWith(
+        'child-1',
+        { zone: 'Blue', tags: [], note: '' },
+        '2026-10-12',
+        '15:10',
+      );
+    });
+
+    // Accepted: A, then B, then A again while the save runs. The form is for child 1 again when the
+    // result arrives, so it is applied, and what was half-typed for child 1 since is reset.
+    it('applies the result when the form is back on the same child', async () => {
+      const { fixture, feelings, el } = await setup();
+      const first = deferred<FeelingCheckIn>();
+      feelings.logCheckIn.mockReturnValueOnce(first.promise);
+
+      await pickZone(fixture, el, 'Blue');
+      button(el, 'Save').click();
+      await settle(fixture);
+      await switchTo(fixture, 'child-2');
+      await switchTo(fixture, 'child-1');
+      await pickZone(fixture, el, 'Red');
+      first.resolve(observation);
+      await settle(fixture);
+
+      expect(savedShown(el)).toBe(true);
+      expect(el.querySelector('button[data-zone][aria-pressed="true"]')).toBeNull();
+    });
   });
 
   it('shows the save error', async () => {

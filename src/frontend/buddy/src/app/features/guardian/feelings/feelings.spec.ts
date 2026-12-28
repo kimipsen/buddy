@@ -447,7 +447,10 @@ describe('GuardianFeelings', () => {
 
       buttonByText(el, 'Edit')!.click();
       await settle(fixture);
-      instance(fixture, FeelingsCheckInForm).saved.emit(checkIn({ id: 'new', date: '2026-10-12' }));
+      instance(fixture, FeelingsCheckInForm).saved.emit({
+        childId: 'emil',
+        value: checkIn({ id: 'new', date: '2026-10-12' }),
+      });
       await settle(fixture);
 
       expect(instance(fixture, FeelingsCheckInForm).editing()).toBeNull();
@@ -457,9 +460,10 @@ describe('GuardianFeelings', () => {
     it('replaces a re-saved check-in and keeps the others', async () => {
       const { fixture, el } = await setup();
 
-      instance(fixture, FeelingsCheckInForm).saved.emit(
-        checkIn({ id: 'today', zone: 'Green', time: '09:00' }),
-      );
+      instance(fixture, FeelingsCheckInForm).saved.emit({
+        childId: 'emil',
+        value: checkIn({ id: 'today', zone: 'Green', time: '09:00' }),
+      });
       await settle(fixture);
 
       expect(
@@ -476,6 +480,49 @@ describe('GuardianFeelings', () => {
       const todayRow = el.querySelector(`tr[data-date="${TODAY}"]`) as HTMLElement;
       expect(todayRow.textContent).toContain('Ready (green)');
       expect(todayRow.textContent).not.toContain('Wound up');
+    });
+
+    it('ignores a late check-in save for another child: the edit, day and list stay', async () => {
+      const { fixture, el } = await setup([EMIL, SOFIE], {
+        checkIns: [observation({ id: 'obs' })],
+      });
+      const form = instance(fixture, FeelingsCheckInForm);
+
+      await pick(fixture, 'sofie');
+      buttonByText(el, 'Edit')!.click();
+      await settle(fixture);
+      const before = internals(fixture).checkIns();
+
+      form.saved.emit({ childId: 'emil', value: checkIn({ id: 'late', date: '2026-10-01' }) });
+      await settle(fixture);
+
+      expect(form.editing()?.id).toBe('obs');
+      expect(instance(fixture, FeelingsDayDetail).date()).toBe(TODAY);
+      expect(internals(fixture).checkIns()).toEqual(before);
+
+      await pick(fixture, 'emil');
+      expect(
+        internals(fixture)
+          .checkIns()
+          .map((c) => c.id),
+      ).not.toContain('late');
+    });
+
+    it('still closes the edit and moves the day for a save for the selected child', async () => {
+      const { fixture, el } = await setup([EMIL, SOFIE], {
+        checkIns: [observation({ id: 'obs' })],
+      });
+
+      buttonByText(el, 'Edit')!.click();
+      await settle(fixture);
+      instance(fixture, FeelingsCheckInForm).saved.emit({
+        childId: 'emil',
+        value: checkIn({ id: 'new', date: '2026-10-12' }),
+      });
+      await settle(fixture);
+
+      expect(instance(fixture, FeelingsCheckInForm).editing()).toBeNull();
+      expect(instance(fixture, FeelingsDayDetail).date()).toBe('2026-10-12');
     });
 
     it('clears the edit only when the edited check-in is removed', async () => {
@@ -567,7 +614,10 @@ describe('GuardianFeelings', () => {
       const base = { date: '2026-10-13', time: '08:00', recordedAt: '2026-10-13T06:00:00Z' };
       const { fixture } = await setup([EMIL], { checkIns: [checkIn({ ...base, ...existing })] });
 
-      instance(fixture, FeelingsCheckInForm).saved.emit(checkIn({ ...base, ...saved }));
+      instance(fixture, FeelingsCheckInForm).saved.emit({
+        childId: 'emil',
+        value: checkIn({ ...base, ...saved }),
+      });
       await settle(fixture);
 
       expect(

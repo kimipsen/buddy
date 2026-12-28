@@ -6,6 +6,7 @@ import { addDaysIso, buildDateRangeIso, todayIsoDate } from '../../../../core/da
 import { ChildSummary, GuardiansService } from '../../../../core/guardians.service';
 import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { MedicineEffectNote, MedicinesService } from '../../../../core/medicines.service';
+import { ChildResult } from '../../../../shared/child-result';
 import { Page } from '../../../../shared/page/page';
 import { EffectDays } from './effect-days/effect-days';
 import { EffectInclusion } from './effect-inclusion/effect-inclusion';
@@ -128,13 +129,23 @@ export class GuardianMedicineEffects {
     }
   }
 
-  protected onSaved(note: MedicineEffectNote): void {
+  // A result for a child no longer shown is dropped: a save that finishes after the guardian
+  // switched child belongs to the other child's notes.
+  protected onSaved({ childId, value: note }: ChildResult<MedicineEffectNote>): void {
+    if (childId !== this.selectedChildId()) {
+      return;
+    }
+
     // Stryker disable next-line MethodExpression,ConditionalExpression: equivalent -- the old note stays beside the new one, but notesByDate is built in order and the new note comes last and wins, so the DOM is the same
     this.updateDayNotes((notes) => [...notes.filter((n) => n.date !== note.date), note]);
     this.periodNotes.reload();
   }
 
-  protected onCleared(date: string): void {
+  protected onCleared({ childId, value: date }: ChildResult<string>): void {
+    if (childId !== this.selectedChildId()) {
+      return;
+    }
+
     this.updateDayNotes((notes) => notes.filter((n) => n.date !== date));
     this.periodNotes.reload();
   }
