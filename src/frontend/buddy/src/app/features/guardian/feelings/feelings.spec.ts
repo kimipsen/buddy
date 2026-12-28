@@ -378,6 +378,24 @@ describe('GuardianFeelings', () => {
       expect(instance(fixture, FeelingsCheckInForm).childId()).toBe('sofie');
     });
 
+    it('AC6: empties the check-in form and hides "Saved." when you pick another child', async () => {
+      const { fixture, el } = await setup([EMIL, SOFIE]);
+      const form = instance(fixture, FeelingsCheckInForm);
+
+      (el.querySelector('button[data-zone="Blue"]') as HTMLButtonElement).click();
+      await settle(fixture);
+      buttonByText(el, 'Save')!.click();
+      await settle(fixture);
+      (el.querySelector('button[data-zone="Red"]') as HTMLButtonElement).click();
+      await settle(fixture);
+
+      await pick(fixture, 'sofie');
+
+      expect(form['zone']()).toBeNull();
+      expect(el.querySelector('button[data-zone][aria-pressed="true"]')).toBeNull();
+      expect(el.querySelector('app-feelings-check-in-form [role="status"]')).toBeNull();
+    });
+
     it('closes an open edit when you pick another day', async () => {
       const { fixture, el } = await setup([EMIL], { checkIns: [observation({ id: 'obs' })] });
 
