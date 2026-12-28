@@ -132,7 +132,6 @@ export class MealPicker {
   protected onQueryInput(event: Event): void {
     const value = (event.target as HTMLInputElement).value;
     const query = this.open() ? value : typedAfterLabel(value, this.selectionLabel());
-    // Typing in a closed picker reopens it, which clears the query, so set the query afterwards.
     if (!this.open()) {
       this.openDropdown();
     }
