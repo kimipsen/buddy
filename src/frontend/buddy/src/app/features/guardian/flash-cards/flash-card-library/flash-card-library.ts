@@ -101,6 +101,7 @@ export class FlashCardLibrary {
   // The set being edited, as the page last knows it: card changes arrive through the sets input.
   protected readonly editedSet = computed(() => {
     const id = this.draft()?.id;
+    // Stryker disable next-line ConditionalExpression: set ids are required strings, so find() on an undefined id returns undefined, the same as the early return
     return id === undefined ? undefined : this.sets().find((set) => set.id === id);
   });
   protected readonly example = computed(() => {
