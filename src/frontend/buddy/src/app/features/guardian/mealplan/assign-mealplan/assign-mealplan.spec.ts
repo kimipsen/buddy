@@ -342,6 +342,27 @@ describe('AssignMealplan', () => {
       expect(pickerInput(compiled, today, 'Lunch').value).toBe('🌮 Tacos');
     });
 
+    it('does not reassign the slot when Enter is pressed after Escape closed the picker', async () => {
+      const { fixture, mealplans } = await setup({
+        mealplans: {
+          listMealPlan: vi.fn(async () => [
+            entry({ slot: 'Lunch', mealId: 'meal-2', mealName: 'Tacos', icon: '🌮' }),
+          ]),
+        },
+      });
+      await settle(fixture);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      openPicker(fixture, today, 'Lunch');
+      const input = pickerInput(compiled, today, 'Lunch');
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await settle(fixture);
+
+      expect(mealplans.assignMealToSlot).not.toHaveBeenCalled();
+      expect(pickerInput(compiled, today, 'Lunch').value).toBe('🌮 Tacos');
+    });
+
     it('sends empty notes -- the grid has no control for entering them', async () => {
       const { fixture, mealplans } = await setup();
       await settle(fixture);
