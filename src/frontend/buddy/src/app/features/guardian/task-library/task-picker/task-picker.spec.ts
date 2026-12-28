@@ -97,6 +97,14 @@ describe('TaskPicker', () => {
     fireEvent(fixture, new Event('input'));
   }
 
+  // Types more text after whatever the field currently shows, as a key press does: the closed
+  // picker shows the selection's label, so this appends to the label rather than replacing it.
+  function appendToQuery(fixture: ComponentFixture<TaskPicker>, text: string): void {
+    const input = textInput(fixture.nativeElement as HTMLElement);
+    input.value += text;
+    fireEvent(fixture, new Event('input'));
+  }
+
   function pressKey(fixture: ComponentFixture<TaskPicker>, key: string): void {
     // Bubbles like a real key press: Escape is handled on the component host.
     fireEvent(fixture, new KeyboardEvent('keydown', { key, bubbles: true }));
@@ -108,6 +116,14 @@ describe('TaskPicker', () => {
 
   function findTemplateOption(compiled: HTMLElement, name: string): HTMLButtonElement {
     return optionButtons(compiled).find((button) => button.textContent?.includes(name))!;
+  }
+
+  // The names of the templates the open list shows, in list order (the "no template" option is
+  // left out).
+  function listedNames(compiled: HTMLElement): string[] {
+    return ['Get ready for school', 'Bedtime routine', 'Weekend chores'].filter(
+      (name) => findTemplateOption(compiled, name) !== undefined,
+    );
   }
 
   function clickOption(fixture: ComponentFixture<TaskPicker>, name: string): void {
@@ -335,15 +351,14 @@ describe('TaskPicker', () => {
       expect(onTemplateIdChange).not.toHaveBeenCalled();
     });
 
-    it('does nothing on Enter after Escape is pressed on a picker that is already closed', async () => {
-      const { fixture, compiled, onTemplateIdChange } = await setup({ templateId: 'template-2' });
+    it('typing in a closed picker reopens the list and Enter picks the first match', async () => {
+      const { fixture, compiled, onTemplateIdChange } = await setup({ templateId: '' });
 
-      typeQuery(fixture, 'chores'); // dispatches only `input`, so the dropdown stays closed
-      expect(compiled.querySelector('ul')).toBeFalsy();
-      pressKey(fixture, 'Escape');
+      typeQuery(fixture, 'chores'); // dispatches only `input`, so the picker starts closed
+      expect(listedNames(compiled)).toEqual(['Weekend chores']);
       pressKey(fixture, 'Enter');
 
-      expect(onTemplateIdChange).not.toHaveBeenCalled();
+      expect(onTemplateIdChange).toHaveBeenCalledExactlyOnceWith('template-3');
     });
 
     it('does nothing on Enter after a selection closed the list', async () => {
@@ -365,6 +380,168 @@ describe('TaskPicker', () => {
 
       expect(textInput(compiled).value).toBe('🌙 Bedtime routine');
       expect(onTemplateIdChange).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('typing in a closed picker', () => {
+    function reselect(fixture: ComponentFixture<TaskPicker>, templateId: string): void {
+      // The parent feeds the emitted id back in, which is what makes the closed field show it.
+      fixture.componentRef.setInput('templateId', templateId);
+      fixture.detectChanges();
+    }
+
+    it('reopens the list with the single typed character as the query', async () => {
+      const { fixture, compiled } = await setup({ templateId: '' });
+
+      typeQuery(fixture, 'w');
+
+      expect(listedNames(compiled)).toEqual(['Weekend chores']);
+      expect(textInput(compiled).value).toBe('w');
+    });
+
+    it('does nothing on Enter without typing after Escape', async () => {
+      const { fixture, onTemplateIdChange } = await setup({ templateId: 'template-2' });
+      openDropdown(fixture);
+      pressKey(fixture, 'Escape');
+
+      pressKey(fixture, 'Enter');
+
+      expect(onTemplateIdChange).not.toHaveBeenCalled();
+    });
+
+    it('does nothing on Enter without typing after a pick with Enter', async () => {
+      const { fixture, onTemplateIdChange } = await setup({ templateId: '' });
+      openDropdown(fixture);
+      pressKey(fixture, 'Enter');
+
+      pressKey(fixture, 'Enter');
+
+      expect(onTemplateIdChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('reopens when typing after a pick with Enter', async () => {
+      const { fixture, compiled } = await setup({ templateId: '' });
+      openDropdown(fixture);
+      pressKey(fixture, 'Enter');
+      expect(compiled.querySelector('ul')).toBeFalsy();
+
+      typeQuery(fixture, 'chores');
+
+      expect(listedNames(compiled)).toEqual(['Weekend chores']);
+    });
+
+    it('reopens when typing after Escape', async () => {
+      const { fixture, compiled } = await setup({ templateId: '' });
+      openDropdown(fixture);
+      pressKey(fixture, 'Escape');
+      expect(compiled.querySelector('ul')).toBeFalsy();
+
+      typeQuery(fixture, 'chores');
+
+      expect(listedNames(compiled)).toEqual(['Weekend chores']);
+    });
+
+    it('stays closed when the picker is disabled', async () => {
+      const { fixture, compiled } = await setup({ disabled: true });
+
+      typeQuery(fixture, 'chores');
+
+      expect(compiled.querySelector('ul')).toBeFalsy();
+    });
+
+    it('does not reposition or reset an open picker while typing', async () => {
+      const { fixture, compiled } = await setup();
+      const rect = vi
+        .spyOn(compiled, 'getBoundingClientRect')
+        .mockReturnValue(DOMRect.fromRect({ x: 40, y: 100, width: 160, height: 32 }));
+      openDropdown(fixture);
+      typeQuery(fixture, 'b');
+      const firstTop = compiled.querySelector('ul')!.style.top;
+
+      rect.mockReturnValue(DOMRect.fromRect({ x: 40, y: 300, width: 160, height: 32 }));
+      typeQuery(fixture, 'be');
+
+      expect(textInput(compiled).value).toBe('be');
+      expect(listedNames(compiled)).toEqual(['Bedtime routine']);
+      expect(compiled.querySelector('ul')!.style.top).toBe(firstTop);
+      expect(rect).toHaveBeenCalledTimes(1);
+    });
+
+    describe('with a template selected', () => {
+      it('treats text typed after the label as the query alone', async () => {
+        const { fixture, compiled } = await setup({ templateId: 'template-2' });
+
+        appendToQuery(fixture, 'w');
+
+        expect(listedNames(compiled)).toEqual(['Weekend chores']);
+        expect(textInput(compiled).value).toBe('w');
+      });
+
+      it('picks the first match on Enter', async () => {
+        const { fixture, onTemplateIdChange } = await setup({ templateId: 'template-2' });
+
+        appendToQuery(fixture, 'w');
+        pressKey(fixture, 'Enter');
+
+        expect(onTemplateIdChange).toHaveBeenCalledExactlyOnceWith('template-3');
+      });
+
+      it('treats text typed after the label as the query alone after a pick with Enter', async () => {
+        const { fixture, compiled, onTemplateIdChange } = await setup({ templateId: '' });
+        openDropdown(fixture);
+        typeQuery(fixture, 'chores');
+        pressKey(fixture, 'Enter');
+        reselect(fixture, onTemplateIdChange.mock.calls[0][0]);
+        expect(textInput(compiled).value).toBe('🧹 Weekend chores');
+
+        appendToQuery(fixture, 'c');
+
+        expect(listedNames(compiled)).toEqual(['Get ready for school', 'Weekend chores']);
+        expect(textInput(compiled).value).toBe('c');
+      });
+
+      it('treats text typed after the label as the query alone after Escape', async () => {
+        const { fixture, compiled } = await setup({ templateId: 'template-3' });
+        openDropdown(fixture);
+        pressKey(fixture, 'Escape');
+        expect(textInput(compiled).value).toBe('🧹 Weekend chores');
+
+        appendToQuery(fixture, 'c');
+
+        expect(listedNames(compiled)).toEqual(['Get ready for school', 'Weekend chores']);
+        expect(textInput(compiled).value).toBe('c');
+      });
+
+      it('lists every template when the whole selection text is deleted', async () => {
+        const { fixture, compiled } = await setup({ templateId: 'template-2' });
+
+        typeQuery(fixture, '');
+
+        expect(listedNames(compiled)).toEqual([
+          'Get ready for school',
+          'Bedtime routine',
+          'Weekend chores',
+        ]);
+      });
+
+      it.each([
+        ['one character is deleted from the label', '🌙 Bedtime routin'],
+        ['a character is inserted inside the label', '🌙 Bedtxime routine'],
+      ])('searches the edited text as it is when %s', async (_name, edited) => {
+        const { fixture, compiled, onTemplateIdChange } = await setup({
+          templateId: 'template-2',
+        });
+
+        typeQuery(fixture, edited);
+
+        expect(optionButtons(compiled)).toHaveLength(1);
+        expect(compiled.textContent).toContain('No templates match.');
+        expect(textInput(compiled).value).toBe(edited);
+
+        pressKey(fixture, 'Enter');
+
+        expect(onTemplateIdChange).not.toHaveBeenCalled();
+      });
     });
   });
 
