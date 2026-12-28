@@ -1,4 +1,13 @@
-import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { MAX_NOTE_LENGTH, MAX_TAGS, tagsFittingZone } from '../../../../core/feelings';
@@ -77,6 +86,16 @@ export class FeelingsCheckInForm {
   );
 
   constructor() {
+    // Another child starts from an empty form. Registered before the editing() effect, so an edit
+    // set in the same turn as the child still wins.
+    effect(() => {
+      this.childId();
+      untracked(() => {
+        this.reset(null);
+        this.savedNotice.set(false);
+      });
+    });
+
     // A new edit (or the end of one) refills the form.
     effect(() => {
       const editing = this.editing();

@@ -415,4 +415,122 @@ describe('FeelingsCheckInForm', () => {
     expect(fixture.componentInstance['date']()).toBe('');
     expect(fixture.componentInstance['time']()).toBe('');
   });
+
+  describe('when the selected child changes', () => {
+    async function dirty(editing: FeelingCheckIn | null = null) {
+      const ctx = await setup(editing);
+      if (!editing) {
+        await pickZone(ctx.fixture, ctx.el, 'Blue');
+        button(ctx.el, 'Tired').click();
+        await setNote(ctx.fixture, ctx.el, 'draft');
+        button(ctx.el, 'Earlier').click();
+        await settle(ctx.fixture);
+      }
+      return ctx;
+    }
+
+    async function switchChild(fixture: ComponentFixture<unknown>, id = 'child-2') {
+      fixture.componentRef.setInput('childId', id);
+      await settle(fixture);
+    }
+
+    it('AC1: empties a half-filled form', async () => {
+      const { fixture, el } = await dirty();
+
+      await switchChild(fixture);
+
+      const form = fixture.componentInstance as unknown as Record<string, () => unknown>;
+      expect(form['zone']()).toBeNull();
+      expect(form['tags']()).toEqual([]);
+      expect(form['note']()).toBe('');
+      expect(form['when']()).toBe('now');
+      expect(form['date']()).toBe('');
+      expect(form['time']()).toBe('');
+      expect(el.querySelector('button[data-zone][aria-pressed="true"]')).toBeNull();
+      expect((el.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
+    });
+
+    it('AC2: keeps a fresh form empty', async () => {
+      const { fixture, el } = await setup();
+
+      await switchChild(fixture);
+
+      expect(fixture.componentInstance['zone']()).toBeNull();
+      expect(savedShown(el)).toBe(false);
+    });
+
+    it('AC3: hides the "Saved." notice', async () => {
+      const { fixture, el } = await setup();
+      await saveOne(fixture, el);
+      expect(savedShown(el)).toBe(true);
+
+      await switchChild(fixture);
+
+      expect(savedShown(el)).toBe(false);
+    });
+
+    it('AC4: clears a save error', async () => {
+      const { fixture, feelings, el } = await setup();
+      feelings.logCheckIn.mockRejectedValueOnce(new Error('400'));
+      await pickZone(fixture, el, 'Green');
+      button(el, 'Save').click();
+      await settle(fixture);
+      expect(el.textContent).toContain('Unable to save the check-in.');
+
+      await switchChild(fixture);
+
+      expect(el.textContent).not.toContain('Unable to save the check-in.');
+    });
+
+    it('AC5: saves the next observation for the new child', async () => {
+      const { fixture, feelings, el } = await dirty();
+
+      await switchChild(fixture);
+      await pickZone(fixture, el, 'Yellow');
+      button(el, 'Save').click();
+      await settle(fixture);
+
+      expect(feelings.logCheckIn).toHaveBeenCalledWith(
+        'child-2',
+        { zone: 'Yellow', tags: [], note: '' },
+        null,
+        null,
+      );
+    });
+
+    it('R5: an edit set together with the child stays filled in', async () => {
+      const { fixture, el } = await dirty();
+
+      fixture.componentRef.setInput('childId', 'child-2');
+      fixture.componentRef.setInput('editing', observation);
+      await settle(fixture);
+
+      expect(pressed(el, 'Angry')).toBe(true);
+      expect(el.querySelector('button[data-zone="Red"]')?.getAttribute('aria-pressed')).toBe(
+        'true',
+      );
+      expect((el.querySelector('textarea') as HTMLTextAreaElement).value).toBe('At pickup');
+    });
+
+    it('R5: the end of an edit set together with the child leaves an empty form', async () => {
+      const { fixture, el } = await dirty(observation);
+
+      fixture.componentRef.setInput('childId', 'child-2');
+      fixture.componentRef.setInput('editing', null);
+      await settle(fixture);
+
+      expect(fixture.componentInstance['zone']()).toBeNull();
+      expect((el.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
+    });
+
+    it('R7: an open edit is emptied when only the child changes', async () => {
+      const { fixture } = await dirty(observation);
+
+      await switchChild(fixture);
+
+      expect(fixture.componentInstance['zone']()).toBeNull();
+      expect(fixture.componentInstance['tags']()).toEqual([]);
+      expect(fixture.componentInstance['note']()).toBe('');
+    });
+  });
 });
