@@ -88,15 +88,16 @@ export class FirstThenBoardForm {
     }
 
     this.confirming.set(false);
-    this.submitted.emit({
-      first: { title: this.firstTitle().trim(), icon: this.firstIcon().trim() },
-      then: { title: this.thenTitle().trim(), icon: this.thenIcon().trim() },
-      thenMinutes: this.thenMinutes(),
-    });
+    this.submitted.emit(this.draft());
   }
 
   protected cancel(): void {
     this.confirming.set(false);
+  }
+
+  // Whether the form still holds this board, unchanged since it was submitted.
+  holds(draft: BoardDraft): boolean {
+    return JSON.stringify(this.draft()) === JSON.stringify(draft);
   }
 
   // Called by the page once the board is saved, so the next board starts empty.
@@ -115,6 +116,14 @@ export class FirstThenBoardForm {
 
   protected setLength(value: string): void {
     this.thenMinutes.set(value === '' ? null : Number(value));
+  }
+
+  private draft(): BoardDraft {
+    return {
+      first: { title: this.firstTitle().trim(), icon: this.firstIcon().trim() },
+      then: { title: this.thenTitle().trim(), icon: this.thenIcon().trim() },
+      thenMinutes: this.thenMinutes(),
+    };
   }
 
   private starters(cards: readonly StarterCard[]): FirstThenCard[] {

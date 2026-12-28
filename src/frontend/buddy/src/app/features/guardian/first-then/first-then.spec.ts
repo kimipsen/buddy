@@ -404,6 +404,28 @@ describe('GuardianFirstThen', () => {
     expect(compiled.querySelector<HTMLInputElement>('#firstThenFirstTitle')!.value).toBe('Reading');
   });
 
+  it('does not offer a late saved board to the other child', async () => {
+    const save = deferred<FirstThenBoard>();
+    const { fixture, compiled } = await setup({
+      children: [child('emil', 'Emil'), child('ida', 'Ida')],
+      views: { emil: view(none), ida: view(none) },
+      firstThen: { setBoard: vi.fn(() => save.promise) },
+    });
+
+    chip(compiled, 'Homework')!.click();
+    chip(compiled, 'iPad')!.click();
+    await settle(fixture);
+    button(compiled, 'Show to Emil')!.click();
+    await settle(fixture);
+    await switchTo(fixture, compiled, 1);
+
+    save.resolve(board());
+    await settle(fixture);
+
+    expect(compiled.querySelector<HTMLInputElement>('#firstThenFirstTitle')!.value).toBe('');
+    expect(button(compiled, 'Show to Ida')!.disabled).toBe(true);
+  });
+
   it('switches child with the selector', async () => {
     const { fixture, compiled, firstThen } = await setup({
       children: [child('emil', 'Emil'), child('ida', 'Ida')],

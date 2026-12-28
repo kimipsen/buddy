@@ -148,9 +148,11 @@ export class GuardianFirstThen implements OnInit, OnDestroy {
 
     await this.run('firstThen.guardian.saveError', async () => {
       await this.firstThen.setBoard(childId, { revision: this.revision(), ...draft });
-      // The form is shared by every child: only the child it was filled in for starts over.
-      if (this.selectedChildId() === childId) {
-        this.form()?.reset();
+      // The form is shared by every child. After a switch it starts over only if it still holds the
+      // saved board, so that board isn't offered to the other child, but new typing is kept.
+      const form = this.form();
+      if (this.selectedChildId() === childId || form?.holds(draft)) {
+        form?.reset();
       }
     });
   }
