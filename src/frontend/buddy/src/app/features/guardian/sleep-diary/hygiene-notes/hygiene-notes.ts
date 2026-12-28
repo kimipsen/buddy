@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 
 import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { SleepDiaryService } from '../../../../core/sleep-diary.service';
+import { ChildResult } from '../../../../shared/child-result';
 import { createAction } from '../../../../shared/action-state/action-state';
 
 // The diary-wide "sleep hygiene measures" box -- kept apart from the nightly form so it reads as a
@@ -20,7 +21,7 @@ export class HygieneNotes {
   // True while the page is still loading the stored notes, so a save can't overwrite them unseen.
   readonly locked = input(false);
 
-  readonly saved = output<string>();
+  readonly saved = output<ChildResult<string>>();
 
   protected readonly text = linkedSignal(() => this.notes());
   protected readonly changed = computed(() => this.text().trim() !== this.notes());
@@ -38,7 +39,7 @@ export class HygieneNotes {
       true,
       async () => {
         await this.sleepDiary.updateHygieneNotes(childId, notes);
-        this.saved.emit(notes);
+        this.saved.emit({ childId, value: notes });
         this.savedFor.set(childId);
       },
       'sleepDiary.hygiene.saveError',

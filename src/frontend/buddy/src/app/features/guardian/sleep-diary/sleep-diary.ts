@@ -16,6 +16,7 @@ import { SleepShareLinks } from './share-links/share-links';
 import { SleepEntryForm } from './sleep-entry-form/sleep-entry-form';
 import { NightDutyCell, SleepNightDuty } from './sleep-night-duty';
 import { SleepHistory } from './sleep-history/sleep-history';
+import { ChildResult } from '../../../shared/child-result';
 import { Page } from '../../../shared/page/page';
 
 // The paper form a sleep clinic hands out covers 14 nights; the history pages by the same window.
@@ -136,27 +137,32 @@ export class GuardianSleepDiary {
     this.rangeEnd.set(end > this.today ? this.today : end);
   }
 
-  protected onSaved(entry: SleepEntry): void {
-    this.updateLoaded((diary) => ({
+  protected onSaved({ childId, value: entry }: ChildResult<SleepEntry>): void {
+    this.updateLoaded(childId, (diary) => ({
       ...diary,
       entries: [...diary.entries.filter((e) => e.date !== entry.date), entry],
     }));
   }
 
-  protected onCleared(date: string): void {
-    this.updateLoaded((diary) => ({
+  protected onCleared({ childId, value: date }: ChildResult<string>): void {
+    this.updateLoaded(childId, (diary) => ({
       ...diary,
       entries: diary.entries.filter((e) => e.date !== date),
     }));
   }
 
-  protected onNotesSaved(sleepHygieneNotes: string): void {
-    this.updateLoaded((diary) => ({ ...diary, sleepHygieneNotes }));
+  protected onNotesSaved({ childId, value: sleepHygieneNotes }: ChildResult<string>): void {
+    this.updateLoaded(childId, (diary) => ({ ...diary, sleepHygieneNotes }));
   }
 
-  // Only once loaded: setting the resource mid-load would cancel the load.
-  private updateLoaded(change: (diary: SleepDiaryEntries) => SleepDiaryEntries): void {
-    if (this.diary.hasValue() && !this.diary.isLoading()) {
+  // Only for the child still shown, and only once loaded: a save that finishes after the guardian
+  // switched child belongs to the other child's diary, and setting the resource mid-load would
+  // cancel the load.
+  private updateLoaded(
+    childId: string,
+    change: (diary: SleepDiaryEntries) => SleepDiaryEntries,
+  ): void {
+    if (this.selectedChildId() === childId && this.diary.hasValue() && !this.diary.isLoading()) {
       this.diary.set(change(this.diary.value()));
     }
   }

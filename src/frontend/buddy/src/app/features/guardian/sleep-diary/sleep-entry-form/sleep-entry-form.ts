@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 
 import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { SleepDiaryService, SleepEntry, SleepInterval } from '../../../../core/sleep-diary.service';
+import { ChildResult } from '../../../../shared/child-result';
 import { createAction } from '../../../../shared/action-state/action-state';
 import { DateSelect } from '../../../../shared/date-select/date-select';
 import { RepeatableRow } from '../../../../shared/repeatable-row/repeatable-row';
@@ -80,8 +81,8 @@ export class SleepEntryForm {
   readonly locked = input(false);
 
   readonly dateChange = output<string>();
-  readonly saved = output<SleepEntry>();
-  readonly cleared = output<string>();
+  readonly saved = output<ChildResult<SleepEntry>>();
+  readonly cleared = output<ChildResult<string>>();
 
   private readonly shown = computed(() => ({
     childId: this.childId(),
@@ -192,7 +193,7 @@ export class SleepEntryForm {
       'save',
       async () => {
         const entry = await this.sleepDiary.logEntry(childId, date, request);
-        this.saved.emit(entry);
+        this.saved.emit({ childId, value: entry });
         this.savedKey.set(`${childId}|${date}`);
       },
       'sleepDiary.form.saveError',
@@ -207,7 +208,7 @@ export class SleepEntryForm {
       'clear',
       async () => {
         await this.sleepDiary.clearEntry(childId, date);
-        this.cleared.emit(date);
+        this.cleared.emit({ childId, value: date });
       },
       'sleepDiary.form.clearError',
     );

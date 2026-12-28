@@ -66,7 +66,7 @@ describe('HygieneNotes', () => {
     await settle(fixture);
 
     expect(stub.updateHygieneNotes).toHaveBeenCalledWith('child-1', 'No screens after 19:00');
-    expect(saved).toHaveBeenCalledWith('No screens after 19:00');
+    expect(saved).toHaveBeenCalledWith({ childId: 'child-1', value: 'No screens after 19:00' });
     // The parent passes the saved notes back in.
     fixture.componentRef.setInput('notes', 'No screens after 19:00');
     await settle(fixture);
