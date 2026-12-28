@@ -115,6 +115,7 @@ export class MealPicker {
   // is harmless because the dropdown is closed straight after.
   @HostListener('keydown.escape')
   protected onEscape(): void {
+    // Stryker disable next-line ConditionalExpression,BlockStatement: equivalent -- on a closed picker closeDropdown() only clears a query that is not shown (displayValue falls back to the selection) and that openDropdown() resets anyway
     if (!this.open()) {
       return;
     }
@@ -139,6 +140,12 @@ export class MealPicker {
   }
 
   protected selectFirstMatch(): void {
+    // closeDropdown() empties the query, so on a closed picker the "first match" would be the
+    // first meal of the whole library, not something the user chose.
+    if (!this.open()) {
+      return;
+    }
+
     const [first] = this.filteredMeals();
 
     if (first) {

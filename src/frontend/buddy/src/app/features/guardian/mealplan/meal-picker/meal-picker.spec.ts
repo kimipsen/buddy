@@ -374,26 +374,27 @@ describe('MealPicker', () => {
       expect(onMealIdChange).not.toHaveBeenCalled();
     });
 
-    it('selects the first meal on Enter even when the picker was never opened', async () => {
-      const { fixture, onMealIdChange } = await setup();
+    it('does nothing on Enter when the picker was never opened', async () => {
+      // meal-2 differs from the first meal, so a stray selection of the first meal would emit.
+      const { fixture, onMealIdChange } = await setup({ mealId: 'meal-2' });
 
       pressKey(fixture, 'Enter');
 
-      expect(onMealIdChange).toHaveBeenCalledExactlyOnceWith('meal-1');
+      expect(onMealIdChange).not.toHaveBeenCalled();
     });
 
-    it('selects the first meal on Enter after Escape closed a filtered list', async () => {
-      const { fixture, onMealIdChange } = await setup();
+    it('does nothing on Enter after Escape closed a filtered list', async () => {
+      const { fixture, onMealIdChange } = await setup({ mealId: 'meal-2' });
       openDropdown(fixture);
       typeQuery(fixture, 'pizza');
 
       pressKey(fixture, 'Escape');
       pressKey(fixture, 'Enter');
 
-      expect(onMealIdChange).toHaveBeenCalledExactlyOnceWith('meal-1');
+      expect(onMealIdChange).not.toHaveBeenCalled();
     });
 
-    it('keeps the typed query when Escape is pressed on a picker that is already closed', async () => {
+    it('does nothing on Enter after Escape is pressed on a picker that is already closed', async () => {
       const { fixture, compiled, onMealIdChange } = await setup({ mealId: '' });
 
       typeQuery(fixture, 'o'); // `typeQuery` dispatches only `input`, so the dropdown stays closed
@@ -401,7 +402,27 @@ describe('MealPicker', () => {
       pressKey(fixture, 'Escape');
       pressKey(fixture, 'Enter');
 
-      expect(onMealIdChange).toHaveBeenCalledExactlyOnceWith('meal-2');
+      expect(onMealIdChange).not.toHaveBeenCalled();
+    });
+
+    it('does nothing on Enter after a selection closed the list', async () => {
+      const { fixture, onMealIdChange } = await setup({ mealId: '' });
+      openDropdown(fixture);
+      clickOption(fixture, 'Tacos');
+
+      pressKey(fixture, 'Enter');
+
+      expect(onMealIdChange).toHaveBeenCalledTimes(1);
+      expect(onMealIdChange).toHaveBeenCalledWith('meal-2');
+    });
+
+    it('keeps the shown value unchanged on Enter on a closed picker', async () => {
+      const { fixture, compiled, onMealIdChange } = await setup({ mealId: 'meal-2' });
+
+      pressKey(fixture, 'Enter');
+
+      expect(textInput(compiled).value).toBe('🌮 Tacos');
+      expect(onMealIdChange).not.toHaveBeenCalled();
     });
   });
 

@@ -798,6 +798,26 @@ describe('GuardianCalendarNew', () => {
       ).toBe('true');
     });
 
+    it('keeps the picked template when Enter is pressed on the closed template picker', async () => {
+      const { fixture } = await setup({
+        templates: [
+          taskTemplate({ id: 'template-1', name: 'Morning routine' }),
+          taskTemplate({ id: 'template-2', name: 'Evening routine', icon: '🌙', color: '#6366f1' }),
+        ],
+      });
+      await settle(fixture);
+      await chooseTemplateSource(fixture);
+      await pickTemplate(fixture, 'Evening routine');
+
+      const input = page(fixture).querySelector<HTMLInputElement>('app-task-picker input')!;
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await settle(fixture);
+
+      expect(titleInput(fixture).value).toBe('Evening routine');
+      expect(input.value).toBe('🌙 Evening routine');
+    });
+
     it('labels the due time of a manual task "Due time"', async () => {
       const { fixture } = await setup({ templates: [taskTemplate()] });
       await settle(fixture);
