@@ -818,6 +818,41 @@ describe('GuardianCalendarNew', () => {
       expect(input.value).toBe('🌙 Evening routine');
     });
 
+    it('does not submit the new item when Enter picks a routine in the open template picker', async () => {
+      const { fixture, calendars } = await setup({
+        templates: [taskTemplate({ id: 'template-1', name: 'Morning routine' })],
+      });
+      await settle(fixture);
+      await chooseTemplateSource(fixture);
+
+      const input = page(fixture).querySelector<HTMLInputElement>('app-task-picker input')!;
+      input.dispatchEvent(new Event('focus'));
+      await settle(fixture);
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      input.dispatchEvent(enter);
+      await settle(fixture);
+
+      // jsdom runs no implicit form submission, so the cancelled default is what proves the fix.
+      expect(enter.defaultPrevented).toBe(true);
+      expect(calendars.scheduleTaskFromTemplate).not.toHaveBeenCalled();
+      expect(form(fixture)).not.toBeNull();
+    });
+
+    it('leaves the default action of Enter alone on the closed template picker', async () => {
+      const { fixture } = await setup({
+        templates: [taskTemplate({ id: 'template-1', name: 'Morning routine' })],
+      });
+      await settle(fixture);
+      await chooseTemplateSource(fixture);
+
+      const input = page(fixture).querySelector<HTMLInputElement>('app-task-picker input')!;
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      input.dispatchEvent(enter);
+      await settle(fixture);
+
+      expect(enter.defaultPrevented).toBe(false);
+    });
+
     it('labels the due time of a manual task "Due time"', async () => {
       const { fixture } = await setup({ templates: [taskTemplate()] });
       await settle(fixture);

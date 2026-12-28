@@ -106,8 +106,15 @@ describe('TaskPicker', () => {
   }
 
   function pressKey(fixture: ComponentFixture<TaskPicker>, key: string): void {
-    // Bubbles like a real key press: Escape is handled on the component host.
-    fireEvent(fixture, new KeyboardEvent('keydown', { key, bubbles: true }));
+    pressKeyAndGetEvent(fixture, key);
+  }
+
+  // Bubbles like a real key press (Escape is handled on the component host) and is cancelable, as
+  // a browser's is: only a cancelable event reports defaultPrevented.
+  function pressKeyAndGetEvent(fixture: ComponentFixture<TaskPicker>, key: string): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    fireEvent(fixture, event);
+    return event;
   }
 
   function optionButtons(compiled: HTMLElement): HTMLButtonElement[] {
@@ -330,6 +337,58 @@ describe('TaskPicker', () => {
 
     it('has template-1 as the first template, so the closed-list cases are not vacuous', () => {
       expect(getReady.id).toBe('template-1');
+    });
+
+    it('Enter with the list open and a match prevents the form submission', async () => {
+      const { fixture, compiled, onTemplateIdChange } = await setup({ templateId: '' });
+
+      openDropdown(fixture);
+      const event = pressKeyAndGetEvent(fixture, 'Enter');
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(onTemplateIdChange).toHaveBeenCalledExactlyOnceWith('template-1');
+      expect(compiled.querySelector('ul')).toBeFalsy();
+    });
+
+    it('Enter with the list open and a filtered match prevents the form submission', async () => {
+      const { fixture, onTemplateIdChange } = await setup({ templateId: '' });
+
+      openDropdown(fixture);
+      typeQuery(fixture, 'chores');
+      const event = pressKeyAndGetEvent(fixture, 'Enter');
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(onTemplateIdChange).toHaveBeenCalledExactlyOnceWith('template-3');
+    });
+
+    it('Enter with the list open and no match prevents the form submission and keeps the selection', async () => {
+      const { fixture, onTemplateIdChange } = await setup({ templateId: 'template-2' });
+
+      openDropdown(fixture);
+      typeQuery(fixture, 'pizza');
+      const event = pressKeyAndGetEvent(fixture, 'Enter');
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(onTemplateIdChange).not.toHaveBeenCalled();
+    });
+
+    it('Enter with the list closed does not prevent the default', async () => {
+      const { fixture } = await setup({ templateId: 'template-2' });
+
+      const event = pressKeyAndGetEvent(fixture, 'Enter');
+
+      expect(event.defaultPrevented).toBe(false);
+    });
+
+    it('Enter after Escape closed the list does not prevent the default', async () => {
+      const { fixture } = await setup({ templateId: 'template-2' });
+      openDropdown(fixture);
+      typeQuery(fixture, 'pizza');
+
+      pressKey(fixture, 'Escape');
+      const event = pressKeyAndGetEvent(fixture, 'Enter');
+
+      expect(event.defaultPrevented).toBe(false);
     });
 
     it('does nothing on Enter when the picker was never opened', async () => {
