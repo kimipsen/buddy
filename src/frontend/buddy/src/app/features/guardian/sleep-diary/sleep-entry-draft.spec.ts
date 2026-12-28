@@ -103,6 +103,50 @@ describe('sleep-entry-draft', () => {
     expect(draft.nightWakeUps).not.toBe(entry.nightWakeUps);
   });
 
+  it('gives blank strings for every optional time the entry does not have', () => {
+    const entry: SleepEntry = {
+      date: '2026-03-02',
+      isWeekend: false,
+      loggedBy: 'g',
+      routineStartTime: null,
+      ritualStartTime: null,
+      ritualEndTime: null,
+      bedTime: null,
+      fellAsleepTime: null,
+      nightWakeUps: [],
+      morningWakeTime: null,
+      isTired: false,
+      naps: [],
+      totalSleepMinutes: null,
+      remarks: '',
+    };
+
+    const draft = draftFromEntry(entry);
+
+    expect(draft.routineStartTime).toBe('');
+    expect(draft.ritualStartTime).toBe('');
+    expect(draft.ritualEndTime).toBe('');
+    expect(draft.bedTime).toBe('');
+    expect(draft.fellAsleepTime).toBe('');
+    expect(draft.morningWakeTime).toBe('');
+  });
+
+  it('starts a blank draft with no times, no intervals and empty remarks', () => {
+    expect(emptyDraft()).toEqual({
+      routineStartTime: '',
+      ritualStartTime: '',
+      ritualEndTime: '',
+      bedTime: '',
+      fellAsleepTime: '',
+      nightWakeUps: [],
+      morningWakeTime: '',
+      isTired: false,
+      naps: [],
+      totalSleepMinutes: null,
+      remarks: '',
+    });
+  });
+
   it('splits minutes into hours and minutes', () => {
     expect(splitMinutes(555)).toEqual({ hours: 9, minutes: 15 });
     expect(splitMinutes(45)).toEqual({ hours: 0, minutes: 45 });

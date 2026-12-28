@@ -30,6 +30,7 @@ export function nightDutyWindows(from: string, to: string): { from: string; to: 
 
   while (start <= to) {
     const last = addDaysIso(start, NIGHTS_PER_READ - 1);
+    // Stryker disable next-line EqualityOperator: when last equals to, both branches give the same end
     const end = last < to ? last : to;
     windows.push({ from: start, to: end });
     start = addDaysIso(end, 1);
