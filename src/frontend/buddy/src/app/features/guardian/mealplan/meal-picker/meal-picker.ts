@@ -15,6 +15,7 @@ import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { EATING_OUT_NONE, Meal } from '../../../../core/mealplans.service';
 import { DropdownSize, dropdownPosition } from '../../../../core/dropdown-position';
 import { iconText } from '../../../../core/pictograms';
+import { typedAfterLabel } from '../../../../core/picker-query';
 import { Icon } from '../../../../shared/icon/icon';
 
 // The list's height (max-h-56) and narrowest width, in px; see dropdownPosition.
@@ -130,18 +131,12 @@ export class MealPicker {
 
   protected onQueryInput(event: Event): void {
     const value = (event.target as HTMLInputElement).value;
-
-    if (this.open()) {
-      this.query.set(value);
-      return;
+    const query = this.open() ? value : typedAfterLabel(value, this.selectionLabel());
+    // Typing in a closed picker reopens it, which clears the query, so set the query afterwards.
+    if (!this.open()) {
+      this.openDropdown();
     }
-
-    // Typing in a closed picker reopens it. openDropdown() clears the query, and the field still
-    // holds the selection's label plus the new text, so keep only what was typed after the label;
-    // if the label itself was edited, search the text as it is.
-    const label = this.selectionLabel();
-    this.openDropdown();
-    this.query.set(label && value.startsWith(label) ? value.slice(label.length) : value);
+    this.query.set(query);
   }
 
   protected selectMeal(meal: Meal | null): void {
