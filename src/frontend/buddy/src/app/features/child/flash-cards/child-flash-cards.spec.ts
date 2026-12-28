@@ -334,7 +334,7 @@ describe('ChildFlashCards', () => {
     await click(fixture, 'Words');
 
     expect(button(fixture, 'Start')?.disabled).toBe(true);
-    expect(pressedTiers(fixture).length).toBe(1); // only the picked set button
+    expect(pressedTiers(fixture)).toHaveLength(1); // only the picked set button
     expect(button(fixture, '3 cards')?.getAttribute('aria-pressed')).toBe('false');
   });
 
@@ -422,7 +422,7 @@ describe('ChildFlashCards', () => {
 
     expect(button(fixture, '3 cards')).toBeDefined();
     expect(button(fixture, 'Start')?.disabled).toBe(true);
-    expect(pressedTiers(fixture).length).toBe(0);
+    expect(pressedTiers(fixture)).toHaveLength(0);
 
     await click(fixture, '3 cards');
     expect(button(fixture, 'Start')?.disabled).toBe(false);

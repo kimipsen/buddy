@@ -35,6 +35,17 @@ function errorCode(error: unknown): string | undefined {
 
 type FinishProblem = 'error' | 'unavailable' | 'busy';
 
+function toFinishProblem(error: unknown): FinishProblem {
+  switch (errorCode(error)) {
+    case GAME_NO_LONGER_AVAILABLE:
+      return 'unavailable';
+    case IDEMPOTENCY_KEY_IN_PROGRESS:
+      return 'busy';
+    default:
+      return 'error';
+  }
+}
+
 // The child's flash-card game (`/child/homework/flash-cards`): pick a set and a game length, flip
 // each card, answer "I knew it" or "Not yet", then see the stars earned. No timer. The game lives
 // in this component only; its GameId is made once when the game starts and reused by every retry
@@ -176,15 +187,7 @@ export class ChildFlashCards {
     try {
       this.result.set(await this.service.finishGame(request));
     } catch (error) {
-      const code = errorCode(error);
-
-      this.finishProblem.set(
-        code === GAME_NO_LONGER_AVAILABLE
-          ? 'unavailable'
-          : code === IDEMPOTENCY_KEY_IN_PROGRESS
-            ? 'busy'
-            : 'error',
-      );
+      this.finishProblem.set(toFinishProblem(error));
     } finally {
       this.finishing.set(false);
     }
