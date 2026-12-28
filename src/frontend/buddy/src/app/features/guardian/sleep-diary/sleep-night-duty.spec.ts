@@ -2,15 +2,23 @@ import { TestBed } from '@angular/core/testing';
 
 import { FeaturesService } from '../../../core/features.service';
 import { GuardiansService } from '../../../core/guardians.service';
-import { Night, NightDutyService } from '../../../core/night-duty.service';
+import { Night, NightDutyService, NightResponsible } from '../../../core/night-duty.service';
 import { NIGHTS_PER_READ, nightDutyWindows, SleepNightDuty } from './sleep-night-duty';
 
-function plannedNight(date: string, guardianId: string, note = ''): Night {
+function plannedNight(
+  date: string,
+  responsible: NightResponsible | string,
+  note: string | null = '',
+): Night {
   return {
     date,
     status: {
       kind: 2,
-      entry: { responsible: { kind: 0, guardianId }, note },
+      entry: {
+        responsible:
+          typeof responsible === 'string' ? { kind: 0, guardianId: responsible } : responsible,
+        note,
+      },
       source: 'Pattern',
       scheduled: null,
     },
@@ -162,5 +170,51 @@ describe('SleepNightDuty', () => {
     expect(Object.keys(cells)).toEqual(['2026-03-15']);
     expect(cells['2026-03-15']?.note).toBe('Screen night');
     expect(cells['2026-03-15']?.who?.text).toContain('Mona');
+  });
+
+  it('labels a babysitter night with the babysitter name, or the babysitter label when unnamed', () => {
+    const { service } = setup();
+    const babysitter = (name?: string): NightResponsible =>
+      ({
+        kind: 1,
+        guardianId: 'g-mom',
+        babysitterId: 'b-1',
+        ...(name === undefined ? {} : { name }),
+      }) as NightResponsible;
+
+    const cells = service.cells({
+      guardians: [],
+      nights: [
+        plannedNight('2026-03-15', babysitter('Bente')),
+        plannedNight('2026-03-16', babysitter()),
+        plannedNight('2026-03-17', babysitter('')),
+      ],
+    });
+
+    expect(cells['2026-03-15']?.who).toEqual({ icon: '🧑‍🍼', text: 'Bente' });
+    expect(cells['2026-03-16']?.who).toEqual({ icon: '🧑‍🍼', text: 'Babysitter' });
+    expect(cells['2026-03-17']?.who).toEqual({ icon: '🧑‍🍼', text: 'Babysitter' });
+  });
+
+  it('labels a sleepover night with its host', () => {
+    const { service } = setup();
+
+    const cells = service.cells({
+      guardians: [],
+      nights: [plannedNight('2026-03-15', { kind: 2, hostName: 'Aunt Lise' } as NightResponsible)],
+    });
+
+    expect(cells['2026-03-15']?.who).toEqual({ icon: '🛏️', text: 'Sleepover: Aunt Lise' });
+  });
+
+  it('gives a planned night without a note an empty note', () => {
+    const { service } = setup();
+
+    const cells = service.cells({
+      guardians: [],
+      nights: [plannedNight('2026-03-15', 'g-mom', null)],
+    });
+
+    expect(cells['2026-03-15']?.note).toBe('');
   });
 });
