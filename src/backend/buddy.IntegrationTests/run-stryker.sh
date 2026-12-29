@@ -21,12 +21,14 @@ set -uo pipefail
 log="${STRYKER_LOG:-StrykerOutput/stryker-run.log}"
 mkdir -p "$(dirname "$log")"
 
-fail() {
+# Exit 3 means only this: the run was fine, but no mutant was in scope (e.g. an interface file).
+# mutation/batch.mjs records such files as covered. Every other failure exits 1.
+fail() { # <message> [exit code]
   echo "" >&2
   echo "ERROR: Stryker.NET did not test any mutants: $1" >&2
   echo "Full log: $log. See docs/backend/analysis/mutation-testing-strategy.md." >&2
   if [[ -n "${GITHUB_ACTIONS:-}" ]]; then echo "::error title=Stryker.NET::$1" >&2; fi
-  exit 1
+  exit "${2:-1}"
 }
 
 export DOTNET_ROLL_FORWARD="${DOTNET_ROLL_FORWARD:-LatestMajor}"
@@ -41,6 +43,7 @@ if grep -Eiq "$failures" "$log"; then
   fail "$(grep -Eim1 "$failures" "$log" | sed 's/^\[[^]]*\] //' | cut -c1-200)"
 fi
 [[ "$status" -eq 0 ]] || fail "Stryker exited with status $status"
+grep -Eq '\] +0 +total mutants will be tested|^0 +total mutants will be tested' "$log" && fail "no mutants in scope" 3
 # A run that tested mutants logs "<N> total mutants will be tested" (N > 0) and a final score.
 grep -Eq '\b[1-9][0-9]* +total mutants will be tested' "$log" || fail "no mutants were tested (none in scope, or the run stopped early)"
 grep -q 'The final mutation score is' "$log" || fail "no final mutation score in the log"

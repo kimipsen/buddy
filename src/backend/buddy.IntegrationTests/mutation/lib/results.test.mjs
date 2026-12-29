@@ -102,7 +102,7 @@ describe('mergeRecheck', () => {
   const base = reduceReport(report, [{ path: P, fingerprint: 'fp1' }], AT);
 
   test('a survivor the re-check killed becomes Killed with `by`, and the counts move', () => {
-    const recheck = { [P]: { ...base[P], survivors: [base[P].survivors[1]] } }; // line 2 gone, line 3 remains
+    const recheck = { [P]: { ...base[P], survivors: [base[P].survivors[1]], killed: [base[P].survivors[0]] } }; // line 2 killed, line 3 remains
     const merged = mergeRecheck(base, recheck, 'feature');
     assert.equal(merged[P].counts.survived, 0);
     assert.equal(merged[P].counts.killed, 2);
@@ -112,13 +112,13 @@ describe('mergeRecheck', () => {
   });
 
   test('survivors that still survive stay open and unchanged', () => {
-    const merged = mergeRecheck(base, { [P]: base[P] }, 'suite');
+    const merged = mergeRecheck(base, { [P]: { ...base[P], killed: [] } }, 'suite');
     assert.deepEqual(merged[P], base[P]);
   });
 
   test('a NoCoverage mutant the wider run reaches but does not kill becomes Survived', () => {
     const second = { ...base[P].survivors[1], status: 'Survived' };
-    const merged = mergeRecheck(base, { [P]: { ...base[P], survivors: [base[P].survivors[0], second] } }, 'suite');
+    const merged = mergeRecheck(base, { [P]: { ...base[P], survivors: [base[P].survivors[0], second], killed: [] } }, 'suite');
     assert.equal(merged[P].counts.noCoverage, 0);
     assert.equal(merged[P].counts.survived, 2);
   });
@@ -126,16 +126,22 @@ describe('mergeRecheck', () => {
   test('files without a re-check entry are untouched, and the input is not mutated', () => {
     const snapshot = JSON.stringify(base);
     assert.deepEqual(mergeRecheck(base, {}, 'feature'), base);
-    mergeRecheck(base, { [P]: { ...base[P], survivors: [] } }, 'feature');
+    mergeRecheck(base, { [P]: { ...base[P], survivors: [], killed: base[P].survivors } }, 'feature');
     assert.equal(JSON.stringify(base), snapshot);
   });
 
   test('two identical survivors on one line are settled one for one', () => {
     const s = { line: 1, mutator: 'Boolean', original: 't', replacement: 'f', status: 'Survived', by: null };
     const entry = { fingerprint: '1', testedAt: AT, counts: { ...emptyCounts(), survived: 2 }, survivors: [s, { ...s }] };
-    const merged = mergeRecheck({ a: entry }, { a: { ...entry, survivors: [s] } }, 'feature');
+    const merged = mergeRecheck({ a: entry }, { a: { ...entry, survivors: [s], killed: [s] } }, 'feature');
     assert.equal(merged.a.counts.survived, 1);
     assert.equal(merged.a.counts.killed, 1);
+  });
+
+  test('a survivor the re-check did not report is not credited as killed', () => {
+    const merged = mergeRecheck(base, { [P]: { ...base[P], survivors: [], killed: [] } }, 'feature');
+    assert.deepEqual(merged[P], base[P]);
+    assert.equal(openSurvivors(merged[P]).length, 2);
   });
 });
 

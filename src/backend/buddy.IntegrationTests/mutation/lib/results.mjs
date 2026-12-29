@@ -45,6 +45,16 @@ export function originalSnippet(source, location) {
   return parts.join('\n');
 }
 
+/** One mutant of a report file, in the shape of the store. */
+const storedMutant = (file, m) => ({
+  line: m.location?.start?.line ?? 0,
+  mutator: m.mutatorName ?? '',
+  original: originalSnippet(file.source, m.location ?? {}),
+  replacement: m.replacement ?? '',
+  status: m.status,
+  by: null,
+});
+
 /** Counts and survivors of one report file entry. */
 function reduceFile(file) {
   const counts = emptyCounts();
@@ -54,16 +64,7 @@ function reduceFile(file) {
     const key = STATUS_TO_COUNT[m.status];
     if (!key) continue; // Pending and unknown statuses prove nothing
     counts[key]++;
-    if (SURVIVOR_STATUSES.has(m.status)) {
-      survivors.push({
-        line: m.location?.start?.line ?? 0,
-        mutator: m.mutatorName ?? '',
-        original: originalSnippet(file.source, m.location ?? {}),
-        replacement: m.replacement ?? '',
-        status: m.status,
-        by: null,
-      });
-    }
+    if (SURVIVOR_STATUSES.has(m.status)) survivors.push(storedMutant(file, m));
   }
   survivors.sort((a, b) => a.line - b.line || a.mutator.localeCompare(b.mutator));
   return { counts, survivors };
@@ -81,19 +82,39 @@ const inScope = (file) => (file.mutants ?? []).some((m) => m.statusReason !== RE
  * files that are not in the batch are dropped.
  */
 export function reduceReport(report, batch, testedAt) {
+  const find = fileFinder(report);
+  const entries = {};
+  for (const { path, fingerprint } of batch) {
+    const file = find(path);
+    const { counts, survivors } = file ? reduceFile(file) : { counts: emptyCounts(), survivors: [] };
+    entries[path] = { fingerprint, testedAt, counts, survivors };
+  }
+  return entries;
+}
+
+/**
+ * Reduces the report of a survivor re-check: as reduceReport, plus `killed`, the mutants the run
+ * killed or timed out on, which mergeRecheck needs to credit a kill to the right survivor.
+ */
+export function reduceRecheck(report, batch, testedAt) {
+  const find = fileFinder(report);
+  const entries = reduceReport(report, batch, testedAt);
+  for (const [path, entry] of Object.entries(entries)) {
+    const file = find(path);
+    entry.killed = (file?.mutants ?? []).filter((m) => m.status === 'Killed' || m.status === 'Timeout').map((m) => storedMutant(file, m));
+  }
+  return entries;
+}
+
+/** Returns `find(path)`: the report's entry of a source file that was in the run's scope. */
+function fileFinder(report) {
   report ??= {};
   const rel = relativeTo(report);
   const byPath = new Map();
   for (const [key, file] of Object.entries(report.files ?? {})) {
     if (inScope(file)) byPath.set(rel(key), file);
   }
-  const entries = {};
-  for (const { path, fingerprint } of batch) {
-    const file = byPath.get(norm(path)) ?? findBySuffix(byPath, norm(path));
-    const { counts, survivors } = file ? reduceFile(file) : { counts: emptyCounts(), survivors: [] };
-    entries[path] = { fingerprint, testedAt, counts, survivors };
-  }
-  return entries;
+  return (path) => byPath.get(norm(path)) ?? findBySuffix(byPath, norm(path));
 }
 
 function findBySuffix(byPath, path) {
@@ -104,9 +125,19 @@ function findBySuffix(byPath, path) {
 const sameMutant = (a, b) =>
   a.line === b.line && a.mutator === b.mutator && a.original === b.original && a.replacement === b.replacement;
 
+/** The survivors a re-check entry says nothing about: neither killed nor surviving there. */
+export function unsettledSurvivors(entry, again) {
+  const reported = [...again.survivors, ...again.killed];
+  return openSurvivors(entry).filter((s) => {
+    const at = reported.findIndex((r) => sameMutant(r, s));
+    if (at !== -1) reported.splice(at, 1);
+    return at === -1;
+  });
+}
+
 /**
  * Merges the survivor re-check into a batch's entries. `recheck` is the reduced result of the
- * second run (same shape as reduceReport's output) and `by` says what it ran against ("feature" or
+ * second run (reduceRecheck's output) and `by` says what it ran against ("feature" or
  * "suite"). A survivor the re-check killed (or timed out) is recorded as Killed with `by`; the
  * counts move with it. One re-check mutant settles at most one survivor. Returns new entries.
  */
@@ -118,9 +149,10 @@ export function mergeRecheck(entries, recheck, by) {
       merged[path] = entry;
       continue;
     }
-    // The re-check report lists the re-run mutants; a survivor is settled when the same mutant is
-    // no longer among its survivors. The re-check carries counts only for what it re-ran.
+    // A survivor is only credited as killed when the re-check lists that same mutant as killed. One
+    // it doesn't report at all (a span can cover other mutants) stays a survivor.
     const remaining = [...again.survivors];
+    const killed = [...again.killed];
     const counts = { ...entry.counts };
     const survivors = [];
     for (const s of entry.survivors) {
@@ -133,7 +165,13 @@ export function mergeRecheck(entries, recheck, by) {
           counts[STATUS_TO_COUNT[still.status]]++;
         }
         survivors.push({ ...s, status: still.status });
+        continue;
+      }
+      const dead = killed.findIndex((r) => sameMutant(r, s));
+      if (dead === -1) {
+        survivors.push(s);
       } else {
+        killed.splice(dead, 1);
         counts[STATUS_TO_COUNT[s.status]]--;
         counts.killed++;
         survivors.push({ ...s, status: 'Killed', by });

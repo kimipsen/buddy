@@ -269,7 +269,7 @@ Gate G1 said to do it, so `BuddyApiFixture` has an **external-infrastructure mod
 - **`infra.sh up [--concurrency N] [--env-file F]` / `down`.** The Keycloak image comes from
   `BuddyApiFixture.KeycloakImage`. Keycloak starts as in the fixture (`start-dev`,
   `KC_BOOTSTRAP_ADMIN_USERNAME=admin`, `KC_BOOTSTRAP_ADMIN_PASSWORD=admin`) with heap `-Xms128m -Xmx1g`
-  in a 1.5 GiB limit. Postgres gets `max_connections = max(100, concurrency x 10 x 4)`, printed by `up`.
+  in a 2 GiB limit. Postgres gets `max_connections = max(100, concurrency x 10 x 4)`, printed by `up`.
   The four variables go to a `KEY=value` file (the `$GITHUB_ENV` format). `down` is idempotent. The shell
   test `mutation/infra.test.sh` uses a stub `docker`; `mutation/infra-isolation-check.sh` is the scripted
   proof that two `dotnet test` processes at once against one infra both pass and leave no database,
@@ -282,8 +282,8 @@ Gate G1 said to do it, so `BuddyApiFixture` has an **external-infrastructure mod
 - **Fallbacks not needed.** A template database was not needed (schema creation is part of the host build,
   4.3 s before), and Keycloak did not need a restart between runs: after the full suite, the isolation
   check and three Stryker runs (about 30 realm create and delete cycles, one per test process), it held 1.2 GiB of its 1.5 GiB
-  limit with no out-of-memory errors in its log. That is close to the limit, so a long batch run on a
-  4 vCPU runner may want `infra.sh restart` between batches or a 2 GiB limit; the first CI table decides.
+  limit with no out-of-memory errors in its log. That is close to the limit, so the limit was raised to 2 GiB
+  and `batch.mjs` starts fresh containers for every batch. The first CI table shows whether that is enough.
   The 100 Postgres connections were enough at concurrency 4 (9 open at the end).
 
 **M2 again, after** (same file, filter and 15 tests as the before table; 4 mutants, all killed, no
@@ -319,9 +319,10 @@ infrastructure once with `infra.sh up`, and stops the shard (exit 1) if that doe
 after the run discards the batch: status `failed`, reason "shared infrastructure unhealthy after the run",
 nothing written to the results or the progress file, and the shard stops, since the remaining batches
 would fail the same way. The next night tests those files again. The commands can be replaced with
-`BATCH_INFRA_CHECK` and `BATCH_INFRA_UP`. The infrastructure is not restarted between healthy batches; if
-Keycloak's memory (1.2 GiB of 1.5 GiB after about 30 realm cycles) proves a problem on a 4 vCPU runner, an
-`infra.sh up` between batches is the fallback.
+`BATCH_INFRA_CHECK` and `BATCH_INFRA_UP`. Every batch but the first starts with fresh containers (`infra.sh up`),
+because Stryker may kill a test process before it deletes its realm, and Keycloak held 1.2 GiB after about 30
+realm cycles. `pg_isready` also succeeds when all connections are taken, so the check also looks for refused
+connections in the log of the batch's Postgres.
 
 ## Nightly batch mode (issue #358)
 
@@ -417,7 +418,7 @@ above (4.16 discovery abort with exit 0 or 1, the 5.0 rollback crash, the "can n
 that printed a 0.00 % score, an initial-test-run failure, a missing solution, and a killed run).
 All of them fail the guard, and the successful runs pass it. `run-stryker.test.sh` pins the
 script's contract with a stub `dotnet` (the roll-forward value, no tool copy, and exit 1 for an
-unhandled exception, zero mutants, no final score and a non-zero exit). It proves the script, not
+unhandled exception, no final score and a non-zero exit, exit 3 when no mutant is in scope). It proves the script, not
 the runtime fix: the real runs under "Verification status" prove that.
 
 **Remaining rough edges:**

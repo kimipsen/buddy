@@ -46,8 +46,8 @@ jobs:
   #  - backend mode: a scheduled run is always `batch`. A manual run picks `batch` or `scoped`.
   #  - shards: the number of parallel backend jobs, from MUTATION_BACKEND_SHARDS (default 8, the
   #    only place the default is written; docs/backend/analysis/mutation-testing-strategy.md, gate G2).
-  #    A shard owns a fixed set of batches and its own saved progress, and changing the number moves
-  #    batches between shards, so those files are tested again once. `scoped` always uses one job.
+  #    A shard has its own batches and its own saved progress. Changing the number moves batches
+  #    between shards, and adding or removing source files can too; those files are tested again once. `scoped` always uses one job.
   #
   # Backend `batch` mode (src/backend/buddy.IntegrationTests/mutation/batch.mjs) works through the
   # backend's mutable files in batches of whole use-case folders, inside a 230 minute budget, and

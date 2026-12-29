@@ -8,6 +8,9 @@
 //   STUB_HANG      path prefix: a call mutating it spawns a child, writes STUB_PIDS and never ends
 //   STUB_STUBBORN  with STUB_HANG: ignore SIGTERM, so only SIGKILL stops it
 //   STUB_FAIL      path prefix: a call mutating it exits 1
+//   STUB_EMPTY     path prefix: a call mutating it exits 3 without a report (no mutants in scope)
+//   STUB_NESTED    span patterns report another, killed mutant in the span instead of the survivor
+//   STUB_HANG_RECHECK  a call with span patterns never ends
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
@@ -26,7 +29,8 @@ if (touches(env.STUB_FAIL)) {
   console.log('stub: failing on purpose');
   process.exit(1);
 }
-if (touches(env.STUB_HANG)) {
+if (touches(env.STUB_EMPTY)) process.exit(3);
+if (touches(env.STUB_HANG) || (env.STUB_HANG_RECHECK && patterns.some((p) => p.includes('{')))) {
   const child = spawn('sleep', ['300'], { stdio: 'ignore' });
   writeFileSync(env.STUB_PIDS, `${process.pid} ${child.pid}`);
   if (env.STUB_STUBBORN) process.on('SIGTERM', () => {});
@@ -42,7 +46,9 @@ if (touches(env.STUB_HANG)) {
     if (spanned && env.STUB_NOSPAN) continue;
     const mutants = [];
     if (!spanned) mutants.push({ id: '1', mutatorName: 'Arithmetic', replacement: 'r1', status: 'Killed', location: { start: { line: 1, column: 1 }, end: { line: 1, column: 5 } } });
-    if (survive.includes(path) || spanned) {
+    if (spanned && env.STUB_NESTED) {
+      mutants.push({ id: '3', mutatorName: 'String', replacement: 'r3', status: 'Killed', location });
+    } else if (survive.includes(path) || spanned) {
       const killed = filter.includes('SnapshotTests') && !env.STUB_STILL_SURVIVES;
       mutants.push({ id: '2', mutatorName: 'Boolean', replacement: 'r2', status: killed ? 'Killed' : 'Survived', location });
     }

@@ -24,6 +24,7 @@ case "$1" in
       *) case "$STUB_STOPPED" in *"${@: -1}"*) echo false ;; *) echo true ;; esac ;;
     esac ;;
   exec) exit "${STUB_PG_READY:-0}" ;;
+  logs) echo "${STUB_PG_LOG:-ready}" ;;
 esac
 exit 0
 STUB
@@ -66,7 +67,7 @@ expect_contains "up" "$log" "run -d --name buddy-mutation-infra-mailpit"
 expect_contains "up keycloak" "$log" "KC_BOOTSTRAP_ADMIN_USERNAME=admin"
 expect_contains "up keycloak" "$log" "KC_BOOTSTRAP_ADMIN_PASSWORD=admin"
 expect_contains "up keycloak" "$log" "JAVA_OPTS_KC_HEAP=-Xms128m -Xmx1g"
-expect_contains "up keycloak" "$log" "--memory 1536m"
+expect_contains "up keycloak" "$log" "--memory 2g"
 expect_contains "up keycloak" "$log" "start-dev"
 # the image comes from BuddyApiFixture.KeycloakImage, the single source of truth
 image="$(sed -n 's/.*KeycloakImage = "\([^"]*\)".*/\1/p' "$here/../Fixtures/BuddyApiFixture.cs" | head -n 1)"
@@ -120,6 +121,8 @@ chk "check oom" 1 STUB_OOM=true
 expect_contains "check oom" "$d/check.out" "OOMKilled"
 chk "check pg_isready" 1 STUB_PG_READY=1
 expect_contains "check pg" "$d/check.out" "postgres does not accept"
+chk "check out of connections" 1 STUB_PG_LOG="FATAL:  sorry, too many clients already"
+expect_contains "check connections" "$d/check.out" "ran out of connections"
 chk "check curl" 1 STUB_CURL_EXIT=22
 expect_contains "check curl" "$d/check.out" "keycloak does not answer"
 if grep -q "rm -f" "$d/docker.log"; then fail "check must not call down"; fi

@@ -334,9 +334,8 @@ run takes hours and can't finish in one job, so the job mutates a chosen set of
 files. The manual run has a `backend_files` input, a comma-separated list of
 globs relative to `src/backend/buddy`, and it defaults to
 `Features/Guardians/CreateChild/**/*.cs`, about 12 mutants and 40 minutes at
-concurrency 2. A scheduled run with `MUTATION_SCOPE=backend` or `both` has no
-input to read and mutates that same default, so don't expect full-backend
-coverage from the nightly run. The job validates the list first (a blank value,
+concurrency 2. That is the job's **scoped** mode; a scheduled run always uses
+the batch mode described below. The job validates the list first (a blank value,
 `..`, braces or a glob that matches no file fails in seconds, before the
 build). Its summary shows the scope, the mutant count and the final score.
 
@@ -363,12 +362,15 @@ pass over the backend takes several nights. A manual run can also pick
   repository variable, else 8. Eight is conservative: the local numbers say
   4.6 nights for one job, so a shard needs about 0.6 night, and a 4 vCPU runner
   is slower than the development machine. Lower it once the table below shows
-  shards finishing early. Changing the number moves batches between shards, so
-  the files that move are tested once more. Use 1 for the first two manual runs.
+  shards finishing early. Changing the number moves batches between shards, and
+  adding or removing source files can too; the files that move are tested once
+  more. Use 1 for the first two manual runs.
 - **Batches.** At most 100 files (`MAX_FILES` in the workflow, `--max-files`),
   a use case's folder stays whole, and each batch runs only the tests of its own
   folder, its parent or its feature (the whole suite when it has none). Each job
-  starts one shared set of containers and runs up to 4 test processes.
+  runs up to 4 test processes against one shared set of containers, started
+  fresh for every batch. Files without mutants (interfaces, records) count as
+  covered.
 - **Survivor re-check.** After the first pass, the survivors and uncovered
   mutants of a batch run again, on their own spans of the file, against the wider
   feature tests plus the snapshot and event-shape tests. Only the ones that

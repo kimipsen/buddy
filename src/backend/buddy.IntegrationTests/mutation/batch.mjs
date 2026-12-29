@@ -55,13 +55,14 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classifyFiles, pruneProgress, readProgress, recordBatch, writeProgress } from './lib/progress.mjs';
 import { DEFAULT_MAX_FILES, assignShards, describeBatch, planAll } from './lib/plan.mjs';
-import { dropMissing, mergeRecheck, mergeResults, openSurvivors, readResults, reduceReport, writeResults } from './lib/results.mjs';
+import { dropMissing, mergeRecheck, mergeResults, openSurvivors, readResults, reduceRecheck, reduceReport, unsettledSurvivors, writeResults } from './lib/results.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SCOPED_CONFIG = resolve(here, '../../../../.claude/skills/mutation-fix-backend/scoped-config.mjs');
 const REPORT_REL = join('reports', 'mutation-report.json');
 const TAIL_LINES = 20;
-const SETTLED = new Set(['Killed', 'Timeout', 'Survived', 'NoCoverage']);
+/** run-stryker.sh's exit code for a run that found no mutants to test in its scope. */
+const NO_MUTANTS = 3;
 
 // ---------------------------------------------------------------------------------------------
 // arguments
@@ -328,12 +329,14 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
   let index = 0;
 
   // Shared-infrastructure health (--infra only): a dead Keycloak or Postgres turns every later mutant into
-  // a false "Killed", so a batch is only trusted when the check passes after its last run.
+  // a false "Killed", so a batch is only trusted when the check passes after its last run. Every batch but
+  // the first gets fresh containers: killed test processes leave their realm and database behind, and
+  // Keycloak's memory grows with every realm.
   const shell = (command) => spawnSync(command, { shell: true, cwd: opts.testRoot, env: childEnv, stdio: 'inherit' }).status === 0;
   const infraScript = (cmd) => `bash '${join(here, 'infra.sh')}' ${cmd} --env-file '${opts.infra}'`;
   const infraCheck = () => !opts.infra || shell(env.BATCH_INFRA_CHECK ?? infraScript('check'));
   const infraUp = () => {
-    if (!shell(env.BATCH_INFRA_UP ?? infraScript('up'))) return false;
+    if (!shell(env.BATCH_INFRA_UP ?? infraScript(`up --concurrency ${opts.concurrency}`))) return false;
     infraEnv = readEnvFile(opts.infra);
     childEnv = { ...env, ...infraEnv };
     return true;
@@ -353,8 +356,9 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
       out,
     });
     if (res.discarded) return { discarded: res.discarded, tail: res.tail };
-    if (res.code !== 0) return { failure: `${label} exited with status ${res.code}`, tail: res.tail };
     const reportFile = join(dir, REPORT_REL);
+    if (res.code === NO_MUTANTS && !existsSync(reportFile)) return { report: { files: {} }, tail: res.tail };
+    if (res.code !== 0 && res.code !== NO_MUTANTS) return { failure: `${label} exited with status ${res.code}`, tail: res.tail };
     if (!existsSync(reportFile)) return { failure: `${label} wrote no report at ${reportFile}`, tail: res.tail };
     try {
       return { report: JSON.parse(readFileSync(reportFile, 'utf8')), tail: res.tail };
@@ -373,7 +377,8 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
       log(`budget: ${minutes(left)} min left, fewer than --min-batch-minutes ${opts.minBatchMinutes}; stopping before ${batch.key}`);
       break;
     }
-    if (!infraCheck()) {
+    const healthy = index === 0 || !opts.infra ? infraCheck() : infraUp() && infraCheck();
+    if (!healthy) {
       log(`shared infrastructure is unhealthy before ${batch.key}; restarting it once`);
       if (!infraUp() || !infraCheck()) {
         log(`shared infrastructure is still unhealthy; stopping this shard before ${batch.key}`);
@@ -393,15 +398,19 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     const settle = (patch) => {
       Object.assign(row, patch, { minutes: minutes(Date.now() - began) });
     };
-    const patterns = batch.files;
-    const first = await strykerRun(dir, patterns, desc.filter, `batch ${batch.key}`);
-    if (first.discarded) {
-      settle({ status: 'discarded', reason: first.discarded, tail: first.tail });
-      discarded = first.discarded;
-      if (first.discarded === 'deadline' && rows.length === 1) {
+    // the next run starts with the same batch, so a first batch that doesn't fit would repeat forever
+    const discard = (res) => {
+      settle({ status: 'discarded', reason: res.discarded, tail: res.tail });
+      discarded = res.discarded;
+      if (res.discarded === 'deadline' && rows.length === 1) {
         exitCode = 1;
         log(`batch ${batch.key} needs more than the budget (${opts.maxMinutes} min); lower --max-files`);
       }
+    };
+    const patterns = batch.files;
+    const first = await strykerRun(dir, patterns, desc.filter, `batch ${batch.key}`);
+    if (first.discarded) {
+      discard(first);
       break;
     }
     if (first.failure) {
@@ -418,8 +427,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
       const by = desc.recheckFilter === '' ? 'suite' : 'feature';
       const rechecked = await recheck({ batch, entries, report: first.report, desc, by, dir, strykerRun, files });
       if (rechecked.discarded) {
-        settle({ status: 'discarded', reason: rechecked.discarded, tail: rechecked.tail });
-        discarded = rechecked.discarded;
+        discard(rechecked);
         break;
       }
       if (rechecked.failure) {
@@ -482,21 +490,16 @@ async function recheck({ batch, entries, report, desc, by, dir, strykerRun, file
   const attempt = await strykerRun(join(dir, 'recheck'), patterns, desc.recheckFilter, `re-check of ${batch.key}`);
   if (attempt.discarded || attempt.failure) return attempt;
 
-  const settledFor = (rep) => {
-    const found = reduceReport(rep, files, stamp());
-    return Object.fromEntries(Object.entries(found).map(([p, e]) => [p, e.counts.killed + e.counts.timeout + e.counts.survived + e.counts.noCoverage]));
-  };
-  let again = reduceReport(attempt.report, files, stamp());
-  const settled = settledFor(attempt.report);
-  const unsettled = withSurvivors.filter((p) => settled[p] < openSurvivors(entries[p]).length);
+  const again = reduceRecheck(attempt.report, files, stamp());
+  const unsettled = withSurvivors.filter((p) => unsettledSurvivors(entries[p], again[p]).length);
   let note = `${withSurvivors.length} file(s) by spans`;
   if (unsettled.length) {
     const whole = await strykerRun(join(dir, 'recheck-whole'), unsettled, desc.recheckFilter, `whole-file re-check of ${batch.key}`);
     if (whole.discarded || whole.failure) return whole;
-    const wholeEntries = reduceReport(whole.report, files, stamp());
-    const stillUnsettled = new Set(unsettled.filter((p) => settledFor(whole.report)[p] < openSurvivors(entries[p]).length));
-    for (const p of unsettled) again[p] = stillUnsettled.has(p) ? { ...entries[p], survivors: entries[p].survivors } : wholeEntries[p];
-    note = `${withSurvivors.length - unsettled.length} file(s) by spans, ${unsettled.length} whole (spans did not settle them)${stillUnsettled.size ? `, ${stillUnsettled.size} not settled at all` : ''}`;
+    const wholeEntries = reduceRecheck(whole.report, files, stamp());
+    for (const p of unsettled) again[p] = wholeEntries[p];
+    const still = unsettled.filter((p) => unsettledSurvivors(entries[p], again[p]).length).length;
+    note = `${withSurvivors.length - unsettled.length} file(s) by spans, ${unsettled.length} whole (spans did not settle them)${still ? `, ${still} not settled at all` : ''}`;
   }
   // keep only the re-run files' view; files with no open survivors have nothing to settle
   return { entries: mergeRecheck(entries, again, by), note, tail: attempt.tail };

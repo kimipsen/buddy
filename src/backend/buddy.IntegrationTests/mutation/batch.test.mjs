@@ -249,9 +249,36 @@ describe('the survivor re-check', () => {
     assert.equal(results()['Features/D1/U/A.cs'].survivors[0].by, 'feature');
   });
 
+  it('does not credit a kill when the span run reports another mutant than the survivor', async () => {
+    await go([], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs', STUB_NESTED: '1', STUB_STILL_SURVIVES: '1' } });
+    const entry = results()['Features/D1/U/A.cs'];
+    assert.equal(entry.counts.survived, 1);
+    assert.equal(entry.survivors[0].status, 'Survived');
+    assert.equal(calls().filter((c) => c.patterns[0].startsWith('Features/D1/U/A.cs')).length, 3); // whole-file run too
+  });
+
+  it('a first batch whose re-check hits the deadline exits non-zero and says to lower --max-files', async () => {
+    const lines = [];
+    const r = await go(['--max-minutes', '0.05', '--min-batch-minutes', '0.001'], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs', STUB_HANG_RECHECK: '1' }, log: (l) => lines.push(l) });
+    assert.equal(r.exitCode, 1);
+    assert.equal(r.discarded, 'deadline');
+    assert.match(lines.join('\n'), /lower --max-files/);
+  });
+
   it('does not credit a kill when neither run settled the survivor', async () => {
     await go([], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs', STUB_NOSPAN: '1', STUB_STILL_SURVIVES: '1' } });
     assert.equal(results()['Features/D1/U/A.cs'].counts.survived, 1);
+  });
+});
+
+describe('files without mutants', () => {
+  it('records them as covered with zero counts, so they are not run again', async () => {
+    const r = await go([], { env: { STUB_EMPTY: 'Features/D2' } });
+    assert.equal(r.exitCode, 0);
+    assert.equal(progressOf().length, 4);
+    assert.equal(Object.values(results()['Features/D2/U/B.cs'].counts).reduce((a, b) => a + b, 0), 0);
+    await go(['--rerun-changed']);
+    assert.equal(calls().length, 4);
   });
 });
 
@@ -299,8 +326,16 @@ describe('shared infrastructure health (--infra)', () => {
     return `n=$(cat '${counter}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '${counter}'; [ $n -le ${ok} ]`;
   };
 
+  it('starts fresh containers before every batch but the first', async () => {
+    const ups = join(tree.root, 'ups');
+    const r = await go(['--infra', infraFile()], { env: { BATCH_INFRA_CHECK: 'true', BATCH_INFRA_UP: `echo up >> '${ups}'` } });
+    assert.equal(r.exitCode, 0);
+    assert.equal(calls().length, 4);
+    assert.equal(readFileSync(ups, 'utf8').trim().split('\n').length, 3);
+  });
+
   it('a check that always passes changes nothing', async () => {
-    const r = await go(['--infra', infraFile()], { env: { BATCH_INFRA_CHECK: 'true' } });
+    const r = await go(['--infra', infraFile()], { env: { BATCH_INFRA_CHECK: 'true', BATCH_INFRA_UP: 'true' } });
     assert.equal(r.exitCode, 0);
     assert.equal(calls().length, 4);
     assert.equal(progressOf().length, 4);

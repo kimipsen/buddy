@@ -27,9 +27,9 @@ wait_seconds="${INFRA_WAIT_SECONDS:-300}"
 concurrency=4
 
 # Same heap and memory limit as the per-process fixture, raised for a Keycloak that hosts one realm per
-# test process (slice 1 measured the fixture's own 64m/512m heap in a 1 GiB limit; these are starting values).
+# test process (it held 1.2 GiB after about 30 realms; batch.mjs starts fresh containers per batch).
 keycloak_heap="-Xms128m -Xmx1g"
-keycloak_memory="1536m"
+keycloak_memory="2g"
 postgres_image="postgres:18"
 mailpit_image="axllent/mailpit:latest"
 pool_size=10 # Maximum Pool Size per test process, ExternalInfraSettings.MaximumPoolSize
@@ -132,6 +132,11 @@ check_once() {
   oom="$(docker inspect -f '{{.State.OOMKilled}}' "${names[1]}" 2>/dev/null)"
   [ "$oom" != "true" ] || { echo "infra.sh: ${names[1]} was OOMKilled" >&2; return 1; }
   docker exec "${names[0]}" pg_isready -U postgres >/dev/null 2>&1 || { echo "infra.sh: postgres does not accept connections" >&2; return 1; }
+  # pg_isready also succeeds when every connection is taken, so look for refused connections in the log
+  if docker logs "${names[0]}" 2>&1 | grep -E 'too many clients|remaining connection slots are reserved' >/dev/null; then
+    echo "infra.sh: postgres ran out of connections" >&2
+    return 1
+  fi
   [ -f "$env_file" ] || { echo "infra.sh: env file $env_file is missing" >&2; return 1; }
   local kc mp
   kc="$(sed -n 's/^BUDDY_TEST_INFRA_KEYCLOAK=//p' "$env_file")"
