@@ -15,7 +15,7 @@ import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { EATING_OUT_NONE, Meal } from '../../../../core/mealplans.service';
 import { DropdownSize, dropdownPosition } from '../../../../core/dropdown-position';
 import { iconText } from '../../../../core/pictograms';
-import { typedAfterLabel } from '../../../../core/picker-query';
+import { closedQuery, type PickerLabel } from '../../../../core/picker-query';
 import { Icon } from '../../../../shared/icon/icon';
 
 // The list's height (max-h-56) and narrowest width, in px; see dropdownPosition.
@@ -53,9 +53,14 @@ export class MealPicker {
   );
 
   // What the closed field shows: the selected meal's icon and name, or nothing.
-  private readonly selectionLabel = computed(() => {
+  private readonly selectionParts = computed((): PickerLabel => {
     const meal = this.selectedMeal();
-    return meal ? [iconText(meal.icon), meal.name].filter(Boolean).join(' ') : '';
+    return { icon: meal ? iconText(meal.icon) : '', name: meal?.name ?? '' };
+  });
+
+  private readonly selectionLabel = computed(() => {
+    const { icon, name } = this.selectionParts();
+    return [icon, name].filter(Boolean).join(' ');
   });
 
   protected readonly displayValue = computed(() =>
@@ -131,7 +136,7 @@ export class MealPicker {
 
   protected onQueryInput(event: Event): void {
     const value = (event.target as HTMLInputElement).value;
-    const query = this.open() ? value : typedAfterLabel(value, this.selectionLabel());
+    const query = this.open() ? value : closedQuery(value, this.selectionParts(), false);
     if (!this.open()) {
       this.openDropdown();
     }

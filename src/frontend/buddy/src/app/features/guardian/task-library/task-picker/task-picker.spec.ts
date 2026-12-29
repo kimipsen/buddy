@@ -583,19 +583,31 @@ describe('TaskPicker', () => {
         ]);
       });
 
-      it.each([
-        ['one character is deleted from the label', '🌙 Bedtime routin'],
-        ['a character is inserted inside the label', '🌙 Bedtxime routine'],
-      ])('searches the edited text as it is when %s', async (_name, edited) => {
+      it('searches the name without the icon when one character is deleted from the label', async () => {
         const { fixture, compiled, onTemplateIdChange } = await setup({
           templateId: 'template-2',
         });
 
-        typeQuery(fixture, edited);
+        typeQuery(fixture, '🌙 Bedtime routin');
+
+        expect(listedNames(compiled)).toEqual(['Bedtime routine']);
+        expect(textInput(compiled).value).toBe('Bedtime routin');
+
+        pressKey(fixture, 'Enter');
+
+        expect(onTemplateIdChange).not.toHaveBeenCalled();
+      });
+
+      it('searches the name without the icon when a character is inserted inside the label', async () => {
+        const { fixture, compiled, onTemplateIdChange } = await setup({
+          templateId: 'template-2',
+        });
+
+        typeQuery(fixture, '🌙 Bedtxime routine');
 
         expect(optionButtons(compiled)).toHaveLength(1);
         expect(compiled.textContent).toContain('No templates match.');
-        expect(textInput(compiled).value).toBe(edited);
+        expect(textInput(compiled).value).toBe('Bedtxime routine');
 
         pressKey(fixture, 'Enter');
 

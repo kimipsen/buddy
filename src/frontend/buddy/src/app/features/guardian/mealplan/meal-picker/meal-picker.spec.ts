@@ -636,17 +636,27 @@ describe('MealPicker', () => {
         ]);
       });
 
-      it.each([
-        ['one character is deleted from the label', selectionLabel.slice(0, -1)],
-        ['a character is inserted inside the label', '🥞 Panxcakes'],
-      ])('searches the edited text as it is when %s', async (_name, edited) => {
+      it('searches the name without the icon when one character is deleted from the label', async () => {
         const { fixture, compiled, onMealIdChange } = await setup({ mealId: 'meal-1' });
 
-        typeQuery(fixture, edited);
+        typeQuery(fixture, selectionLabel.slice(0, -1));
+
+        expect(optionLabels(compiled)).toEqual(['Not planned', '🥞 Pancakes']);
+        expect(textInput(compiled).value).toBe('Pancake');
+
+        pressKey(fixture, 'Enter');
+
+        expect(onMealIdChange).not.toHaveBeenCalled();
+      });
+
+      it('searches the name without the icon when a character is inserted inside the label', async () => {
+        const { fixture, compiled, onMealIdChange } = await setup({ mealId: 'meal-1' });
+
+        typeQuery(fixture, '🥞 Panxcakes');
 
         expect(optionLabels(compiled)).toEqual(['Not planned']);
         expect(compiled.textContent).toContain('No meals match.');
-        expect(textInput(compiled).value).toBe(edited);
+        expect(textInput(compiled).value).toBe('Panxcakes');
 
         pressKey(fixture, 'Enter');
 

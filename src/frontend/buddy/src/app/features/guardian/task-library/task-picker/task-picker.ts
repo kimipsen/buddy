@@ -14,7 +14,7 @@ import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { TaskTemplate } from '../../../../core/task-library.service';
 import { DropdownSize, dropdownPosition } from '../../../../core/dropdown-position';
 import { iconText } from '../../../../core/pictograms';
-import { typedAfterLabel } from '../../../../core/picker-query';
+import { closedQuery, type PickerLabel } from '../../../../core/picker-query';
 import { Icon } from '../../../../shared/icon/icon';
 
 // The list's height (max-h-56) and narrowest width, in px; see dropdownPosition.
@@ -65,9 +65,14 @@ export class TaskPicker {
   );
 
   // What the closed field shows: the selected template's icon and name, or nothing.
-  private readonly selectionLabel = computed(() => {
+  private readonly selectionParts = computed((): PickerLabel => {
     const template = this.selectedTemplate();
-    return template ? [iconText(template.icon), template.name].filter(Boolean).join(' ') : '';
+    return { icon: template ? iconText(template.icon) : '', name: template?.name ?? '' };
+  });
+
+  private readonly selectionLabel = computed(() => {
+    const { icon, name } = this.selectionParts();
+    return [icon, name].filter(Boolean).join(' ');
   });
 
   protected readonly displayValue = computed(() =>
@@ -124,7 +129,7 @@ export class TaskPicker {
 
   protected onQueryInput(event: Event): void {
     const value = (event.target as HTMLInputElement).value;
-    const query = this.open() ? value : typedAfterLabel(value, this.selectionLabel());
+    const query = this.open() ? value : closedQuery(value, this.selectionParts(), false);
     if (!this.open()) {
       this.openDropdown();
     }
