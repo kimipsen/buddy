@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, describe, test } from 'node:test';
+import {
+  dropMissing, emptyCounts, mergeRecheck, mergeResults, openSurvivors, originalSnippet, readResults, reduceReport, writeResults,
+} from './results.mjs';
+
+const dirs = [];
+after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+const loc = (line, c1, c2, endLine = line) => ({ start: { line, column: c1 }, end: { line: endLine, column: c2 } });
+const m = (status, line, mutator = 'Boolean', replacement = 'false', extra = {}) => ({
+  id: `${line}-${status}`, mutatorName: mutator, replacement, status, location: loc(line, 1, 5), ...extra,
+});
+const AT = '2026-12-29T02:00:00Z';
+const P = 'Features/Guardians/CreateChild/CreateChild.Validator.cs';
+
+const source = 'true;\nfalse;\nx == y;\n';
+const report = {
+  projectRoot: '/work/src/backend/buddy',
+  files: {
+    [`/work/src/backend/buddy/${P}`]: {
+      source,
+      mutants: [m('Killed', 1), m('Timeout', 1, 'Block'), m('Survived', 2), m('NoCoverage', 3, 'Equality', '!='),
+        m('CompileError', 3, 'Linq'), m('Ignored', 1, 'String'), m('Pending', 1)],
+    },
+    // outside the run's mutate scope: only "Removed by mutate filter" mutants
+    '/work/src/backend/buddy/Features/Other.cs': {
+      source: 'a;', mutants: [m('Ignored', 1, 'Boolean', 'x', { statusReason: 'Removed by mutate filter' })],
+    },
+    '/work/src/backend/buddy/Features/Empty.cs': { source: '', mutants: [] },
+  },
+};
+
+describe('reduceReport', () => {
+  const entries = reduceReport(report, [{ path: P, fingerprint: 'fp1' }], AT);
+
+  test('counts every status, Pending is not counted', () => {
+    assert.deepEqual(entries[P].counts, { killed: 1, timeout: 1, survived: 1, noCoverage: 1, compileError: 1, ignored: 1 });
+  });
+
+  test('keeps fingerprint and testedAt', () => {
+    assert.equal(entries[P].fingerprint, 'fp1');
+    assert.equal(entries[P].testedAt, AT);
+  });
+
+  test('lists Survived and NoCoverage mutants as survivors, sorted by line, with the original text', () => {
+    assert.deepEqual(entries[P].survivors, [
+      { line: 2, mutator: 'Boolean', original: 'fals', replacement: 'false', status: 'Survived', by: null },
+      { line: 3, mutator: 'Equality', original: 'x ==', replacement: '!=', status: 'NoCoverage', by: null },
+    ]);
+  });
+
+  test('the entry holds no file source', () => {
+    assert.ok(!JSON.stringify(entries).includes('class'));
+    assert.deepEqual(Object.keys(entries[P]).sort(), ['counts', 'fingerprint', 'survivors', 'testedAt']);
+  });
+
+  test('files not in the batch are dropped', () => {
+    assert.deepEqual(Object.keys(reduceReport(report, [{ path: P, fingerprint: 'x' }], AT)), [P]);
+  });
+
+  test('a batch file absent from the report gets zero counts', () => {
+    const e = reduceReport(report, [{ path: 'Features/Missing.cs', fingerprint: 'z' }], AT);
+    assert.deepEqual(e['Features/Missing.cs'].counts, emptyCounts());
+    assert.deepEqual(e['Features/Missing.cs'].survivors, []);
+  });
+
+  test('a zero-mutant file and a file only "Removed by mutate filter" get zero counts', () => {
+    const e = reduceReport(report, [{ path: 'Features/Empty.cs', fingerprint: 'a' }, { path: 'Features/Other.cs', fingerprint: 'b' }], AT);
+    assert.deepEqual(e['Features/Empty.cs'].counts, emptyCounts());
+    assert.deepEqual(e['Features/Other.cs'].counts, emptyCounts());
+  });
+
+  test('mutants removed by the filter are not counted in a file that also has real ones', () => {
+    const r = { files: { 'a.cs': { source: 'x;', mutants: [m('Killed', 1), m('Ignored', 1, 'B', 'x', { statusReason: 'Removed by mutate filter' })] } } };
+    assert.equal(reduceReport(r, [{ path: 'a.cs', fingerprint: '1' }], AT)['a.cs'].counts.ignored, 0);
+  });
+
+  test('matches Windows-style keys and a missing projectRoot by path suffix', () => {
+    const r = { files: { 'C:\\w\\buddy\\Features\\A.cs': { source: 'x;', mutants: [m('Killed', 1)] } } };
+    assert.equal(reduceReport(r, [{ path: 'Features/A.cs', fingerprint: '1' }], AT)['Features/A.cs'].counts.killed, 1);
+  });
+
+  test('an empty or missing report gives zero counts for the whole batch', () => {
+    assert.deepEqual(reduceReport({}, [{ path: 'a.cs', fingerprint: '1' }], AT)['a.cs'].counts, emptyCounts());
+    assert.deepEqual(reduceReport(undefined, [{ path: 'a.cs', fingerprint: '1' }], AT)['a.cs'].counts, emptyCounts());
+  });
+});
+
+describe('originalSnippet', () => {
+  test('single line, multi line and missing location', () => {
+    assert.equal(originalSnippet('abc def\nghi', loc(1, 5, 8)), 'def');
+    assert.equal(originalSnippet('ab\ncd\nef', loc(1, 2, 2, 3)), 'b\ncd\ne');
+    assert.equal(originalSnippet('abc', {}), '');
+  });
+});
+
+describe('mergeRecheck', () => {
+  const base = reduceReport(report, [{ path: P, fingerprint: 'fp1' }], AT);
+
+  test('a survivor the re-check killed becomes Killed with `by`, and the counts move', () => {
+    const recheck = { [P]: { ...base[P], survivors: [base[P].survivors[1]] } }; // line 2 gone, line 3 remains
+    const merged = mergeRecheck(base, recheck, 'feature');
+    assert.equal(merged[P].counts.survived, 0);
+    assert.equal(merged[P].counts.killed, 2);
+    assert.equal(merged[P].counts.noCoverage, 1);
+    assert.deepEqual(merged[P].survivors[0], { ...base[P].survivors[0], status: 'Killed', by: 'feature' });
+    assert.deepEqual(openSurvivors(merged[P]).map((s) => s.line), [3]);
+  });
+
+  test('survivors that still survive stay open and unchanged', () => {
+    const merged = mergeRecheck(base, { [P]: base[P] }, 'suite');
+    assert.deepEqual(merged[P], base[P]);
+  });
+
+  test('a NoCoverage mutant the wider run reaches but does not kill becomes Survived', () => {
+    const second = { ...base[P].survivors[1], status: 'Survived' };
+    const merged = mergeRecheck(base, { [P]: { ...base[P], survivors: [base[P].survivors[0], second] } }, 'suite');
+    assert.equal(merged[P].counts.noCoverage, 0);
+    assert.equal(merged[P].counts.survived, 2);
+  });
+
+  test('files without a re-check entry are untouched, and the input is not mutated', () => {
+    const snapshot = JSON.stringify(base);
+    assert.deepEqual(mergeRecheck(base, {}, 'feature'), base);
+    mergeRecheck(base, { [P]: { ...base[P], survivors: [] } }, 'feature');
+    assert.equal(JSON.stringify(base), snapshot);
+  });
+
+  test('two identical survivors on one line are settled one for one', () => {
+    const s = { line: 1, mutator: 'Boolean', original: 't', replacement: 'f', status: 'Survived', by: null };
+    const entry = { fingerprint: '1', testedAt: AT, counts: { ...emptyCounts(), survived: 2 }, survivors: [s, { ...s }] };
+    const merged = mergeRecheck({ a: entry }, { a: { ...entry, survivors: [s] } }, 'feature');
+    assert.equal(merged.a.counts.survived, 1);
+    assert.equal(merged.a.counts.killed, 1);
+  });
+});
+
+describe('store', () => {
+  const e = (testedAt, fingerprint = 'f') => ({ fingerprint, testedAt, counts: emptyCounts(), survivors: [] });
+
+  test('mergeResults keeps the entry with the newest testedAt per file', () => {
+    const store = { a: e('2026-01-02'), b: e('2026-01-01') };
+    const merged = mergeResults(store, { a: e('2026-01-01', 'old'), b: e('2026-01-03', 'new'), c: e('2026-01-01') });
+    assert.equal(merged.a.fingerprint, 'f');
+    assert.equal(merged.b.fingerprint, 'new');
+    assert.ok(merged.c);
+    assert.equal(store.b.fingerprint, 'f');
+  });
+
+  test('dropMissing removes files that no longer exist', () => {
+    assert.deepEqual(Object.keys(dropMissing({ a: e('t'), b: e('t') }, ['b'])), ['b']);
+  });
+
+  test('write and read round-trip; a missing file reads as an empty store', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'results-test-'));
+    dirs.push(dir);
+    const file = join(dir, 'backend-mutation-results.json');
+    assert.deepEqual(readResults(file), {});
+    writeResults(file, { b: e('t'), a: e('t') });
+    assert.deepEqual(Object.keys(readResults(file)), ['a', 'b']);
+  });
+});
