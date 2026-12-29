@@ -107,9 +107,22 @@ export class GuardianFirstThen implements OnInit, OnDestroy {
     },
   });
 
-  protected readonly busy = signal(false);
-  protected readonly error = signal<string | null>(null);
-  protected readonly changed = signal(false);
+  // Outcome and busy state belong to the child the write was for, so a request that finishes after
+  // a switch reports under its own child instead of the one on screen.
+  private readonly outcomes = signal<
+    ReadonlyMap<string, { error: string | null; changed: boolean }>
+  >(new Map());
+  private readonly busyChildren = signal<ReadonlySet<string>>(new Set());
+  private readonly selectedOutcome = computed(() => {
+    const childId = this.selectedChildId();
+    return childId ? this.outcomes().get(childId) : undefined;
+  });
+  protected readonly busy = computed(() => {
+    const childId = this.selectedChildId();
+    return !!childId && this.busyChildren().has(childId);
+  });
+  protected readonly error = computed(() => this.selectedOutcome()?.error ?? null);
+  protected readonly changed = computed(() => this.selectedOutcome()?.changed ?? false);
 
   private stopPolling: (() => void) | undefined;
 
@@ -123,8 +136,6 @@ export class GuardianFirstThen implements OnInit, OnDestroy {
 
   protected selectChild(childId: string): void {
     this.selectedChildId.set(childId);
-    this.error.set(null);
-    this.changed.set(false);
   }
 
   protected markDone(): Promise<void> {
@@ -146,7 +157,7 @@ export class GuardianFirstThen implements OnInit, OnDestroy {
       return;
     }
 
-    await this.run('firstThen.guardian.saveError', async () => {
+    await this.run(childId, 'firstThen.guardian.saveError', async () => {
       await this.firstThen.setBoard(childId, { revision: this.revision(), ...draft });
       // The form is shared by every child. After a switch it starts over only if it still holds the
       // saved board, so that board isn't offered to the other child, but new typing is kept.
@@ -165,33 +176,40 @@ export class GuardianFirstThen implements OnInit, OnDestroy {
       return;
     }
 
-    await this.run('firstThen.guardian.actionError', () =>
+    await this.run(childId, 'firstThen.guardian.actionError', () =>
       this.firstThen.act(childId, action, board.revision).then(() => undefined),
     );
   }
 
   // Every write reloads the board afterwards, so the page always shows the server's version and
   // who changed it. A stale revision shows the current board with a note instead of an error.
-  private async run(errorKey: string, work: () => Promise<void>): Promise<void> {
-    if (this.busy()) {
+  private async run(childId: string, errorKey: string, work: () => Promise<void>): Promise<void> {
+    if (this.busyChildren().has(childId)) {
       return;
     }
 
-    this.busy.set(true);
-    this.error.set(null);
-    this.changed.set(false);
+    this.busyChildren.update((busy) => new Set(busy).add(childId));
+    this.setOutcome(childId, { error: null, changed: false });
 
     try {
       await work();
     } catch (error) {
       if (isBoardChanged(error) || isConcurrencyConflict(error)) {
-        this.changed.set(true);
+        this.setOutcome(childId, { error: null, changed: true });
       } else {
-        this.error.set(errorKey);
+        this.setOutcome(childId, { error: errorKey, changed: false });
       }
     } finally {
-      this.busy.set(false);
+      this.busyChildren.update((busy) => {
+        const next = new Set(busy);
+        next.delete(childId);
+        return next;
+      });
       this.view.reload();
     }
+  }
+
+  private setOutcome(childId: string, outcome: { error: string | null; changed: boolean }): void {
+    this.outcomes.update((outcomes) => new Map(outcomes).set(childId, outcome));
   }
 }
