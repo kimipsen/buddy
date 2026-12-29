@@ -23,6 +23,8 @@
 //   --progress-file, --results-file, --reports-dir, --source-root, --test-root, --tools-json
 //                      locations; the defaults are right for a run from buddy.IntegrationTests
 // Environment: BATCH_STRYKER_RUNNER replaces run-stryker.sh (the tests use a stub),
+//              BATCH_INFRA_CHECK / BATCH_INFRA_UP replace `infra.sh check` / `infra.sh up` (shell command
+//              lines, used only with --infra; the tests use stubs),
 //              BATCH_KILL_GRACE_MS is the time between SIGTERM and SIGKILL for a stopped run (5000).
 // Exit: 0 done (or stopped by the budget), 1 a batch failed or the first batch alone needs more than
 // the budget, 143 SIGTERM (a cancelled run); batches finished before that are on disk.
@@ -317,13 +319,25 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     return { exitCode: 0, batches: [], failed: [], discarded: null, skipped: queue.length, files: plan.files.length };
   }
 
-  const infraEnv = opts.infra ? readEnvFile(opts.infra) : {};
+  let infraEnv = opts.infra ? readEnvFile(opts.infra) : {};
   const runner = env.BATCH_STRYKER_RUNNER ?? join(opts.testRoot, 'run-stryker.sh');
-  const childEnv = { ...env, ...infraEnv };
+  let childEnv = { ...env, ...infraEnv };
   const rows = [];
   let discarded = null;
   let exitCode = 0;
   let index = 0;
+
+  // Shared-infrastructure health (--infra only): a dead Keycloak or Postgres turns every later mutant into
+  // a false "Killed", so a batch is only trusted when the check passes after its last run.
+  const shell = (command) => spawnSync(command, { shell: true, cwd: opts.testRoot, env: childEnv, stdio: 'inherit' }).status === 0;
+  const infraScript = (cmd) => `bash '${join(here, 'infra.sh')}' ${cmd} --env-file '${opts.infra}'`;
+  const infraCheck = () => !opts.infra || shell(env.BATCH_INFRA_CHECK ?? infraScript('check'));
+  const infraUp = () => {
+    if (!shell(env.BATCH_INFRA_UP ?? infraScript('up'))) return false;
+    infraEnv = readEnvFile(opts.infra);
+    childEnv = { ...env, ...infraEnv };
+    return true;
+  };
 
   /** One Stryker run. Returns { report } or { failure } or { discarded }. */
   const strykerRun = async (dir, patterns, filter, label) => {
@@ -358,6 +372,14 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     if (left < opts.minBatchMinutes * 60000) {
       log(`budget: ${minutes(left)} min left, fewer than --min-batch-minutes ${opts.minBatchMinutes}; stopping before ${batch.key}`);
       break;
+    }
+    if (!infraCheck()) {
+      log(`shared infrastructure is unhealthy before ${batch.key}; restarting it once`);
+      if (!infraUp() || !infraCheck()) {
+        log(`shared infrastructure is still unhealthy; stopping this shard before ${batch.key}`);
+        exitCode = 1;
+        break;
+      }
     }
     index++;
     const dir = join(opts.reportsDir, `batch-${pad(index)}`);
@@ -410,6 +432,13 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
       row.recheck = rechecked.note;
     } else {
       row.recheck = desc.needsRecheck ? 'no survivors to re-check' : 'skipped: first-pass filter equals the re-check filter';
+    }
+
+    if (!infraCheck()) {
+      settle({ status: 'failed', reason: 'shared infrastructure unhealthy after the run' });
+      exitCode = 1;
+      log(`batch ${batch.key} discarded: shared infrastructure unhealthy after the run; stopping this shard`);
+      break;
     }
 
     // finished: results first, then progress; each write is atomic, so a kill between the two only

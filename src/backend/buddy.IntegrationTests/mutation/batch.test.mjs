@@ -287,6 +287,58 @@ describe('failed and discarded batches', () => {
   });
 });
 
+describe('shared infrastructure health (--infra)', () => {
+  const infraFile = () => {
+    const f = join(tree.root, 'infra.env');
+    writeFileSync(f, 'BUDDY_TEST_INFRA_KEYCLOAK=http://127.0.0.1:1\n');
+    return f;
+  };
+  // passes its first `ok` calls, then fails; counts calls in a file
+  const countingCheck = (ok) => {
+    const counter = join(tree.root, 'check.count');
+    return `n=$(cat '${counter}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '${counter}'; [ $n -le ${ok} ]`;
+  };
+
+  it('a check that always passes changes nothing', async () => {
+    const r = await go(['--infra', infraFile()], { env: { BATCH_INFRA_CHECK: 'true' } });
+    assert.equal(r.exitCode, 0);
+    assert.equal(calls().length, 4);
+    assert.equal(progressOf().length, 4);
+  });
+
+  it('a check that fails after a run discards that batch, records nothing for it, stops the shard and exits 1', async () => {
+    // checks: before batch 1 (1), after batch 1 (2), before batch 2 (3), after batch 2 (4 fails)
+    const r = await go(['--infra', infraFile()], { env: { BATCH_INFRA_CHECK: countingCheck(3), BATCH_INFRA_UP: 'true' } });
+    assert.equal(r.exitCode, 1);
+    assert.equal(calls().length, 2);
+    assert.equal(progressOf().length, 1);
+    assert.equal(Object.keys(results()).length, 1);
+    assert.equal(r.batches.length, 2);
+    assert.equal(r.batches[1].status, 'failed');
+    assert.match(r.batches[1].reason, /shared infrastructure unhealthy after the run/);
+  });
+
+  it('a failed check before a batch restarts the infrastructure once and then runs the batch', async () => {
+    const flag = join(tree.root, 'healthy');
+    const r = await go(['--infra', infraFile()], { env: { BATCH_INFRA_CHECK: `test -f '${flag}'`, BATCH_INFRA_UP: `touch '${flag}'` } });
+    assert.equal(r.exitCode, 0);
+    assert.equal(calls().length, 4);
+  });
+
+  it('stops the shard with exit 1 and records nothing when the restart does not help', async () => {
+    const r = await go(['--infra', infraFile()], { env: { BATCH_INFRA_CHECK: 'false', BATCH_INFRA_UP: 'true' } });
+    assert.equal(r.exitCode, 1);
+    assert.equal(calls().length, 0);
+    assert.equal(existsSync(join(tree.root, 'buddy.IntegrationTests/.backend-mutation-progress')) ? progressOf().filter(Boolean).length : 0, 0);
+  });
+
+  it('is not run without --infra', async () => {
+    const r = await go([], { env: { BATCH_INFRA_CHECK: 'false' } });
+    assert.equal(r.exitCode, 0);
+    assert.equal(calls().length, 4);
+  });
+});
+
 describe('SIGTERM (a cancelled run)', () => {
   it('kills the whole process tree, even one that ignores SIGTERM, discards the batch and keeps finished ones; the next run continues', async () => {
     const controller = new AbortController();

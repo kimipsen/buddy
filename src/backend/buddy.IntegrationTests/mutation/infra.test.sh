@@ -18,6 +18,11 @@ case "$1" in
       *keycloak) echo "127.0.0.1:41002" ;;
       *mailpit) case "$3" in 1025/tcp) echo "127.0.0.1:41003" ;; *) echo "127.0.0.1:41004" ;; esac ;;
     esac ;;
+  inspect)
+    case "$*" in
+      *OOMKilled*) [ "${STUB_OOM:-false}" = "true" ] && echo true || echo false ;;
+      *) case "$STUB_STOPPED" in *"${@: -1}"*) echo false ;; *) echo true ;; esac ;;
+    esac ;;
   exec) exit "${STUB_PG_READY:-0}" ;;
 esac
 exit 0
@@ -94,6 +99,30 @@ run "unhealthy keycloak" 1 env STUB_CURL_EXIT=22 bash "$script" up
 expect_contains "unhealthy" "$d/out" "keycloak was not healthy"
 expect_contains "unhealthy cleanup" "$d/docker.log" "rm -f -v"
 [ ! -e "$d/infra.env" ] || fail "unhealthy: an env file was left behind"
+
+# check: healthy, then each failing part (INFRA_CHECK_RETRY_SECONDS=0 skips the 5 s retry)
+run "up for check" 0 bash "$script" up
+chk() { # <name> <expected exit> <env assignments...>
+  local name="$1" expected="$2"
+  shift 2
+  n=$((n + 1))
+  local cd="$d"
+  env PATH="$root/bin:$PATH" STUB_DIR="$cd" INFRA_ENV_FILE="$cd/infra.env" INFRA_CHECK_RETRY_SECONDS=0 "$@" \
+    bash "$script" check > "$cd/check.out" 2>&1
+  local actual=$?
+  [ "$actual" -eq "$expected" ] || fail "$name: exit $actual, expected $expected ($(cat "$cd/check.out"))"
+}
+: > "$d/docker.log" # the up above removed leftovers; only the checks count for the no-down rule
+chk "check healthy" 0 STUB_X=1
+chk "check stopped container" 1 STUB_STOPPED=buddy-mutation-infra-mailpit
+expect_contains "check stopped" "$d/check.out" "buddy-mutation-infra-mailpit is not running"
+chk "check oom" 1 STUB_OOM=true
+expect_contains "check oom" "$d/check.out" "OOMKilled"
+chk "check pg_isready" 1 STUB_PG_READY=1
+expect_contains "check pg" "$d/check.out" "postgres does not accept"
+chk "check curl" 1 STUB_CURL_EXIT=22
+expect_contains "check curl" "$d/check.out" "keycloak does not answer"
+if grep -q "rm -f" "$d/docker.log"; then fail "check must not call down"; fi
 
 # bad arguments
 run "no command" 2 bash "$script"

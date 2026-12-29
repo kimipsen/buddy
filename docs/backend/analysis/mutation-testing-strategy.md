@@ -236,7 +236,7 @@ for the start cost and the survivor re-check.
 - Measured at `c` = 4, `t` = 104 s, 8.0 mutants per file: 0.6 × 230 × 60 = 8,280 s; 8,280 × 4 /
   (104 × 8.0) = 39.8, so 39, rounded down to **35 files**. With the concurrency-2 figures
   (`t` = 70 s) it would be 8,280 × 2 / (70 × 8.0) = 29.6, so 25.
-- **Default `--max-files` = 35**, below 80 as expected before slice 2 (80 files is about 640 mutants and
+- **Default `--max-files` = 35** (superseded by the "after" table below: 100 files, 8 shards, concurrency 4), below 80 as expected before slice 2 (80 files is about 640 mutants and
   more than 4 hours at these speeds, which never fits in the budget). After slice 2 `t` shrinks and the
   rule is applied again to its "after" numbers.
 - **Default concurrency** = `min(nproc, 4)`: 4 on the runner. Eight processes would need about 10.6 GB
@@ -309,6 +309,19 @@ machine has 16 logical CPUs.
 it. The sizing rule for `--max-files` gives 8,280 x 4 / (16 x 8.0) = 258, so 255 files; as `t` comes from
 four mutants, slice 5 should not default to that. A default of 100 files (about 800 mutants, about 55
 minutes at these speeds) keeps a batch far inside the budget, and the first CI table can raise it.
+
+**Health check of the shared containers.** Stryker.NET counts a failing test run as a kill, so a Keycloak
+that was OOM-killed or a Postgres out of connections would turn every later mutant into a false "Killed".
+With `--infra`, `batch.mjs` therefore runs `infra.sh check` (containers running, Keycloak not
+`OOMKilled`, `pg_isready`, the Keycloak realm URL and Mailpit's info endpoint, with one retry after 5 s)
+before every batch and after its last Stryker run. A failed check before a batch restarts the
+infrastructure once with `infra.sh up`, and stops the shard (exit 1) if that does not help. A failed check
+after the run discards the batch: status `failed`, reason "shared infrastructure unhealthy after the run",
+nothing written to the results or the progress file, and the shard stops, since the remaining batches
+would fail the same way. The next night tests those files again. The commands can be replaced with
+`BATCH_INFRA_CHECK` and `BATCH_INFRA_UP`. The infrastructure is not restarted between healthy batches; if
+Keycloak's memory (1.2 GiB of 1.5 GiB after about 30 realm cycles) proves a problem on a 4 vCPU runner, an
+`infra.sh up` between batches is the fallback.
 
 ## Nightly batch mode (issue #358)
 

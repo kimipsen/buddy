@@ -5,6 +5,10 @@
 #
 # Usage: infra.sh up [--concurrency N] [--env-file FILE]
 #        infra.sh down [--env-file FILE]
+#        infra.sh check [--env-file FILE]
+#
+# `check` exits 0 when the three containers run (Keycloak not OOMKilled) and Postgres, Keycloak and
+# Mailpit answer; otherwise it exits 1 and names the failing part on stderr. It never calls `down`.
 #
 # `up` writes the four BUDDY_TEST_INFRA_* variables to FILE as KEY=value lines (the format of
 # $GITHUB_ENV; a connection string has `;`, so to load them into a shell use
@@ -33,7 +37,7 @@ pool_size=10 # Maximum Pool Size per test process, ExternalInfraSettings.Maximum
 die() { echo "infra.sh: $*" >&2; exit 2; }
 
 command="${1:-}"
-[ -n "$command" ] || die "usage: infra.sh up|down [--concurrency N] [--env-file FILE]"
+[ -n "$command" ] || die "usage: infra.sh up|down|check [--concurrency N] [--env-file FILE]"
 shift
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -118,8 +122,33 @@ up() {
     "keycloak heap '$keycloak_heap' in $keycloak_memory, image $keycloak_image; variables in $env_file"
 }
 
+# One retry after 5 s (INFRA_CHECK_RETRY_SECONDS) so a briefly slow Keycloak does not discard a good batch.
+check_once() {
+  local n running oom
+  for n in "${names[@]}"; do
+    running="$(docker inspect -f '{{.State.Running}}' "$n" 2>/dev/null)" || running=""
+    [ "$running" = "true" ] || { echo "infra.sh: $n is not running" >&2; return 1; }
+  done
+  oom="$(docker inspect -f '{{.State.OOMKilled}}' "${names[1]}" 2>/dev/null)"
+  [ "$oom" != "true" ] || { echo "infra.sh: ${names[1]} was OOMKilled" >&2; return 1; }
+  docker exec "${names[0]}" pg_isready -U postgres >/dev/null 2>&1 || { echo "infra.sh: postgres does not accept connections" >&2; return 1; }
+  [ -f "$env_file" ] || { echo "infra.sh: env file $env_file is missing" >&2; return 1; }
+  local kc mp
+  kc="$(sed -n 's/^BUDDY_TEST_INFRA_KEYCLOAK=//p' "$env_file")"
+  mp="$(sed -n 's/^BUDDY_TEST_INFRA_MAILPIT_HTTP=//p' "$env_file")"
+  curl -fsS --max-time 10 "$kc/realms/master" >/dev/null 2>&1 || { echo "infra.sh: keycloak does not answer at $kc" >&2; return 1; }
+  curl -fsS --max-time 10 "$mp/api/v1/info" >/dev/null 2>&1 || { echo "infra.sh: mailpit does not answer at $mp" >&2; return 1; }
+}
+
+check() {
+  check_once && return 0
+  sleep "${INFRA_CHECK_RETRY_SECONDS:-5}"
+  check_once
+}
+
 case "$command" in
   up) up ;;
   down) down ;;
-  *) die "unknown command: $command (up|down)" ;;
+  check) check || exit 1 ;;
+  *) die "unknown command: $command (up|down|check)" ;;
 esac
