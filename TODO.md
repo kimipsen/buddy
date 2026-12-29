@@ -185,7 +185,8 @@ Deferred until someone asks (each is additive; details are in the docs' open que
 
 - [ ] Stryker Safe Mode drops about 1277 of 4734 mutants as `CompileError`
       (CS0165), so some methods are never mutation-tested.
-      (2026-10-08) Still open: 5.0.0 is the latest Stryker.NET, so there is no upgrade to try.
+      (2026-12-29) Still open on Stryker.NET 5.2.0: the `CreateChild` run has 18 Safe Mode
+      lines in other files and 2 `CompileError` mutants in its own report, so there is no upgrade to try.
 
 ## Done
 

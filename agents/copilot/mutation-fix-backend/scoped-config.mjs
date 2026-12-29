@@ -4,9 +4,10 @@
 // checked-in config has only Progress/Html/cleartext) and an absolute solution
 // path so the copy can live outside the repo (e.g. the scratchpad).
 //
-// Stryker.NET (verified on 4.16) ignores --mutate on the CLI when the config file sets
-// "mutate", so scoping goes through a separate config passed with -f instead
-// of editing the checked-in file.
+// Stryker.NET 4.16 ignored --mutate on the CLI when the config file sets "mutate"; on 5.2.0
+// (re-verified 2026-12-29) the CLI --mutate wins. Scoping still goes through a separate config
+// passed with -f instead of editing the checked-in file, because it also adds the Json reporter.
+// The mutation-testing workflow (.github/workflows/mutation-testing.yml) calls this script too.
 //
 // Usage (from src/backend/buddy.IntegrationTests):
 //   node ../../../.claude/skills/mutation-fix-backend/scoped-config.mjs --out <file.json> [--concurrency N] <glob-or-file> ...
