@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { Subtask, TaskTemplate } from '../../../../core/task-library.service';
+import { describeSearchPicker } from '../../../../../testing/search-picker-specs';
 import { TaskPicker } from './task-picker';
 
 describe('TaskPicker', () => {
@@ -138,6 +139,40 @@ describe('TaskPicker', () => {
     findTemplateOption(compiled, name).click();
     fixture.detectChanges();
   }
+
+  describeSearchPicker(async (items, selectedId) => {
+    await TestBed.configureTestingModule({ imports: [TaskPicker] }).compileComponents();
+
+    const fixture = TestBed.createComponent(TaskPicker);
+    const emitted = vi.fn();
+    fixture.componentInstance.templateIdChange.subscribe(emitted);
+
+    fixture.componentRef.setInput(
+      'templates',
+      items.map((item) => template({ id: item.id, name: item.name, icon: item.icon })),
+    );
+    fixture.componentRef.setInput('templateId', selectedId);
+    fixture.detectChanges();
+
+    return { fixture, emitted };
+  });
+
+  describe('editing a picture-symbol label in a closed picker', () => {
+    it('replaces the whole name, which has no icon prefix', async () => {
+      const picture = template({ id: 'pic', name: 'Brush teeth', icon: 'pictogram:brush-teeth' });
+      const { fixture, compiled } = await setup({ templateId: 'pic', templates: [picture] });
+      openDropdown(fixture);
+      pressKey(fixture, 'Escape');
+      expect(textInput(compiled).value).toBe('Brush teeth');
+
+      textInput(compiled).select();
+      fireEvent(fixture, new Event('beforeinput'));
+      typeQuery(fixture, 'Brush');
+
+      expect(textInput(compiled).value).toBe('Brush');
+      expect(optionButtons(compiled)[1].textContent).toContain('Brush teeth');
+    });
+  });
 
   describe('closed display value', () => {
     it('shows nothing when no template is selected', async () => {
@@ -583,19 +618,31 @@ describe('TaskPicker', () => {
         ]);
       });
 
-      it.each([
-        ['one character is deleted from the label', '🌙 Bedtime routin'],
-        ['a character is inserted inside the label', '🌙 Bedtxime routine'],
-      ])('searches the edited text as it is when %s', async (_name, edited) => {
+      it('searches the name without the icon when one character is deleted from the label', async () => {
         const { fixture, compiled, onTemplateIdChange } = await setup({
           templateId: 'template-2',
         });
 
-        typeQuery(fixture, edited);
+        typeQuery(fixture, '🌙 Bedtime routin');
+
+        expect(listedNames(compiled)).toEqual(['Bedtime routine']);
+        expect(textInput(compiled).value).toBe('Bedtime routin');
+
+        pressKey(fixture, 'Enter');
+
+        expect(onTemplateIdChange).not.toHaveBeenCalled();
+      });
+
+      it('searches the name without the icon when a character is inserted inside the label', async () => {
+        const { fixture, compiled, onTemplateIdChange } = await setup({
+          templateId: 'template-2',
+        });
+
+        typeQuery(fixture, '🌙 Bedtxime routine');
 
         expect(optionButtons(compiled)).toHaveLength(1);
         expect(compiled.textContent).toContain('No templates match.');
-        expect(textInput(compiled).value).toBe(edited);
+        expect(textInput(compiled).value).toBe('Bedtxime routine');
 
         pressKey(fixture, 'Enter');
 

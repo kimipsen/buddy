@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { Meal } from '../../../../core/mealplans.service';
+import { describeSearchPicker } from '../../../../../testing/search-picker-specs';
 import { MealPicker } from './meal-picker';
 
 describe('MealPicker', () => {
@@ -120,6 +121,40 @@ describe('MealPicker', () => {
   function findMealOption(compiled: HTMLElement, name: string): HTMLButtonElement {
     return optionButtons(compiled).find((button) => button.textContent?.includes(name))!;
   }
+
+  describeSearchPicker(async (items, selectedId) => {
+    await TestBed.configureTestingModule({ imports: [MealPicker] }).compileComponents();
+
+    const fixture = TestBed.createComponent(MealPicker);
+    const emitted = vi.fn();
+    fixture.componentInstance.mealIdChange.subscribe(emitted);
+
+    fixture.componentRef.setInput(
+      'meals',
+      items.map((item) => meal({ id: item.id, name: item.name, icon: item.icon })),
+    );
+    fixture.componentRef.setInput('mealId', selectedId);
+    fixture.detectChanges();
+
+    return { fixture, emitted };
+  });
+
+  describe('editing a picture-symbol label in a closed picker', () => {
+    it('replaces the whole name, which has no icon prefix', async () => {
+      const picture = meal({ id: 'pic', name: 'Brush teeth', icon: 'pictogram:brush-teeth' });
+      const { fixture, compiled } = await setup({ mealId: 'pic', meals: [picture] });
+      openDropdown(fixture);
+      pressKey(fixture, 'Escape');
+      expect(textInput(compiled).value).toBe('Brush teeth');
+
+      textInput(compiled).select();
+      fireEvent(fixture, new Event('beforeinput'));
+      typeQuery(fixture, 'Brush');
+
+      expect(textInput(compiled).value).toBe('Brush');
+      expect(optionButtons(compiled)[1].textContent).toContain('Brush teeth');
+    });
+  });
 
   describe('closed display value', () => {
     it('shows nothing when no meal is selected', async () => {
@@ -636,17 +671,27 @@ describe('MealPicker', () => {
         ]);
       });
 
-      it.each([
-        ['one character is deleted from the label', selectionLabel.slice(0, -1)],
-        ['a character is inserted inside the label', '🥞 Panxcakes'],
-      ])('searches the edited text as it is when %s', async (_name, edited) => {
+      it('searches the name without the icon when one character is deleted from the label', async () => {
         const { fixture, compiled, onMealIdChange } = await setup({ mealId: 'meal-1' });
 
-        typeQuery(fixture, edited);
+        typeQuery(fixture, selectionLabel.slice(0, -1));
+
+        expect(optionLabels(compiled)).toEqual(['Not planned', '🥞 Pancakes']);
+        expect(textInput(compiled).value).toBe('Pancake');
+
+        pressKey(fixture, 'Enter');
+
+        expect(onMealIdChange).not.toHaveBeenCalled();
+      });
+
+      it('searches the name without the icon when a character is inserted inside the label', async () => {
+        const { fixture, compiled, onMealIdChange } = await setup({ mealId: 'meal-1' });
+
+        typeQuery(fixture, '🥞 Panxcakes');
 
         expect(optionLabels(compiled)).toEqual(['Not planned']);
         expect(compiled.textContent).toContain('No meals match.');
-        expect(textInput(compiled).value).toBe(edited);
+        expect(textInput(compiled).value).toBe('Panxcakes');
 
         pressKey(fixture, 'Enter');
 
