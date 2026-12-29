@@ -137,6 +137,118 @@ cost multiplies by mutant count, so:
   30 minutes on 5.2.0 with the whole test suite (the initial run and the coverage capture
   dominate). A `test-case-filter` removes most of it.
 
+### Where the time goes: the "before" table (local, 2026-12-29)
+
+Measured for issue #358 (nightly backend mutation testing in batches). **These are local numbers**,
+taken on the development machine before any change to how the fixture starts containers: 16 logical
+CPUs (11th Gen Intel i7-11800H, WSL2), 15.9 GB RAM, Docker, Stryker.NET 5.2.0, .NET 11 GA. A GitHub
+`ubuntu-latest` runner has 4 vCPU and 16 GB, so CI will be slower per process. The first nightly
+batch runs add the CI numbers (the per-batch table in the job summary); until then these drive the
+gates below. The timing instrumentation was a temporary stopwatch in `BuddyApiFixture`, not
+committed.
+
+**M1. One fixture start** (`dotnet test --filter FullyQualifiedName~Features.Guardians.CreateChild.`,
+15 tests, 1 min 11 s in all):
+
+| Step                                                         | Time       |
+| ------------------------------------------------------------ | ---------- |
+| Postgres start (in parallel)                                 | 5.5 s      |
+| Mailpit start (in parallel)                                  | 4.2 s      |
+| Keycloak start with realm import (in parallel, the slowest)  | 38.3 s     |
+| All three containers (they start in parallel)                | 38.5 s     |
+| Admin service account setup                                  | 0.9 s      |
+| Host build (Marten schema creation, Wolverine startup)       | 4.3 s      |
+| **Fixture `InitializeAsync` in all**                         | **43.7 s** |
+| The 15 tests                                                 | 6 s        |
+| Build, discovery and test host start (rest of the 71 s wall) | about 20 s |
+
+**M3. The same containers alone** (`docker run`, time to healthy): Mailpit 0.3 s, Postgres 2.2 s,
+Keycloak 35.7 s (598 MiB of its 1 GiB limit with `-Xms64m -Xmx512m`). Keycloak's boot and realm
+import is the cost; the other two are noise. Starting them through Testcontainers adds a few
+seconds over plain `docker run`.
+
+**M2. Stryker on one small file** (`Features/Guardians/CreateChild/CreateChild.Validator.cs`,
+`test-case-filter` `FullyQualifiedName~CreateChild.`, 15 tests, 4 mutants, all killed in every run):
+
+| Concurrency | Wall (guard) | Analysis + build | Initial run + create mutants | Coverage capture | Testing 4 mutants | Per mutant, wall | Per mutant, per slot | Fixture start in a process |
+| ----------- | ------------ | ---------------- | ---------------------------- | ---------------- | ----------------- | ---------------- | -------------------- | -------------------------- |
+| 1           | 466 s        | 32 s             | 168 s                        | 62 s             | 203 s             | 51 s             | 51 s                 | 41 to 49 s (mean 44 s)     |
+| 2           | 400 s        | 34 s             | 164 s                        | 60 s             | 141 s             | 35 s             | 70 s                 | 39 to 61 s                 |
+| 4           | 397 s        | 62 s             | 177 s                        | 54 s             | 104 s             | 26 s             | 104 s                | 41 to 89 s                 |
+
+("Analysis + build" is from "Analysis starting" to "Initial test run started"; "Initial run + create mutants" is
+from there to "14975 mutants created", so it includes the compile of the instrumented project; the
+log has no separate timestamp for the initial run.) The start cost per batch, `s`, is everything
+before the first mutant: analysis, build, initial run, coverage capture. It was 4.3 min at
+concurrency 2 and 4.9 min at concurrency 4 (the first four columns of the table).
+
+**Fixture starts per mutant: exactly 1.** Every run logged 6 `InitializeAsync` calls for 4 mutants:
+one for the initial run, one for the coverage capture and one for each mutant. So every mutant starts
+a new test process, with a new Postgres, Keycloak and Mailpit. At concurrency 4 the Keycloak starts
+are serialised by CPU and memory (the fixture start is about 89 s, twice the single-process 44 s), so
+the per-mutant time per slot grows with concurrency (51, 70, 104 s) while the wall time per mutant
+shrinks more slowly (51, 35, 26 s). Four processes took about 5.3 GB of the machine's memory (the
+available memory fell from 11.0 to 5.7 GB), so 4 fits a 16 GB runner and 8 does not leave room for
+the host.
+
+**Mutants per file** (`mutants_per_file`): 14,975 mutants created for the project, 2,021 do not
+compile (`CompileError`), so 12,954 are testable, over 1,612 mutable files (1,887 `.cs` files minus
+generated ones, and minus the 275 committed Wolverine files in `Internal/Generated`, which the batch
+plan excludes). 12,954 / 1,612 = **8.0 mutants per file**. There are 253 use-case folders in 22 domains.
+
+### Gate G1: shared containers (decides slice 2)
+
+Rule: do slice 2 if container start plus per-process setup is at least 50 % of the per-mutant wall
+time and the fixture starts per mutant are at least 1.
+
+- Per-process fixture start 44 s of 51 s per mutant at concurrency 1 (86 %), 89 s of 104 s at
+  concurrency 4 (86 %). More than 50 %.
+- Fixture starts per mutant: 1.
+
+**G1 outcome: do slice 2 (shared containers for mutation runs).** The reason: about 86 % of every
+mutant's time is starting the same three containers again. Keycloak alone is 38 s of the 44.
+
+### Gate G2: default shard count (before slice 2)
+
+`nights = (mutants × t / c + batches × s) / 230 min`, for one job, with these inputs:
+
+- mutants: 12,900 (12,954 testable, rounded as in the plan);
+- `c` = 4 (what a 4 vCPU runner carries by the memory figure above), `t` = 104 s per mutant per slot
+  (measured at concurrency 4; the runner has fewer cores than this machine, so CI is probably slower);
+- `s` = 4.9 min (measured at concurrency 4), batches 70 (about 38 first-pass batches plus their
+  re-checks).
+
+Arithmetic: 12,900 × 104 s / 4 = 335,400 s = 5,590 min; 70 × 4.9 min = 343 min; total 5,933 min;
+5,933 / 230 = **25.8 nights** for one job. The same with the concurrency-2 measurement (`t` = 70 s,
+`s` = 4.3 min) gives 12,900 × 70 / 2 = 7,525 min + 301 min = 7,826 min = 34.0 nights.
+
+**G2 outcome: more than 3 nights, so the default shard count is 8** (about 3.2 nights per shard before
+slice 2; slice 2 removes most of the 86 % that is container start, and its "after" table decides whether
+the default can come down). The shard mechanism is built for any count, and `MUTATION_BACKEND_SHARDS`
+overrides the default. Because these are local numbers, 8 stays the default until a CI batch table exists.
+
+### Sizing rule for `--max-files`, and the defaults
+
+`max-files = floor(0.6 × 230 min × 60 × c / (t × mutants_per_file))`, rounded down to a multiple of 5,
+with a floor of one use-case folder (a unit larger than the cap is a batch alone). The 0.6 leaves room
+for the start cost and the survivor re-check.
+
+- Measured at `c` = 4, `t` = 104 s, 8.0 mutants per file: 0.6 × 230 × 60 = 8,280 s; 8,280 × 4 /
+  (104 × 8.0) = 39.8, so 39, rounded down to **35 files**. With the concurrency-2 figures
+  (`t` = 70 s) it would be 8,280 × 2 / (70 × 8.0) = 29.6, so 25.
+- **Default `--max-files` = 35**, below 80 as expected before slice 2 (80 files is about 640 mutants and
+  more than 4 hours at these speeds, which never fits in the budget). After slice 2 `t` shrinks and the
+  rule is applied again to its "after" numbers.
+- **Default concurrency** = `min(nproc, 4)`: 4 on the runner. Eight processes would need about 10.6 GB
+  for the containers alone (4 took about 5.3 GB), and the measured speed-up from 2 to 4 is only 35 to
+  26 s per mutant.
+- **Keycloak heap**: keep `-Xms64m -Xmx512m` and the 1 GiB container limit of the fixture (a single
+  Keycloak used 598 MiB at idle after import). The one shared Keycloak of slice 2 serves several processes
+  and 200+ realm create and delete cycles, so slice 2 starts it with `-Xms128m -Xmx1g` and a 1.5 GiB
+  limit and confirms that against its own run; these are starting values, not measurements.
+- Postgres `max_connections` for the shared server is not measured here; slice 2 sets it from the
+  concurrency and measures it.
+
 ## Running on .NET 11
 
 The backend targets `net11.0` with `LangVersion preview`. The SDK is the GA 11.0.100 pinned in
