@@ -310,6 +310,65 @@ it. The sizing rule for `--max-files` gives 8,280 x 4 / (16 x 8.0) = 258, so 255
 four mutants, slice 5 should not default to that. A default of 100 files (about 800 mutants, about 55
 minutes at these speeds) keeps a batch far inside the budget, and the first CI table can raise it.
 
+## Nightly batch mode (issue #358)
+
+The nightly job used to mutate one small default scope, so most of the backend never got a mutation
+run. Batch mode (`src/backend/buddy.IntegrationTests/mutation/batch.mjs`, run by the `backend` job of
+`.github/workflows/mutation-testing.yml`) works through every mutable file over several nights.
+
+**Before and after, in numbers** (local, 2026-12-29; the sections above hold the tables):
+
+| What                           | Before                           | After (shared containers)        |
+| ------------------------------ | -------------------------------- | -------------------------------- |
+| Fixture start per test process | 44 s (Keycloak 38 s of it)       | none per mutant (one per job)    |
+| Per mutant, wall (c = 1, 2, 4) | 51, 35, 26 s                     | 11, 6, 4 s                       |
+| Per mutant, per slot           | 51, 70, 104 s                    | 11, 12, 16 s                     |
+| Start cost per batch `s`       | 4.3 min (c = 2), 4.9 min (c = 4) | 3.2 min (c = 2), 2.9 min (c = 4) |
+| One job over the whole backend | 25.8 nights (gate G2)            | 4.6 nights                       |
+| Default shard count            | 8 (G2 outcome)                   | 8, about 0.6 night per shard     |
+
+**G1 and G2 arithmetic.** G1: 44 s of 51 s per mutant is container start (86 %, at least 50 %) and
+there is one fixture start per mutant, so slice 2 was done. G2: `nights = (mutants × t / c + batches × s)
+/ 230 min`. Before: (12,900 × 104 s / 4 + 70 × 4.9 min) / 230 = 5,933 / 230 = 25.8. After:
+(12,900 × 16 s / 4 + 70 × 2.9 min) / 230 = 1,063 / 230 = 4.6. More than 3 nights either way, so
+the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
+
+**Batch design.**
+
+- **Files.** The mutable files are the `.cs` files of `buddy` without `obj/`, `bin/`, designer and
+  generated files and without the committed Wolverine code in `Internal/Generated`: 1,612 files and
+  about 8.0 testable mutants each.
+- **Batches.** The use-case folders of a feature are joined in sorted order up to `--max-files`
+  (default 100, about 800 mutants, about 55 minutes at 16 s per mutant per slot and concurrency 4). A
+  folder is never split, a folder over the cap is a batch alone, and a file whose tests fall back to
+  the whole suite is a batch alone. Batches are spread over the shards by size in steps of 25 files.
+- **Test selection.** First pass: the first folder from the file's own up to its feature that has
+  tests (the namespaces are read from the test sources), else the whole suite. This is passed as a
+  `test-case-filter` by `scoped-config.mjs --test-filter`.
+- **Survivor re-check.** A first-pass survivor or uncovered mutant may only be killed by tests
+  outside the narrow selection. Those mutants run again, on their own spans (`--mutate
+"<file>{a..b}"`, character offsets, verified on 5.2.0), against the feature's tests plus
+  `SnapshotTests` and `EventShapeTests`; shared code gets the whole suite. If spans stop working, the
+  files are re-run whole and only the earlier survivors take the new status. A batch that fails or
+  runs out of time is discarded and not recorded as done.
+- **Progress.** `.backend-mutation-progress` (path and fingerprint of each finished file) and
+  `backend-mutation-results.json` (counts and survivors per file), kept per shard as an artifact
+  between nights. Stryker.NET has no incremental file like StrykerJS, hence the own store.
+- **Fingerprint.** sha1 over the source, the `.cs` files of the first-pass test folders and the pinned
+  Stryker version, 12 hex characters. It leaves out `Fixtures/`, the production code a file depends on
+  and the re-check's extra tests; `--reset` or a Stryker bump forces a full pass.
+- **Matrix.** `setup` computes the shard list; `backend` runs once per shard (`fail-fast` off), each
+  with its own infrastructure, 230 minute budget and concurrency `min(nproc, 4)`; `backend-summary`
+  adds the shards up and runs after failed shards too.
+- **Score.** (killed + timeout) / (killed + timeout + survived + no coverage); compile errors and
+  ignored mutants are not counted. `Timeout` counts as detected but proves little.
+
+**Status of the analysis.** Slices 1 to 8 are implemented. The numbers are local (a 16 CPU machine);
+a GitHub runner has 4 vCPU, so the first nightly job summaries will add the CI table, and until
+then they drive G1, G2 and the defaults (8 shards, 100 files, concurrency 4). Rollout: two manual
+`backend` runs with 1 shard, then the default shard count, then `MUTATION_SCOPE=backend`. Local
+use: `task test:mutation:backend:batch` (see [testing](../../testing.md#backend-mutation-testing)).
+
 ## Running on .NET 11
 
 The backend targets `net11.0` with `LangVersion preview`. The SDK is the GA 11.0.100 pinned in

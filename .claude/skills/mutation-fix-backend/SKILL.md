@@ -22,7 +22,7 @@ cd src/backend && dotnet tool restore && cd buddy.IntegrationTests   # dotnet-st
 
 ## 1. Scope the run and run Stryker
 
-Scope the run with a separate config passed via `-f`, and never edit the checked-in `stryker-config.json`. (Stryker 4.16 ignored `--mutate` on the CLI when the config set `mutate`; on 5.2.0 the CLI flag wins, verified 2026-12-29. The scoped config is still the way, because it also adds the Json reporter.) To run the same scope on GitHub instead, start **Actions → Mutation testing → Run workflow** with `scope` `backend` and the files in `backend_files` (default `Features/Guardians/CreateChild/**/*.cs`). It uses this same `scoped-config.mjs` at concurrency 2. Generate the scoped config into the scratchpad:
+Scope the run with a separate config passed via `-f`, and never edit the checked-in `stryker-config.json`. (Stryker 4.16 ignored `--mutate` on the CLI when the config set `mutate`; on 5.2.0 the CLI flag wins, verified 2026-12-29. The scoped config is still the way, because it also adds the Json reporter.) To run the same scope on GitHub instead, start **Actions → Mutation testing → Run workflow** with `scope` `backend` and the files in `backend_files` (default `Features/Guardians/CreateChild/**/*.cs`). It uses this same `scoped-config.mjs` at concurrency 2. `scoped-config.mjs` also takes `--test-filter <vstest expression>` (sets `test-case-filter`; the nightly batch CLI `mutation/batch.mjs` uses it) and has no output flag, because Stryker 5.2.0 rejects `output-path` in a config file (pass `-O <dir>` to Stryker). Generate the scoped config into the scratchpad:
 
 ```bash
 node ../../../.claude/skills/mutation-fix-backend/scoped-config.mjs --out <scratchpad>/stryker-scoped.json --concurrency 2 \

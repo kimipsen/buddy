@@ -201,6 +201,29 @@ container-backed integration tests. Reports are written under
 [mutation testing strategy](backend/analysis/mutation-testing-strategy.md) for
 verified scoping instructions and expected runtime characteristics.
 
+To work through the whole backend a batch at a time, as the nightly run does:
+
+```bash
+docker info > /dev/null   # needs Docker
+cd src/backend/buddy.IntegrationTests
+bash mutation/infra.sh up --concurrency 4 --env-file /tmp/buddy-infra.env
+task test:mutation:backend:batch -- --infra /tmp/buddy-infra.env --max-minutes 60
+bash mutation/infra.sh down
+```
+
+`infra.sh` starts one Postgres, Keycloak and Mailpit that every Stryker test
+process shares; without `--infra` each mutant starts its own three containers,
+which was 86 % of its time. Useful flags (all in the header of
+`mutation/batch.mjs`): `--dry-run` lists the batches and their test filters,
+`--status`, `--stale` and `--untested` report the progress, `--max-files N` sets
+the files per batch (default 100), `--max-minutes N` the time budget,
+`--concurrency N` the test processes (default the lower of the CPU count and 4),
+`--shard I --shards N` runs one slice, `--rerun-changed` also queues files whose
+fingerprint changed, and `--reset` forgets the progress. Progress is
+`.backend-mutation-progress` and `backend-mutation-results.json` in the current
+folder (git-ignored). `task test:mutation:backend:batch:scripts` runs the Node
+tests of these scripts without Docker.
+
 ## Load testing (k6)
 
 Performance and load tests for the API live in `src/load-tests` and run with
@@ -324,6 +347,57 @@ fails before the Stryker build. You can run them by hand:
 bash src/backend/buddy.IntegrationTests/run-stryker.test.sh
 bash .github/scripts/validate-mutation-files.test.sh
 ```
+
+#### Backend batch mode
+
+The backend job has two modes. A scheduled run is always **batch**: it works
+through every mutable backend file (the `.cs` files of `buddy`, without the
+committed Wolverine code in `Internal/Generated`) in batches of whole use-case
+folders, inside a 230 minute budget per job, and records what it finished. The
+next night continues with the files that are untested or changed, so a first
+pass over the backend takes several nights. A manual run can also pick
+**scoped**, one Stryker run over the `backend_files` globs described above.
+
+- **Shards.** The batches are spread over parallel jobs. The number comes from
+  the `backend_shards` input of a manual run, else the `MUTATION_BACKEND_SHARDS`
+  repository variable, else 8. Eight is conservative: the local numbers say
+  4.6 nights for one job, so a shard needs about 0.6 night, and a 4 vCPU runner
+  is slower than the development machine. Lower it once the table below shows
+  shards finishing early. Changing the number moves batches between shards, so
+  the files that move are tested once more. Use 1 for the first two manual runs.
+- **Batches.** At most 100 files (`MAX_FILES` in the workflow, `--max-files`),
+  a use case's folder stays whole, and each batch runs only the tests of its own
+  folder, its parent or its feature (the whole suite when it has none). Each job
+  starts one shared set of containers and runs up to 4 test processes.
+- **Survivor re-check.** After the first pass, the survivors and uncovered
+  mutants of a batch run again, on their own spans of the file, against the wider
+  feature tests plus the snapshot and event-shape tests. Only the ones that
+  survive that count as open survivors.
+- **Progress** is the `backend-mutation-progress-<shard>-of-<shards>` artifact
+  of each shard (the progress file and the results file), restored at the start
+  of the next night. Without one (first run, or after 30 days) the shard starts
+  over.
+- **What the fingerprint covers.** A file is tested again when the sha1 of its
+  source, the `.cs` files of its first-pass test folders, or the pinned
+  `dotnet-stryker` version changes. It does not include `Fixtures/`, the
+  production code the file depends on, or the extra tests of the re-check, so a
+  change there does not requeue anything. Use `--reset` (or bump Stryker) for a
+  full pass.
+- **Reading the summary.** Each shard and a final `backend-summary` job write a
+  job summary: a row per batch with its minutes, the failed and discarded
+  batches with a log tail, files covered of the total, the stale and untested
+  counts, and the open survivors. The score is
+  (killed + timeout) / (killed + timeout + survived + no coverage); compile
+  errors and ignored mutants are left out. `Timeout` counts as detected but
+  proves little, so many of them are listed on their own.
+- **Rollout order.** Start two manual runs with `scope` `backend` and
+  `backend_shards` 1, check the job summary, then run with the default shard
+  count, and only then set `MUTATION_SCOPE` to `backend` or `both` for the
+  nightly run.
+- **Numbers.** The sizing in the
+  [strategy doc](backend/analysis/mutation-testing-strategy.md) (gates G1 and
+  G2, 100 files, 8 shards) rests on local measurements. They stay the basis until
+  the first nightly runs have added a CI table to the job summaries.
 
 A full frontend run doesn't fit in one job, so the job works through the
 source files in batches with `scripts/mutation-batch.sh` on all runner vCPUs,
