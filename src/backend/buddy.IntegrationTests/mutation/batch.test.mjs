@@ -1,0 +1,309 @@
+// Tests of the nightly backend mutation batch CLI (batch.mjs).
+//
+// WHAT IS FAKED: the Stryker process and its report. `fixtures/stub-stryker.mjs` stands in for
+// run-stryker.sh and writes a made-up report, so none of these tests runs Stryker, builds the backend
+// or needs Docker. A green run therefore says the CLI's own logic is right; it does not say Stryker
+// behaves as the stub does. `fixtures/createchild-report.json`, a trimmed report of a real run, keeps
+// the report parser and the span builder honest.
+//
+// WHAT IS REAL: file discovery and test selection on a temp tree, fingerprints, scoped-config.mjs,
+// the progress and results files, the budget and deadline handling, and process-group kill (the stub
+// spawns a child, so there is a process tree to stop).
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { makeTree } from './lib/tree.testutil.mjs';
+import { offsetOf, parseArgs, run, spanOf, spanPattern } from './batch.mjs';
+import { reduceReport } from './lib/results.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const STUB = join(here, 'fixtures', 'stub-stryker.mjs');
+
+const fact = (ns) => `namespace buddy.IntegrationTests.${ns};\npublic class T { [Fact] public void A() {} }\n`;
+const base = {
+  'buddy.IntegrationTests/stryker-config.json': JSON.stringify({ 'stryker-config': { concurrency: 8, solution: '../backend.slnx', mutate: ['**/*.cs', '!**/obj/**/*.cs'], reporters: ['Progress'] } }),
+  'dotnet-tools.json': JSON.stringify({ tools: { 'dotnet-stryker': { version: '5.2.0' } } }),
+  'buddy/Features/D1/U/A.cs': 'class A {}',
+  'buddy/Features/D2/U/B.cs': 'class B {}',
+  'buddy/Features/D3/U/C.cs': 'class C {}',
+  'buddy/Loose.cs': 'class L {}',
+  'buddy.IntegrationTests/Features/D1/U/T.cs': fact('Features.D1.U'),
+  'buddy.IntegrationTests/Features/D2/U/T.cs': fact('Features.D2.U'),
+  'buddy.IntegrationTests/Features/D3/U/T.cs': fact('Features.D3.U'),
+  'buddy.IntegrationTests/SnapshotTests/S.cs': fact('SnapshotTests'),
+};
+
+let tree;
+let log;
+let pids;
+const quiet = { log: () => {}, out: { write: () => {} } };
+
+beforeEach(() => {
+  tree = makeTree(base);
+  log = join(tree.root, 'stub.log');
+  pids = join(tree.root, 'stub.pids');
+});
+afterEach(() => tree.cleanup());
+
+const env = (extra = {}) => ({ ...process.env, BATCH_STRYKER_RUNNER: STUB, STUB_LOG: log, STUB_PIDS: pids, BATCH_KILL_GRACE_MS: '300', ...extra });
+const args = (...more) => ['--test-root', join(tree.root, 'buddy.IntegrationTests'), '--reports-dir', join(tree.root, 'reports'), '--concurrency', '2', ...more];
+const go = (more, opts = {}) => run(args(...more), { cwd: tree.root, env: env(opts.env), signal: opts.signal, ...quiet, log: opts.log ?? quiet.log });
+const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const progressOf = () => readFileSync(join(tree.root, 'buddy.IntegrationTests/.backend-mutation-progress'), 'utf8').trim().split('\n').map((l) => l.split(' ')[0]);
+const results = () => JSON.parse(readFileSync(join(tree.root, 'buddy.IntegrationTests/backend-mutation-results.json'), 'utf8'));
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const until = async (cond, ms = 10000) => {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error('timed out waiting');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+};
+
+describe('arguments', () => {
+  it('parses flags and rejects the unknown, the malformed and the contradictory', () => {
+    const o = parseArgs(['--shard', '2', '--shards', '8', '--max-files', '30', '--rerun-changed', '--dry-run'], '/x');
+    assert.deepEqual([o.shard, o.shards, o.maxFiles, o.rerunChanged, o.mode], [2, 8, 30, true, 'dry-run']);
+    assert.throws(() => parseArgs(['--bogus']), /unknown flag/);
+    assert.throws(() => parseArgs(['--shards', 'x']), /positive integer/);
+    assert.throws(() => parseArgs(['--shard', '3', '--shards', '2']), /outside/);
+    assert.throws(() => parseArgs(['--status', '--reset']), /choose one/);
+    assert.throws(() => parseArgs(['--max-files']), /needs a value/);
+  });
+});
+
+describe('spans', () => {
+  it('counts characters with LF line ends, 1-based line and column, end exclusive', () => {
+    const source = 'ab\ncde\nf';
+    assert.equal(offsetOf(source, { line: 1, column: 1 }), 0);
+    assert.equal(offsetOf(source, { line: 2, column: 2 }), 4);
+    assert.equal(spanOf(source, { start: { line: 2, column: 1 }, end: { line: 2, column: 4 } }), '{3..6}');
+    assert.equal(spanPattern('X.cs', source, [{ start: { line: 1, column: 1 }, end: { line: 1, column: 3 } }, { start: { line: 3, column: 1 }, end: { line: 3, column: 2 } }]), 'X.cs{0..2}{7..8}');
+  });
+
+  it('matches the real CreateChild report: the text at each span is the text the report says was replaced', () => {
+    const report = JSON.parse(readFileSync(join(here, 'fixtures', 'createchild-report.json'), 'utf8'));
+    let checked = 0;
+    for (const file of Object.values(report.files)) {
+      for (const m of file.mutants) {
+        const [a, b] = spanOf(file.source, m.location).match(/\d+/g).map(Number);
+        assert.ok(b >= a);
+        const lines = file.source.split('\n');
+        const { start, end } = m.location;
+        if (start.line === end.line) assert.equal(file.source.slice(a, b), lines[start.line - 1].slice(start.column - 1, end.column - 1));
+        checked++;
+      }
+    }
+    assert.ok(checked > 0);
+  });
+
+  it('reduces the real report: statuses add up and survivors are listed', () => {
+    const report = JSON.parse(readFileSync(join(here, 'fixtures', 'createchild-report.json'), 'utf8'));
+    const paths = Object.keys(report.files).map((k) => k.replace(`${report.projectRoot}/`, ''));
+    const entries = reduceReport(report, paths.map((path) => ({ path, fingerprint: 'f' })), 't');
+    const survivors = Object.values(entries).flatMap((e) => e.survivors);
+    const total = Object.values(entries).reduce((n, e) => n + Object.values(e.counts).reduce((a, b) => a + b, 0), 0);
+    const mutants = Object.values(report.files).flatMap((f) => f.mutants).length;
+    assert.equal(total, mutants);
+    assert.ok(survivors.every((s) => s.original.length > 0));
+  });
+});
+
+describe('planning and reporting modes', () => {
+  it('never lists Internal/Generated, *.g.cs or *.Designer.cs, and writes nothing in a dry run', async () => {
+    tree.write('buddy/Internal/Generated/G.cs', 'class G {}');
+    tree.write('buddy/Features/D1/U/X.g.cs', 'class X {}');
+    tree.write('buddy/Features/D1/U/Y.Designer.cs', 'class Y {}');
+    const lines = [];
+    const r = await go(['--dry-run'], { log: (l) => lines.push(l) });
+    assert.equal(r.exitCode, 0);
+    assert.equal(calls().length, 0);
+    assert.match(lines.join('\n'), /4 file\(s\)|4 mutable file/);
+    assert.doesNotMatch(lines.join('\n'), /Generated|\.g\.cs|Designer/);
+    assert.equal(existsSync(join(tree.root, 'buddy.IntegrationTests/.backend-mutation-progress')), false);
+  });
+
+  it('--status, --stale and --untested report; --reset removes both files', async () => {
+    await go([]);
+    const lines = [];
+    await go(['--status'], { log: (l) => lines.push(l) });
+    assert.match(lines[0], /covered: 4, stale: 0, untested: 0/);
+    tree.write('buddy/Features/D1/U/A.cs', 'class A { int x; }');
+    const stale = [];
+    await go(['--stale'], { log: (l) => stale.push(l) });
+    assert.deepEqual(stale, ['Features/D1/U/A.cs']);
+    await go(['--reset']);
+    assert.equal(existsSync(join(tree.root, 'buddy.IntegrationTests/.backend-mutation-progress')), false);
+  });
+});
+
+describe('runs', () => {
+  it('tests every batch once, records every file, and a second run with nothing changed tests nothing and succeeds', async () => {
+    const first = await go([]);
+    assert.equal(first.exitCode, 0);
+    assert.equal(calls().length, 4); // D1, D2, D3 and the loose file
+    assert.deepEqual(progressOf().toSorted(), ['Features/D1/U/A.cs', 'Features/D2/U/B.cs', 'Features/D3/U/C.cs', 'Loose.cs']);
+    const second = await go(['--rerun-changed']);
+    assert.equal(second.exitCode, 0);
+    assert.equal(calls().length, 4);
+    assert.equal(second.batches.length, 0);
+  });
+
+  it('a changed source file re-tests that file only, and a changed test re-tests the files that select it', async () => {
+    await go([]);
+    tree.write('buddy/Features/D2/U/B.cs', 'class B { int changed; }');
+    await go(['--rerun-changed']);
+    const after = calls().slice(4);
+    assert.equal(after.length, 1);
+    assert.deepEqual(after[0].patterns, ['Features/D2/U/B.cs']);
+    tree.write('buddy.IntegrationTests/Features/D3/U/T.cs', `${fact('Features.D3.U')}// edited\n`);
+    await go(['--rerun-changed']);
+    // the loose file selects the whole suite, so its fingerprint covers every test file too
+    assert.deepEqual(calls().slice(5).map((c) => c.patterns), [['Features/D3/U/C.cs'], ['Loose.cs']]);
+  });
+
+  it('without --rerun-changed a changed file stays covered', async () => {
+    await go([]);
+    tree.write('buddy/Features/D2/U/B.cs', 'class B { int changed; }');
+    await go([]);
+    assert.equal(calls().length, 4);
+  });
+
+  it('prunes renamed and deleted files from both files', async () => {
+    await go([]);
+    rmSync(join(tree.root, 'buddy/Features/D3/U/C.cs'));
+    tree.write('buddy/Features/D3/U/C2.cs', 'class C2 {}');
+    await go(['--rerun-changed']);
+    assert.ok(!progressOf().includes('Features/D3/U/C.cs'));
+    assert.ok(progressOf().includes('Features/D3/U/C2.cs'));
+    assert.ok(!('Features/D3/U/C.cs' in results()));
+    assert.equal(calls().length, 5);
+  });
+
+  it('keeps batch reports under the reports directory, one folder per batch', async () => {
+    await go([]);
+    assert.ok(existsSync(join(tree.root, 'reports/batch-01/reports/mutation-report.json')));
+    assert.ok(existsSync(join(tree.root, 'reports/batch-run.json')));
+  });
+
+  it('the shard flags split batches: two shards together cover everything exactly once', async () => {
+    await go(['--shard', '1', '--shards', '2']);
+    const first = calls().flatMap((c) => c.patterns);
+    await go(['--shard', '2', '--shards', '2']);
+    const all = calls().flatMap((c) => c.patterns);
+    assert.equal(new Set(all).size, all.length);
+    assert.equal(all.length, 4);
+    assert.ok(first.length > 0 && first.length < 4);
+  });
+
+  it('stops before a batch when fewer than --min-batch-minutes are left', async () => {
+    const r = await go(['--max-minutes', '1', '--min-batch-minutes', '5']);
+    assert.equal(r.exitCode, 0);
+    assert.equal(calls().length, 0);
+  });
+});
+
+describe('the survivor re-check', () => {
+  it('re-tests the survivors against the wider filter by span and records those it kills as killed by the feature', async () => {
+    await go([], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs' } });
+    const c = calls();
+    const d1 = c.filter((x) => x.patterns[0].startsWith('Features/D1/U/A.cs'));
+    assert.equal(d1.length, 2);
+    assert.equal(d1[0].filter, 'FullyQualifiedName~buddy.IntegrationTests.Features.D1.U.');
+    assert.match(d1[1].filter, /SnapshotTests\./);
+    assert.deepEqual(d1[1].patterns, ['Features/D1/U/A.cs{9..14}']);
+    const entry = results()['Features/D1/U/A.cs'];
+    assert.equal(entry.counts.survived, 0);
+    assert.equal(entry.counts.killed, 2);
+    assert.equal(entry.survivors[0].status, 'Killed');
+    assert.equal(entry.survivors[0].by, 'feature');
+  });
+
+  it('keeps a mutant the wider filter does not kill as a survivor', async () => {
+    await go([], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs', STUB_STILL_SURVIVES: '1' } });
+    const entry = results()['Features/D1/U/A.cs'];
+    assert.equal(entry.counts.survived, 1);
+    assert.equal(entry.survivors[0].status, 'Survived');
+  });
+
+  it('is skipped when the first-pass filter already is the re-check filter', async () => {
+    await go([], { env: { STUB_SURVIVE: 'Loose.cs' } });
+    assert.equal(calls().filter((c) => c.patterns[0].startsWith('Loose.cs')).length, 1);
+    assert.equal(results()['Loose.cs'].counts.survived, 1);
+  });
+
+  it('falls back to a whole-file re-check when the spans are not honoured', async () => {
+    await go([], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs', STUB_NOSPAN: '1' } });
+    const d1 = calls().filter((c) => c.patterns[0].startsWith('Features/D1/U/A.cs'));
+    assert.equal(d1.length, 3);
+    assert.deepEqual(d1[2].patterns, ['Features/D1/U/A.cs']);
+    assert.equal(results()['Features/D1/U/A.cs'].survivors[0].by, 'feature');
+  });
+
+  it('does not credit a kill when neither run settled the survivor', async () => {
+    await go([], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs', STUB_NOSPAN: '1', STUB_STILL_SURVIVES: '1' } });
+    assert.equal(results()['Features/D1/U/A.cs'].counts.survived, 1);
+  });
+});
+
+describe('failed and discarded batches', () => {
+  it('a failing batch is skipped, reported with the last lines, and the others still finish; the next run retries only it', async () => {
+    const r = await go([], { env: { STUB_FAIL: 'Features/D2' } });
+    assert.equal(r.exitCode, 1);
+    assert.equal(r.failed.length, 1);
+    assert.equal(r.failed[0].key, 'Features/D2/U');
+    assert.ok(r.failed[0].tail.some((l) => l.includes('failing on purpose')));
+    assert.deepEqual(progressOf().toSorted(), ['Features/D1/U/A.cs', 'Features/D3/U/C.cs', 'Loose.cs']);
+    const retry = await go([]);
+    assert.equal(retry.exitCode, 0);
+    assert.deepEqual(calls().slice(-1)[0].patterns, ['Features/D2/U/B.cs']);
+  });
+
+  it('a first batch that hits the deadline alone exits non-zero and says to lower --max-files', async () => {
+    const lines = [];
+    const r = await go(['--max-minutes', '0.03', '--min-batch-minutes', '0.001'], { env: { STUB_HANG: 'Features/D1' }, log: (l) => lines.push(l) });
+    assert.equal(r.exitCode, 1);
+    assert.equal(r.discarded, 'deadline');
+    assert.match(lines.join('\n'), /lower --max-files/);
+    assert.equal(readFileSync(join(tree.root, 'buddy.IntegrationTests/.backend-mutation-progress'), 'utf8'), '');
+    const [stub, child] = readFileSync(pids, 'utf8').split(' ').map(Number);
+    assert.equal(alive(stub) || alive(child), false);
+  });
+
+  it('a deadline after finished batches exits 0 and keeps them', async () => {
+    const r = await go(['--max-minutes', '0.05', '--min-batch-minutes', '0.001'], { env: { STUB_HANG: 'Features/D2' } });
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.discarded, 'deadline');
+    assert.deepEqual(progressOf(), ['Features/D1/U/A.cs']);
+  });
+});
+
+describe('SIGTERM (a cancelled run)', () => {
+  it('kills the whole process tree, even one that ignores SIGTERM, discards the batch and keeps finished ones; the next run continues', async () => {
+    const controller = new AbortController();
+    const running = go([], { signal: controller.signal, env: { STUB_HANG: 'Features/D2', STUB_STUBBORN: '1' } });
+    await until(() => existsSync(pids) && readFileSync(pids, 'utf8').includes(' '));
+    const [stub, child] = readFileSync(pids, 'utf8').split(' ').map(Number);
+    assert.ok(alive(stub) && alive(child));
+    controller.abort();
+    const r = await running;
+    assert.equal(r.exitCode, 143);
+    assert.equal(alive(stub), false);
+    assert.equal(alive(child), false);
+    assert.deepEqual(progressOf(), ['Features/D1/U/A.cs']); // D2 discarded, D3 never started
+    assert.ok(!('Features/D2/U/B.cs' in results()));
+    rmSync(log);
+    const next = await go([]);
+    assert.equal(next.exitCode, 0);
+    assert.deepEqual(calls().map((c) => c.patterns[0]).toSorted(), ['Features/D2/U/B.cs', 'Features/D3/U/C.cs', 'Loose.cs']);
+  });
+});
