@@ -148,6 +148,7 @@ export const feelings = {
       cancel: 'Cancel',
       saved: 'Saved.',
       saveError: 'Unable to save the check-in.',
+      lateSaveError: 'Unable to save the check-in for {name}.',
     },
     settings: {
       title: 'Check-in settings',
@@ -177,6 +178,7 @@ export const feelings = {
       },
       create: 'Create link',
       createError: 'Unable to create a link.',
+      lateCreateError: 'Unable to create a link for {name}.',
       newLinkLabel: 'New share link',
       newLinkHelp: 'Copy it now – it is only shown once.',
       copy: 'Copy',
@@ -188,6 +190,7 @@ export const feelings = {
       noExpiry: 'no expiry',
       revoke: 'Revoke',
       revokeError: 'Unable to revoke the link.',
+      lateRevokeError: 'Unable to revoke the link for {name}. It still works.',
       loadError: 'Unable to load the share links.',
     },
   },

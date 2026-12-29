@@ -54,6 +54,8 @@ export const firstThen = {
     cancel: 'Cancel',
     saveError: 'Could not save the board.',
     actionError: 'Could not change the board.',
+    lateSaveError: 'Unable to save the board for {name}.',
+    lateActionError: 'Unable to change the board for {name}.',
     changed: 'Someone else changed the board. This is the current one.',
   },
   dashboard: {

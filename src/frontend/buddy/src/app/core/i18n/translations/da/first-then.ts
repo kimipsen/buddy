@@ -54,6 +54,8 @@ export const firstThen = {
     cancel: 'Annuller',
     saveError: 'Kunne ikke gemme tavlen.',
     actionError: 'Kunne ikke ændre tavlen.',
+    lateSaveError: 'Kunne ikke gemme tavlen for {name}.',
+    lateActionError: 'Kunne ikke ændre tavlen for {name}.',
     changed: 'En anden har ændret tavlen. Her er den nuværende.',
   },
   dashboard: {

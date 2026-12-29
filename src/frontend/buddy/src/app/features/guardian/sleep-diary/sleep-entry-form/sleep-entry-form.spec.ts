@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { SleepDiaryService, SleepEntry } from '../../../../core/sleep-diary.service';
+import { LateFailures } from '../../../../shared/late-failures/late-failures';
 import { SleepEntryForm } from './sleep-entry-form';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -51,7 +52,7 @@ describe('SleepEntryForm', () => {
 
     await TestBed.configureTestingModule({
       imports: [SleepEntryForm],
-      providers: [{ provide: SleepDiaryService, useValue: service }],
+      providers: [{ provide: SleepDiaryService, useValue: service }, LateFailures],
     }).compileComponents();
 
     const fixture = TestBed.createComponent(SleepEntryForm);
@@ -564,6 +565,121 @@ describe('SleepEntryForm', () => {
       await succeed('child-1');
 
       expect(compiled.textContent).not.toContain(saveError);
+    });
+  });
+
+  describe('a failure the form no longer shows (late failures)', () => {
+    // Every request stays pending until the test settles it.
+    async function setupLate() {
+      const logs: { reject: (reason: unknown) => void; resolve: (v: SleepEntry) => void }[] = [];
+      const clears: { reject: (reason: unknown) => void; resolve: () => void }[] = [];
+      const result = await setup({
+        entry: entry(),
+        service: {
+          logEntry: vi.fn<SleepDiaryService['logEntry']>(
+            () => new Promise<SleepEntry>((resolve, reject) => logs.push({ resolve, reject })),
+          ),
+          clearEntry: vi.fn<SleepDiaryService['clearEntry']>(
+            () => new Promise<void>((resolve, reject) => clears.push({ resolve, reject })),
+          ),
+        },
+      });
+      const lateFailures = TestBed.inject(LateFailures);
+
+      async function click(label: string) {
+        button(result.compiled, label)!.click();
+        await settle(result.fixture);
+      }
+      async function switchTo(childId: string) {
+        result.fixture.componentRef.setInput('childId', childId);
+        await settle(result.fixture);
+      }
+
+      return { ...result, logs, clears, lateFailures, click, switchTo };
+    }
+
+    it('reports a save that fails after a switch, and shows nothing in the new child’s form', async () => {
+      const { fixture, compiled, logs, lateFailures, click, switchTo } = await setupLate();
+
+      await click('Save night');
+      await switchTo('child-2');
+      logs[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([
+        { childId: 'child-1', messageKey: 'sleepDiary.form.lateSaveError' },
+      ]);
+      expect(compiled.textContent).not.toContain('Unable to save this night.');
+    });
+
+    it('reports a clear that fails after a switch', async () => {
+      const { fixture, clears, lateFailures, click, switchTo } = await setupLate();
+
+      await click('Clear this night');
+      await switchTo('child-2');
+      clears[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([
+        { childId: 'child-1', messageKey: 'sleepDiary.form.lateClearError' },
+      ]);
+    });
+
+    it('A -> B -> A: the form shows its own error, and the one late report stays', async () => {
+      const { fixture, compiled, logs, lateFailures, click, switchTo } = await setupLate();
+
+      await click('Save night');
+      await switchTo('child-2');
+      await switchTo('child-1');
+      logs[0].reject(new Error('500'));
+      await settle(fixture);
+
+      // Per-child state: A's own action holds the error, so nothing needs an instance check here.
+      expect(compiled.textContent).toContain('Unable to save this night.');
+      expect(lateFailures.entries()).toEqual([]);
+    });
+
+    it('reports nothing when the child stays selected, and shows the in-form error', async () => {
+      const { fixture, compiled, logs, lateFailures, click } = await setupLate();
+
+      await click('Save night');
+      logs[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+      expect(compiled.textContent).toContain('Unable to save this night.');
+    });
+
+    it('reports nothing for a save that succeeds after a switch', async () => {
+      const { fixture, logs, lateFailures, click, switchTo } = await setupLate();
+
+      await click('Save night');
+      await switchTo('child-2');
+      logs[0].resolve(entry());
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+    });
+
+    it('reports nothing for a clear that succeeds after a switch', async () => {
+      const { fixture, clears, lateFailures, click, switchTo } = await setupLate();
+
+      await click('Clear this night');
+      await switchTo('child-2');
+      clears[0].resolve();
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+    });
+
+    it('throws without a LateFailures provider', async () => {
+      TestBed.resetTestingModule();
+      await TestBed.configureTestingModule({
+        imports: [SleepEntryForm],
+        providers: [{ provide: SleepDiaryService, useValue: {} }],
+      }).compileComponents();
+
+      expect(() => TestBed.createComponent(SleepEntryForm)).toThrow();
     });
   });
 });

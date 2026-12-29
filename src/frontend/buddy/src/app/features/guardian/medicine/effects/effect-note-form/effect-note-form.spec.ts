@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { MedicineEffectNote, MedicinesService } from '../../../../../core/medicines.service';
+import { LateFailures } from '../../../../../shared/late-failures/late-failures';
 import { EffectNoteForm } from './effect-note-form';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -61,7 +62,7 @@ describe('EffectNoteForm', () => {
 
     await TestBed.configureTestingModule({
       imports: [EffectNoteForm],
-      providers: [{ provide: MedicinesService, useValue: service }],
+      providers: [{ provide: MedicinesService, useValue: service }, LateFailures],
     }).compileComponents();
 
     const fixture = TestBed.createComponent(EffectNoteForm);
@@ -516,6 +517,125 @@ describe('EffectNoteForm', () => {
       await succeed('child-1');
 
       expect(alertText(compiled)).toBeUndefined();
+    });
+
+    describe('late failures', () => {
+      it('reports a save that fails after a switch, once, for the child it was for', async () => {
+        const { switchTo, save, fail } = await setupPerChild();
+        const lateFailures = TestBed.inject(LateFailures);
+
+        await save();
+        await switchTo('child-2');
+        await fail('child-1');
+
+        expect(lateFailures.entries()).toEqual([
+          { childId: 'child-1', messageKey: 'medicine.effects.form.lateSaveError' },
+        ]);
+      });
+
+      it('reports nothing when the child stays selected, and shows the in-form error', async () => {
+        const { compiled, save, fail } = await setupPerChild();
+        const lateFailures = TestBed.inject(LateFailures);
+
+        await save();
+        await fail('child-1');
+
+        expect(lateFailures.entries()).toEqual([]);
+        expect(alertText(compiled)).toBe(saveError);
+      });
+
+      it('A -> B -> A: the form shows its own error and nothing extra is reported', async () => {
+        const { compiled, switchTo, save, fail } = await setupPerChild();
+        const lateFailures = TestBed.inject(LateFailures);
+
+        await save();
+        await switchTo('child-2');
+        await switchTo('child-1');
+        await fail('child-1');
+
+        expect(alertText(compiled)).toBe(saveError);
+        expect(lateFailures.entries()).toEqual([]);
+      });
+
+      it('reports nothing for a save that succeeds after a switch', async () => {
+        const { switchTo, save, succeed } = await setupPerChild();
+        const lateFailures = TestBed.inject(LateFailures);
+
+        await save();
+        await switchTo('child-2');
+        await succeed('child-1');
+
+        expect(lateFailures.entries()).toEqual([]);
+      });
+
+      it('does not report the client-side nothing-to-save refusal', async () => {
+        const { fixture, compiled, switchTo } = await setupPerChild();
+        const lateFailures = TestBed.inject(LateFailures);
+
+        button(compiled, 'Save day')!.click();
+        await settle(fixture);
+        await switchTo('child-2');
+
+        expect(lateFailures.entries()).toEqual([]);
+      });
+
+      describe('clearing a saved day', () => {
+        async function setupClear() {
+          const pending: { resolve: () => void; reject: (reason: unknown) => void }[] = [];
+          const clearEffectNote = vi.fn<MedicinesService['clearEffectNote']>(
+            () => new Promise<void>((resolve, reject) => pending.push({ resolve, reject })),
+          );
+          const result = await setup({ note: savedNote(), service: { clearEffectNote } });
+          const lateFailures = TestBed.inject(LateFailures);
+          button(result.compiled, 'Clear day')!.click();
+          await settle(result.fixture);
+          return { ...result, pending, lateFailures };
+        }
+
+        it('reports a clear that fails after a switch', async () => {
+          const { fixture, pending, lateFailures } = await setupClear();
+
+          fixture.componentRef.setInput('childId', 'child-2');
+          await settle(fixture);
+          pending[0].reject(new Error('500'));
+          await settle(fixture);
+
+          expect(lateFailures.entries()).toEqual([
+            { childId: 'child-1', messageKey: 'medicine.effects.form.lateClearError' },
+          ]);
+        });
+
+        it('reports nothing when the child stays selected, and shows the in-form error', async () => {
+          const { fixture, compiled, pending, lateFailures } = await setupClear();
+
+          pending[0].reject(new Error('500'));
+          await settle(fixture);
+
+          expect(lateFailures.entries()).toEqual([]);
+          expect(alertText(compiled)).toBe('Unable to clear this day.');
+        });
+
+        it('reports nothing for a clear that succeeds after a switch', async () => {
+          const { fixture, pending, lateFailures } = await setupClear();
+
+          fixture.componentRef.setInput('childId', 'child-2');
+          await settle(fixture);
+          pending[0].resolve();
+          await settle(fixture);
+
+          expect(lateFailures.entries()).toEqual([]);
+        });
+      });
+
+      it('throws without a LateFailures provider', async () => {
+        TestBed.resetTestingModule();
+        await TestBed.configureTestingModule({
+          imports: [EffectNoteForm],
+          providers: [{ provide: MedicinesService, useValue: {} }],
+        }).compileComponents();
+
+        expect(() => TestBed.createComponent(EffectNoteForm)).toThrow();
+      });
     });
   });
 });

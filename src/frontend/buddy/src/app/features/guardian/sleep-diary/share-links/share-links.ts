@@ -6,6 +6,7 @@ import { TranslationService } from '../../../../core/i18n/translation.service';
 import { SleepDiaryService } from '../../../../core/sleep-diary.service';
 import { createAction } from '../../../../shared/action-state/action-state';
 import { createChildAction } from '../../../../shared/action-state/child-action';
+import { LateFailures } from '../../../../shared/late-failures/late-failures';
 import {
   SegmentedControl,
   SegmentedControlOption,
@@ -30,6 +31,7 @@ export const SHARED_SLEEP_DIARY_PATH = '/shared/sleep-diary/';
 export class SleepShareLinks {
   private readonly sleepDiary = inject(SleepDiaryService);
   private readonly translation = inject(TranslationService);
+  private readonly lateFailures = inject(LateFailures);
 
   readonly childId = input.required<string>();
 
@@ -69,7 +71,7 @@ export class SleepShareLinks {
     this.newLinkUrl.set(null);
     this.copied.set(false);
 
-    await this.creating.run(
+    const ok = await this.creating.run(
       true,
       async () => {
         const created = await this.sleepDiary.createShareLink(childId, expiresAt);
@@ -86,17 +88,36 @@ export class SleepShareLinks {
       },
       'sleepDiary.share.createError',
     );
+
+    // The failure is kept for the child it was for (createChildAction); the banner tells the
+    // guardian, who is looking at another child.
+    if (!ok && this.childId() !== childId) {
+      this.lateFailures.report(childId, 'sleepDiary.share.lateCreateError');
+    }
   }
 
   protected async revoke(shareLinkId: string): Promise<void> {
-    await this.revoking().run(
+    // Read at click time: the request belongs to this child and this action, whatever is selected
+    // when it settles.
+    const childId = this.childId();
+    const action = this.revoking();
+    // Trying again: the banner must not go on saying that the link still works.
+    this.lateFailures.dismiss({ childId, messageKey: 'sleepDiary.share.lateRevokeError' });
+
+    const ok = await action.run(
       shareLinkId,
       async () => {
-        await this.sleepDiary.revokeShareLink(this.childId(), shareLinkId);
+        await this.sleepDiary.revokeShareLink(childId, shareLinkId);
         this.links.reload();
       },
       'sleepDiary.share.revokeError',
     );
+
+    // An instance check, not a childId one: revoking is a fresh action on every child change, so
+    // after A -> B -> A the failure lands on an action no template reads while childId is A again.
+    if (!ok && this.revoking() !== action) {
+      this.lateFailures.report(childId, 'sleepDiary.share.lateRevokeError');
+    }
   }
 
   protected async copy(url: string): Promise<void> {

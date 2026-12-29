@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { SleepDiaryService } from '../../../../core/sleep-diary.service';
+import { LateFailures } from '../../../../shared/late-failures/late-failures';
 import { HygieneNotes } from './hygiene-notes';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -24,7 +25,7 @@ describe('HygieneNotes', () => {
 
     await TestBed.configureTestingModule({
       imports: [HygieneNotes],
-      providers: [{ provide: SleepDiaryService, useValue: stub }],
+      providers: [{ provide: SleepDiaryService, useValue: stub }, LateFailures],
     }).compileComponents();
 
     const fixture = TestBed.createComponent(HygieneNotes);
@@ -258,6 +259,90 @@ describe('HygieneNotes', () => {
       await settle(fixture);
 
       expect(button().disabled).toBe(false);
+    });
+  });
+
+  describe('a failure the form no longer shows (late failures)', () => {
+    async function setupLate() {
+      const pending: { reject: (reason: unknown) => void; resolve: () => void }[] = [];
+      const updateHygieneNotes = vi.fn<SleepDiaryService['updateHygieneNotes']>(
+        () => new Promise<void>((resolve, reject) => pending.push({ resolve, reject })),
+      );
+      const result = await setup({ updateHygieneNotes });
+      const lateFailures = TestBed.inject(LateFailures);
+
+      async function save() {
+        result.textarea.value = 'No screens';
+        result.textarea.dispatchEvent(new Event('input'));
+        await settle(result.fixture);
+        result.save.click();
+        await settle(result.fixture);
+      }
+      async function switchTo(childId: string) {
+        result.fixture.componentRef.setInput('childId', childId);
+        await settle(result.fixture);
+      }
+
+      return { ...result, pending, lateFailures, save, switchTo };
+    }
+
+    it('reports a save that fails after a switch, and shows nothing for the new child', async () => {
+      const { fixture, compiled, pending, lateFailures, save, switchTo } = await setupLate();
+
+      await save();
+      await switchTo('child-2');
+      pending[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([
+        { childId: 'child-1', messageKey: 'sleepDiary.hygiene.lateSaveError' },
+      ]);
+      expect(compiled.textContent).not.toContain('Unable to save the notes.');
+    });
+
+    it('reports nothing when the child stays selected, and shows the in-form error', async () => {
+      const { fixture, compiled, pending, lateFailures, save } = await setupLate();
+
+      await save();
+      pending[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+      expect(compiled.textContent).toContain('Unable to save the notes.');
+    });
+
+    it('A -> B -> A: the form shows its own error and nothing extra is reported', async () => {
+      const { fixture, compiled, pending, lateFailures, save, switchTo } = await setupLate();
+
+      await save();
+      await switchTo('child-2');
+      await switchTo('child-1');
+      pending[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(compiled.textContent).toContain('Unable to save the notes.');
+      expect(lateFailures.entries()).toEqual([]);
+    });
+
+    it('reports nothing for a save that succeeds after a switch', async () => {
+      const { fixture, pending, lateFailures, save, switchTo } = await setupLate();
+
+      await save();
+      await switchTo('child-2');
+      pending[0].resolve();
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+    });
+
+    it('throws without a LateFailures provider', async () => {
+      TestBed.resetTestingModule();
+      await TestBed.configureTestingModule({
+        imports: [HygieneNotes],
+        providers: [{ provide: SleepDiaryService, useValue: {} }],
+      }).compileComponents();
+
+      expect(() => TestBed.createComponent(HygieneNotes)).toThrow();
     });
   });
 });

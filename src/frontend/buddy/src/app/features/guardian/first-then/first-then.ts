@@ -29,6 +29,8 @@ import { ChildSummary, GuardiansService } from '../../../core/guardians.service'
 import { TranslatePipe } from '../../../core/i18n/translate.pipe';
 import { pollWhileOpen } from '../../../core/visible-poll';
 import { Card } from '../../../shared/card/card';
+import { LateFailures } from '../../../shared/late-failures/late-failures';
+import { LateFailuresBanner } from '../../../shared/late-failures/late-failures-banner';
 import { LoadingSpinner } from '../../../shared/loading-spinner/loading-spinner';
 import { Page } from '../../../shared/page/page';
 import { BoardDraft, FirstThenBoardForm } from './board-form/board-form';
@@ -43,13 +45,24 @@ export const GUARDIAN_FIRST_THEN_POLL_MS = 60_000;
  */
 @Component({
   selector: 'app-guardian-first-then',
-  imports: [Icon, Card, FirstThenBoardForm, FormsModule, LoadingSpinner, Page, TranslatePipe],
+  imports: [
+    Icon,
+    Card,
+    FirstThenBoardForm,
+    FormsModule,
+    LateFailuresBanner,
+    LoadingSpinner,
+    Page,
+    TranslatePipe,
+  ],
+  providers: [LateFailures],
   templateUrl: './first-then.html',
 })
 export class GuardianFirstThen implements OnInit, OnDestroy {
   private readonly guardians = inject(GuardiansService);
   private readonly firstThen = inject(FirstThenService);
   private readonly calendars = inject(CalendarsService);
+  private readonly lateFailures = inject(LateFailures);
 
   private readonly form = viewChild(FirstThenBoardForm);
 
@@ -159,22 +172,27 @@ export class GuardianFirstThen implements OnInit, OnDestroy {
       return;
     }
 
-    await this.run(childId, 'firstThen.guardian.saveError', async () => {
-      this.savingDrafts.set(childId, draft);
-      try {
-        await this.firstThen.setBoard(childId, { revision: this.revision(), ...draft });
-      } finally {
-        this.savingDrafts.delete(childId);
-      }
-      // The form is shared by every child. After a switch it starts over only if it still holds the
-      // saved board, so that board isn't offered to the other child, but new typing is kept. A board
-      // still being saved for another child also stays, so it isn't lost if that save fails.
-      const form = this.form();
-      const neededByOther = [...this.savingDrafts.values()].some((other) => form?.holds(other));
-      if (!neededByOther && (this.selectedChildId() === childId || form?.holds(draft))) {
-        form?.reset();
-      }
-    });
+    await this.run(
+      childId,
+      'firstThen.guardian.saveError',
+      'firstThen.guardian.lateSaveError',
+      async () => {
+        this.savingDrafts.set(childId, draft);
+        try {
+          await this.firstThen.setBoard(childId, { revision: this.revision(), ...draft });
+        } finally {
+          this.savingDrafts.delete(childId);
+        }
+        // The form is shared by every child. After a switch it starts over only if it still holds the
+        // saved board, so that board isn't offered to the other child, but new typing is kept. A board
+        // still being saved for another child also stays, so it isn't lost if that save fails.
+        const form = this.form();
+        const neededByOther = [...this.savingDrafts.values()].some((other) => form?.holds(other));
+        if (!neededByOther && (this.selectedChildId() === childId || form?.holds(draft))) {
+          form?.reset();
+        }
+      },
+    );
   }
 
   private async act(action: FirstThenAction): Promise<void> {
@@ -185,14 +203,22 @@ export class GuardianFirstThen implements OnInit, OnDestroy {
       return;
     }
 
-    await this.run(childId, 'firstThen.guardian.actionError', () =>
-      this.firstThen.act(childId, action, board.revision).then(() => undefined),
+    await this.run(
+      childId,
+      'firstThen.guardian.actionError',
+      'firstThen.guardian.lateActionError',
+      () => this.firstThen.act(childId, action, board.revision).then(() => undefined),
     );
   }
 
   // Every write reloads the board afterwards, so the page always shows the server's version and
   // who changed it. A stale revision shows the current board with a note instead of an error.
-  private async run(childId: string, errorKey: string, work: () => Promise<void>): Promise<void> {
+  private async run(
+    childId: string,
+    errorKey: string,
+    lateKey: string,
+    work: () => Promise<void>,
+  ): Promise<void> {
     if (this.busyChildren().has(childId)) {
       return;
     }
@@ -207,6 +233,11 @@ export class GuardianFirstThen implements OnInit, OnDestroy {
         this.setOutcome(childId, { error: null, changed: true });
       } else {
         this.setOutcome(childId, { error: errorKey, changed: false });
+        // The outcome above is only seen when this child is selected again; name the failure now.
+        // A board that changed is a note, not an error, so it is never reported.
+        if (this.selectedChildId() !== childId) {
+          this.lateFailures.report(childId, lateKey);
+        }
       }
     } finally {
       this.busyChildren.update((busy) => {

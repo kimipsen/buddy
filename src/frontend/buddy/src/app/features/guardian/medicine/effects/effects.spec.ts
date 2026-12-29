@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ChildSummary, GuardiansService } from '../../../../core/guardians.service';
 import { MedicineEffectNote, MedicinesService } from '../../../../core/medicines.service';
+import { LateFailures } from '../../../../shared/late-failures/late-failures';
 import { GuardianMedicineEffects } from './effects';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -421,6 +422,66 @@ describe('GuardianMedicineEffects', () => {
 
       await switchTo(fixture, compiled, 0);
       expect(row(compiled, 'Sun, Mar 15').textContent).toContain('Not rated');
+    });
+  });
+
+  describe('an inclusion change that fails after switching child', () => {
+    it('shows an alert naming the first child and nothing in the second child’s summary', async () => {
+      let reject!: (reason: unknown) => void;
+      const setEffectInclusion = vi.fn(() => new Promise<void>((_resolve, rej) => (reject = rej)));
+      const { fixture, compiled } = await setup({ medicines: { setEffectInclusion } });
+
+      compiled
+        .querySelector<HTMLButtonElement>('app-effect-inclusion button[role="switch"]')!
+        .click();
+      await settle(fixture);
+      expect(setEffectInclusion).toHaveBeenCalledWith('c1', 'med-1', false);
+
+      // The real periodNotes reload: the template tears <app-effect-inclusion> down while it
+      // loads Sam's summary, so its childId input never changes.
+      const select = compiled.querySelector<HTMLSelectElement>('#effectsChildId')!;
+      select.value = select.options[1].value;
+      select.dispatchEvent(new Event('change'));
+      await settle(fixture);
+      reject(new Error('500'));
+      await settle(fixture);
+
+      const alerts = Array.from(compiled.querySelectorAll('[role="alert"]')).map((a) =>
+        a.textContent?.trim(),
+      );
+      expect(alerts.some((t) => t?.includes('Unable to save the medicine choice for Alex.'))).toBe(
+        true,
+      );
+      expect(compiled.textContent).not.toContain('Could not save the change. Try again.');
+      expect(fixture.debugElement.injector.get(LateFailures).entries()).toEqual([
+        { childId: 'c1', messageKey: 'medicine.effects.inclusion.lateSaveError' },
+      ]);
+    });
+
+    it('shows the alert for a day save that fails late, and dismisses it', async () => {
+      let reject!: (reason: unknown) => void;
+      const logEffectNote = vi.fn(
+        () => new Promise<MedicineEffectNote>((_r, rej) => (reject = rej)),
+      );
+      const { fixture, compiled } = await setup({ medicines: { logEffectNote } });
+
+      button(compiled, 'Save day')!.click();
+      await settle(fixture);
+      const select = compiled.querySelector<HTMLSelectElement>('#effectsChildId')!;
+      select.value = select.options[1].value;
+      select.dispatchEvent(new Event('change'));
+      await settle(fixture);
+      reject(new Error('500'));
+      await settle(fixture);
+
+      const alert = Array.from(compiled.querySelectorAll('[role="alert"]')).find((a) =>
+        a.textContent?.includes('Unable to save the day for Alex.'),
+      );
+      expect(alert).toBeDefined();
+      alert!.querySelector('button')!.click();
+      await settle(fixture);
+
+      expect(compiled.textContent).not.toContain('Unable to save the day for Alex.');
     });
   });
 

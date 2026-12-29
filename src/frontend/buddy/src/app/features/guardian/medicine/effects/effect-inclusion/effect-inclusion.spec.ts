@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MedicineEffectNote, MedicinesService } from '../../../../../core/medicines.service';
+import { LateFailures } from '../../../../../shared/late-failures/late-failures';
 import { EffectInclusion } from './effect-inclusion';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -41,7 +42,7 @@ describe('EffectInclusion', () => {
   async function setup(notes: MedicineEffectNote[], setEffectInclusion = vi.fn()) {
     await TestBed.configureTestingModule({
       imports: [EffectInclusion],
-      providers: [{ provide: MedicinesService, useValue: { setEffectInclusion } }],
+      providers: [{ provide: MedicinesService, useValue: { setEffectInclusion } }, LateFailures],
     }).compileComponents();
     const fixture = TestBed.createComponent(EffectInclusion);
     fixture.componentRef.setInput('childId', 'child-1');
@@ -151,5 +152,119 @@ describe('EffectInclusion', () => {
     await settle(fixture);
 
     expect(switches().some((s) => (s as HTMLButtonElement).disabled)).toBe(false);
+  });
+
+  describe('a failure after the guardian moved on (late failures)', () => {
+    async function setupPending() {
+      const pending: { resolve: () => void; reject: (reason: unknown) => void }[] = [];
+      const setEffectInclusion = vi.fn(
+        () => new Promise<void>((resolve, reject) => pending.push({ resolve, reject })),
+      );
+      const result = await setup(
+        [
+          note('2026-03-02', [
+            { id: 'r', name: 'Ritalin' },
+            { id: 'v', name: 'Vitamin D' },
+          ]),
+        ],
+        setEffectInclusion,
+      );
+      const lateFailures = TestBed.inject(LateFailures);
+      (result.switches()[0] as HTMLButtonElement).click();
+      await settle(result.fixture);
+      return { ...result, pending, lateFailures };
+    }
+
+    const alert = (element: HTMLElement) => element.querySelector('[role="alert"]');
+
+    it('reports a failure that arrives after the component was destroyed, as the page does on a switch', async () => {
+      const { fixture, element, pending, lateFailures, changed } = await setupPending();
+      const component = fixture.componentInstance as unknown as { error: () => string | null };
+
+      fixture.destroy();
+      pending[0].reject(new Error('offline'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(lateFailures.entries()).toEqual([
+        { childId: 'child-1', messageKey: 'medicine.effects.inclusion.lateSaveError' },
+      ]);
+      expect(component.error()).toBeNull();
+      expect(alert(element)).toBeNull();
+      expect(changed).not.toHaveBeenCalled();
+    });
+
+    it('reports a failure that arrives after the childId input changed', async () => {
+      const { fixture, element, pending, lateFailures } = await setupPending();
+      const component = fixture.componentInstance as unknown as { error: () => string | null };
+
+      fixture.componentRef.setInput('childId', 'child-2');
+      await settle(fixture);
+      pending[0].reject(new Error('offline'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([
+        { childId: 'child-1', messageKey: 'medicine.effects.inclusion.lateSaveError' },
+      ]);
+      expect(component.error()).toBeNull();
+      expect(alert(element)).toBeNull();
+    });
+
+    it('drops the reported failure when the guardian tries again', async () => {
+      const { fixture, switches, pending, lateFailures } = await setupPending();
+      pending[0].resolve();
+      await settle(fixture);
+      lateFailures.report('child-1', 'medicine.effects.inclusion.lateSaveError');
+
+      (switches()[0] as HTMLButtonElement).click();
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+    });
+
+    it('reports nothing and shows the error when the same child is still on screen', async () => {
+      const { fixture, element, pending, lateFailures } = await setupPending();
+
+      pending[0].reject(new Error('offline'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+      expect(alert(element)?.textContent).toContain('Could not save the change. Try again.');
+    });
+
+    it('reports nothing for a save that succeeds after the component was destroyed', async () => {
+      const { fixture, element, pending, lateFailures } = await setupPending();
+      const component = fixture.componentInstance as unknown as { error: () => string | null };
+
+      fixture.destroy();
+      pending[0].resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(lateFailures.entries()).toEqual([]);
+      expect(component.error()).toBeNull();
+      expect(alert(element)).toBeNull();
+    });
+
+    it('still sets the shared error for a same-child failure while another row is in flight', async () => {
+      const { fixture, element, switches, pending, lateFailures } = await setupPending();
+
+      // The first row's save is in flight and disables the switches; the failure of that very
+      // request is the same-child case, however many rows exist.
+      expect(switches().every((s) => (s as HTMLButtonElement).disabled)).toBe(true);
+      pending[0].reject(new Error('offline'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+      expect(alert(element)).not.toBeNull();
+    });
+
+    it('throws without a LateFailures provider', async () => {
+      TestBed.resetTestingModule();
+      await TestBed.configureTestingModule({
+        imports: [EffectInclusion],
+        providers: [{ provide: MedicinesService, useValue: {} }],
+      }).compileComponents();
+
+      expect(() => TestBed.createComponent(EffectInclusion)).toThrow();
+    });
   });
 });

@@ -15,6 +15,8 @@ import { TranslationService } from '../../../core/i18n/translation.service';
 import { MedicinesService } from '../../../core/medicines.service';
 import { SleepDiaryService } from '../../../core/sleep-diary.service';
 import { Card } from '../../../shared/card/card';
+import { LateFailures } from '../../../shared/late-failures/late-failures';
+import { LateFailuresBanner } from '../../../shared/late-failures/late-failures-banner';
 import { FeelingsTrend, TrendDose } from '../../../shared/feelings-trend/feelings-trend';
 import { ChildResult } from '../../../shared/child-result';
 import { Page } from '../../../shared/page/page';
@@ -63,10 +65,12 @@ const sameWindow = (a: Window | undefined, b: Window | undefined) =>
     FeelingsTrend,
     FeelingsWeeks,
     FormsModule,
+    LateFailuresBanner,
     Page,
     SegmentedControl,
     TranslatePipe,
   ],
+  providers: [LateFailures],
   templateUrl: './feelings.html',
 })
 export class GuardianFeelings {

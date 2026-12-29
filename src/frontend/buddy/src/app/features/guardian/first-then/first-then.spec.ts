@@ -543,13 +543,135 @@ describe('GuardianFirstThen', () => {
 
       pending.reject(makeError());
       await settle(fixture);
-      expect(errorAlert(compiled)).toBeNull();
       expect(statusNote(compiled)).toBeNull();
+      if (reason === 'a generic failure') {
+        // Only a real error is reported on the page, in the banner, naming its child.
+        expect(errorAlert(compiled)?.textContent).toContain('Unable to change the board for Emil.');
+      } else {
+        expect(errorAlert(compiled)).toBeNull();
+      }
 
       await switchTo(fixture, compiled, 0);
       expect(outcomeOf(compiled, reason)).not.toBeNull();
     });
   }
+
+  describe('late failures', () => {
+    const alerts = (compiled: HTMLElement) =>
+      [...compiled.querySelectorAll('[role="alert"]')].map((a) =>
+        a.textContent?.replace('×', '').trim(),
+      );
+
+    async function startBoardSave(
+      fixture: ComponentFixture<unknown>,
+      compiled: HTMLElement,
+    ): Promise<void> {
+      chip(compiled, 'Homework')!.click();
+      chip(compiled, 'iPad')!.click();
+      await settle(fixture);
+      button(compiled, 'Show to Emil')!.click();
+      await settle(fixture);
+    }
+
+    it('reports a board save that fails after the switch, and keeps the failure in the child’s own outcome', async () => {
+      const pending = deferred<FirstThenBoard>();
+      const { fixture, compiled } = await setup({
+        children: twoChildren(),
+        views: { emil: view(none), ida: view(none) },
+        firstThen: { setBoard: vi.fn(() => pending.promise) },
+      });
+      await startBoardSave(fixture, compiled);
+      await switchTo(fixture, compiled, 1);
+
+      pending.reject(new HttpErrorResponse({ status: 500 }));
+      await settle(fixture);
+
+      expect(alerts(compiled)).toEqual(['Unable to save the board for Emil.']);
+      expect(compiled.textContent).not.toContain('Could not save the board.');
+    });
+
+    it('does not report a conflict on a board save that finishes after the switch', async () => {
+      const pending = deferred<FirstThenBoard>();
+      const { fixture, compiled } = await setup({
+        children: twoChildren(),
+        views: { emil: view(none), ida: view(none) },
+        firstThen: { setBoard: vi.fn(() => pending.promise) },
+      });
+      await startBoardSave(fixture, compiled);
+      await switchTo(fixture, compiled, 1);
+
+      pending.reject(changedError());
+      await settle(fixture);
+
+      expect(alerts(compiled)).toEqual([]);
+    });
+
+    it('does not report a failure for the child still selected', async () => {
+      const { fixture, compiled } = await setup({
+        children: twoChildren(),
+        views: twoBoards(),
+        firstThen: {
+          act: vi.fn(async () => {
+            throw new HttpErrorResponse({ status: 500 });
+          }),
+        },
+      });
+      button(compiled, 'End board')!.click();
+      await settle(fixture);
+
+      expect(alerts(compiled)).toEqual(['Could not change the board.']);
+    });
+
+    it('reports once for A -> B -> A and still shows A’s own error', async () => {
+      const pending = deferred<FirstThenBoard>();
+      const { fixture, compiled } = await setup({
+        children: twoChildren(),
+        views: twoBoards(),
+        firstThen: { act: vi.fn(() => pending.promise) },
+      });
+      button(compiled, 'End board')!.click();
+      await settle(fixture);
+      await switchTo(fixture, compiled, 1);
+
+      pending.reject(new HttpErrorResponse({ status: 500 }));
+      await settle(fixture);
+      expect(alerts(compiled)).toEqual(['Unable to change the board for Emil.']);
+
+      // Selecting Emil again drops the banner entry; his own outcome is still there, once.
+      await switchTo(fixture, compiled, 0);
+      expect(alerts(compiled)).toEqual(['Could not change the board.']);
+    });
+
+    it('dismisses a report, and shows one alert per child that failed', async () => {
+      const byChild: Record<string, ReturnType<typeof deferred<FirstThenBoard>>> = {
+        emil: deferred<FirstThenBoard>(),
+        ida: deferred<FirstThenBoard>(),
+      };
+      const { fixture, compiled } = await setup({
+        children: [...twoChildren(), child('noa', 'Noa')],
+        views: { emil: view(board()), ida: view(board()), noa: view(board()) },
+        firstThen: { act: vi.fn((childId: string) => byChild[childId].promise) },
+      });
+      button(compiled, 'End board')!.click();
+      await settle(fixture);
+      await switchTo(fixture, compiled, 1);
+      button(compiled, 'End board')!.click();
+      await settle(fixture);
+      await switchTo(fixture, compiled, 2);
+      byChild['emil'].reject(new HttpErrorResponse({ status: 500 }));
+      byChild['ida'].reject(new HttpErrorResponse({ status: 500 }));
+      await settle(fixture);
+
+      expect(alerts(compiled)).toEqual([
+        'Unable to change the board for Emil.',
+        'Unable to change the board for Ida.',
+      ]);
+
+      compiled.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
+      await settle(fixture);
+      expect(alerts(compiled)).toEqual(['Unable to change the board for Ida.']);
+    });
+  });
 
   it('shows nothing anywhere when a request succeeds after the switch', async () => {
     const pending = deferred<FirstThenBoard>();

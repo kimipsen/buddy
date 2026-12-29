@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FEELING_WORDS, MAX_TAGS } from '../../../../core/feelings';
 import { FeelingCheckIn, FeelingsService } from '../../../../core/feelings.service';
 import { ChildResult } from '../../../../shared/child-result';
+import { LateFailures } from '../../../../shared/late-failures/late-failures';
 import { FeelingsCheckInForm } from './check-in-form';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -79,7 +80,7 @@ describe('FeelingsCheckInForm', () => {
 
     await TestBed.configureTestingModule({
       imports: [FeelingsCheckInForm],
-      providers: [{ provide: FeelingsService, useValue: feelings }],
+      providers: [{ provide: FeelingsService, useValue: feelings }, LateFailures],
     }).compileComponents();
 
     const fixture = TestBed.createComponent(FeelingsCheckInForm);
@@ -298,6 +299,113 @@ describe('FeelingsCheckInForm', () => {
 
       expect(savedShown(el)).toBe(true);
       expect(el.querySelector('button[data-zone][aria-pressed="true"]')).toBeNull();
+    });
+  });
+
+  describe('a failure the form no longer shows (late failures)', () => {
+    const lateKey = 'feelings.guardian.form.lateSaveError';
+
+    async function setupPending() {
+      const ctx = await setup();
+      const pending: { reject: (reason: unknown) => void; resolve: (v: FeelingCheckIn) => void }[] =
+        [];
+      ctx.feelings.logCheckIn.mockImplementation(
+        () =>
+          new Promise<FeelingCheckIn>((resolve, reject) => {
+            pending.push({ resolve, reject });
+          }),
+      );
+      const lateFailures = TestBed.inject(LateFailures);
+
+      async function save() {
+        await pickZone(ctx.fixture, ctx.el, 'Blue');
+        button(ctx.el, 'Save').click();
+        await settle(ctx.fixture);
+      }
+      async function switchTo(id: string) {
+        ctx.fixture.componentRef.setInput('childId', id);
+        await settle(ctx.fixture);
+      }
+
+      return { ...ctx, pending, lateFailures, save, switchTo };
+    }
+
+    it('reports a save that fails after a switch, and shows nothing in the new child’s form', async () => {
+      const { fixture, el, pending, lateFailures, save, switchTo } = await setupPending();
+
+      await save();
+      await switchTo('child-2');
+      pending[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([{ childId: 'child-1', messageKey: lateKey }]);
+      expect(el.textContent).not.toContain('Unable to save the check-in.');
+      expect(button(el, 'Save').disabled).toBe(true);
+    });
+
+    it('reports a late failure of an edit', async () => {
+      const { fixture, feelings, lateFailures, switchTo } = await setupPending();
+      feelings.editCheckIn.mockRejectedValueOnce(new Error('500'));
+      fixture.componentRef.setInput('editing', observation);
+      await settle(fixture);
+      let reject!: (reason: unknown) => void;
+      feelings.editCheckIn.mockReset();
+      feelings.editCheckIn.mockImplementation(
+        () => new Promise<FeelingCheckIn>((_res, rej) => (reject = rej)),
+      );
+
+      button(fixture.nativeElement, 'Save').click();
+      await settle(fixture);
+      fixture.componentRef.setInput('editing', null);
+      await switchTo('child-2');
+      reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([{ childId: 'child-1', messageKey: lateKey }]);
+    });
+
+    it('reports nothing when the child is still selected, and shows the in-form error', async () => {
+      const { fixture, el, pending, lateFailures, save } = await setupPending();
+
+      await save();
+      pending[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+      expect(el.textContent).toContain('Unable to save the check-in.');
+    });
+
+    it('reports nothing for a success after a switch', async () => {
+      const { fixture, pending, lateFailures, save, switchTo } = await setupPending();
+
+      await save();
+      await switchTo('child-2');
+      pending[0].resolve(observation);
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+    });
+
+    it('leaves the typed content cleared after a late failure (no restore)', async () => {
+      const { fixture, el, pending, save, switchTo } = await setupPending();
+
+      await save();
+      await switchTo('child-2');
+      pending[0].reject(new Error('500'));
+      await settle(fixture);
+      await switchTo('child-1');
+
+      expect(el.querySelector('button[data-zone][aria-pressed="true"]')).toBeNull();
+    });
+
+    it('throws without a LateFailures provider', async () => {
+      TestBed.resetTestingModule();
+      await TestBed.configureTestingModule({
+        imports: [FeelingsCheckInForm],
+        providers: [{ provide: FeelingsService, useValue: {} }],
+      }).compileComponents();
+
+      expect(() => TestBed.createComponent(FeelingsCheckInForm)).toThrow();
     });
   });
 
