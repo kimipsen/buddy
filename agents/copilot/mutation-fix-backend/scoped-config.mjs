@@ -10,7 +10,15 @@
 // The mutation-testing workflow (.github/workflows/mutation-testing.yml) calls this script too.
 //
 // Usage (from src/backend/buddy.IntegrationTests):
-//   node ../../../.claude/skills/mutation-fix-backend/scoped-config.mjs --out <file.json> [--concurrency N] <glob-or-file> ...
+//   node ../../../.claude/skills/mutation-fix-backend/scoped-config.mjs --out <file.json> [--concurrency N]
+//        [--test-filter <vstest expression>] <glob-or-file> ...
+// --test-filter sets "test-case-filter" (a VSTest expression such as FullyQualifiedName~ns.|FullyQualifiedName~ns2.).
+// It is optional; without it the config is what it always was. The nightly batch CLI (mutation/batch.mjs) uses it.
+// A non-empty --test-filter also sets "coverage-analysis" to "off": with perTest, Stryker runs the whole
+// (unfiltered) suite once to record which tests cover each mutant, which defeats the filter. Without the flag,
+// or with an empty filter, "coverage-analysis" stays "perTest" as in the checked-in config.
+// There is no --output flag: Stryker.NET 5.2.0 rejects "output-path" in the config file ("allowed keys ..."),
+// so where reports go can only be set on the Stryker command line (`-O <dir>`), which batch.mjs does.
 // Paths are relative to src/backend/buddy (the project under test), e.g.
 //   Features/Guardians/CreateChild/**/*.cs  or  Features/Guardians/CreateChild/CreateChild.Handler.cs
 // A leading "buddy/" or "src/backend/buddy/" is stripped.
@@ -25,13 +33,14 @@ const take = (name, fallback) => {
 };
 const out = take('--out', undefined);
 const concurrency = take('--concurrency', undefined);
+const testFilter = take('--test-filter', undefined);
 const globs = args
   .flatMap((a) => a.split(','))
   .filter(Boolean)
   .map((a) => a.replaceAll('\\', '/').replace(/^\.\//, '').replace(/^(src\/backend\/)?buddy\//, ''));
 
 if (!out || !globs.length) {
-  console.error('Usage: scoped-config.mjs --out <file.json> [--concurrency N] <glob-or-file> ...');
+  console.error('Usage: scoped-config.mjs --out <file.json> [--concurrency N] [--test-filter <expr>] <glob-or-file> ...');
   process.exit(2);
 }
 
@@ -43,6 +52,9 @@ cfg.solution = resolve(cfg.solution ?? '../backend.slnx');
 const reporters = new Set((cfg.reporters ?? []).map((r) => r.toLowerCase()));
 cfg.reporters = [...(cfg.reporters ?? []), ...(reporters.has('json') ? [] : ['Json'])];
 if (concurrency) cfg.concurrency = Number(concurrency);
+if (testFilter !== undefined) cfg['test-case-filter'] = testFilter;
+// A filtered run must not pay for a full-suite coverage pass; an empty filter keeps the config's own mode.
+if (testFilter) cfg['coverage-analysis'] = 'off';
 
 writeFileSync(out, `${JSON.stringify(base, null, 2)}\n`);
 console.log(`Wrote ${out}: mutate ${JSON.stringify(cfg.mutate)}, concurrency ${cfg.concurrency}`);
