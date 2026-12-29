@@ -12,8 +12,17 @@ on:
         type: choice
         options: [frontend, backend, both]
         default: frontend
+      backend_mode:
+        description: Backend scope only. batch works through the whole backend in batches with saved progress (what the nightly run does); scoped runs once over backend_files
+        type: choice
+        options: [batch, scoped]
+        default: batch
+      backend_shards:
+        description: Backend batch mode only. Number of parallel shards (jobs); empty uses the MUTATION_BACKEND_SHARDS variable, else 8. Use 1 for the first two manual runs
+        type: string
+        default: ''
       backend_files:
-        description: Backend scope only. Files to mutate, comma-separated globs relative to src/backend/buddy
+        description: Backend scoped mode only. Files to mutate, comma-separated globs relative to src/backend/buddy
         type: string
         default: Features/Guardians/CreateChild/**/*.cs
       dry_run:
@@ -31,14 +40,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Scheduled runs can't take inputs, so they read the MUTATION_SCOPE repository variable instead
-  # (Settings -> Secrets and variables -> Actions -> Variables). Unset means frontend only. A
-  # backend run mutates only the files chosen with the backend_files input (scheduled runs use the
-  # default, Features/Guardians/CreateChild): an unscoped backend run takes hours.
+  # What runs is decided here, because a scheduled run can't take inputs:
+  #  - scope (frontend, backend or both): the MUTATION_SCOPE repository variable (Settings ->
+  #    Secrets and variables -> Actions -> Variables). Unset means frontend only.
+  #  - backend mode: a scheduled run is always `batch`. A manual run picks `batch` or `scoped`.
+  #  - shards: the number of parallel backend jobs, from MUTATION_BACKEND_SHARDS (default 8, the
+  #    only place the default is written; docs/backend/analysis/mutation-testing-strategy.md, gate G2).
+  #    A shard owns a fixed set of batches and its own saved progress, and changing the number moves
+  #    batches between shards, so those files are tested again once. `scoped` always uses one job.
+  #
+  # Backend `batch` mode (src/backend/buddy.IntegrationTests/mutation/batch.mjs) works through the
+  # backend's mutable files in batches of whole use-case folders, inside a 230 minute budget, and
+  # records what it finished: the next night continues with the files still untested or changed,
+  # so a full pass takes several nights. Backend `scoped` mode is a single Stryker run over the
+  # files in the backend_files input (a scheduled run never uses it). The frontend job is independent
+  # of both: a failing backend shard doesn't stop it, and it doesn't wait for the backend.
   setup:
     runs-on: ubuntu-latest
     outputs:
       scope: ${{ steps.scope.outputs.scope }}
+      backend_mode: ${{ steps.backend.outputs.mode }}
+      shards: ${{ steps.backend.outputs.shards }}
+      shard_count: ${{ steps.backend.outputs.shard_count }}
     steps:
       - id: scope
         env:
@@ -51,23 +74,79 @@ jobs:
           echo "scope=$SCOPE" >> "$GITHUB_OUTPUT"
           echo "Mutation scope: \`$SCOPE\` (${{ github.event_name }})" >> "$GITHUB_STEP_SUMMARY"
 
+      # The shard list is a JSON array for the matrix of the backend job. Both values go through env,
+      # never into the script text, and are validated before any job starts.
+      - id: backend
+        env:
+          MODE: ${{ inputs.backend_mode || 'batch' }}
+          SHARDS_VALUE: ${{ inputs.backend_shards || vars.MUTATION_BACKEND_SHARDS || '8' }}
+          SCOPE: ${{ steps.scope.outputs.scope }}
+        run: |
+          case "$MODE" in
+            batch|scoped) ;;
+            *) echo "::error::Invalid backend mode '$MODE' (expected batch or scoped)"; exit 1 ;;
+          esac
+          if [[ ! "$SHARDS_VALUE" =~ ^[1-9][0-9]*$ ]] || [ "$SHARDS_VALUE" -gt 256 ]; then
+            echo "::error::Invalid backend shard count '$SHARDS_VALUE' (expected a whole number from 1 to 256; check the MUTATION_BACKEND_SHARDS variable and the backend_shards input)"
+            exit 1
+          fi
+          count="$SHARDS_VALUE"
+          if [ "$MODE" = "scoped" ]; then
+            count=1
+          fi
+          shards="[$(seq -s, 1 "$count")]"
+          {
+            echo "mode=$MODE"
+            echo "shard_count=$count"
+            echo "shards=$shards"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$SCOPE" != "frontend" ]; then
+            echo "Backend: \`$MODE\` mode, $count shard(s)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   backend:
     needs: setup
     if: needs.setup.outputs.scope != 'frontend'
+    name: backend (shard ${{ matrix.shard }} of ${{ needs.setup.outputs.shard_count }})
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    permissions:
+      actions: read # download the previous run's progress artifact
+      contents: read
+    strategy:
+      # One failing shard never cancels the others, so they all save their progress.
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.setup.outputs.shards) }}
+    env:
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ needs.setup.outputs.shard_count }}
+      # Files per batch, from the sizing rule of gate G2 (strategy doc, "Sizing rule for --max-files"):
+      # a batch of this size takes about an hour with the shared containers, well inside the budget.
+      # Raise it when the first CI batch table shows batches finishing far below it.
+      MAX_FILES: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The Node version comes from .nvmrc, the same file the frontend job, its Dockerfile and the
+      # devcontainer follow; the batch scripts need no packages.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/frontend/buddy/.nvmrc
 
       # Seconds, no .NET needed: a broken script fails here, not after the Stryker build.
       - name: Test mutation scripts
         run: |
           bash src/backend/buddy.IntegrationTests/run-stryker.test.sh
           bash .github/scripts/validate-mutation-files.test.sh
+          bash src/backend/buddy.IntegrationTests/mutation/infra.test.sh
+          bash src/backend/buddy.IntegrationTests/mutation/restore-progress.test.sh
+          node --test "src/backend/buddy.IntegrationTests/mutation/**/*.test.mjs"
 
-      # Checks backend_files (the input goes through env, never into the script text) and exports
-      # BACKEND_FILES, so a bad value fails now instead of after the ~3 minute build.
+      # Scoped mode: checks backend_files (the input goes through env, never into the script text)
+      # and exports BACKEND_FILES, so a bad value fails now instead of after the ~3 minute build.
       - name: Validate backend scope
+        if: needs.setup.outputs.backend_mode == 'scoped'
         working-directory: src/backend/buddy
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -86,6 +165,8 @@ jobs:
         working-directory: src/backend
         run: dotnet tool restore
 
+      # ---- scoped mode: one Stryker run over backend_files --------------------------------------
+
       # Testcontainers needs a Docker daemon, which the ubuntu-latest runner provides natively.
       # This is a slow, thorough check (every mutant reruns the real integration suite against
       # Postgres/Keycloak/mailpit) -- see docs/backend/analysis/mutation-testing-strategy.md.
@@ -94,18 +175,20 @@ jobs:
       # when the config set "mutate"; on 5.2.0 it wins). The generator
       # lives under .claude/skills/mutation-fix-backend; moving it fails this step.
       - name: Scope the run
+        if: needs.setup.outputs.backend_mode == 'scoped'
         working-directory: src/backend/buddy.IntegrationTests
         run: node ../../../.claude/skills/mutation-fix-backend/scoped-config.mjs --out "$RUNNER_TEMP/stryker-scoped.json" --concurrency 2 "$BACKEND_FILES"
 
       # run-stryker.sh fails the step when Stryker tested no mutants (no tests discovered, initial
       # test run failed, mutated build failed, crash) -- Stryker.NET itself can exit 0 then.
       - name: Run Stryker.NET
+        if: needs.setup.outputs.backend_mode == 'scoped'
         working-directory: src/backend/buddy.IntegrationTests
         run: ./run-stryker.sh -f "$RUNNER_TEMP/stryker-scoped.json"
 
       # Never fails, so it cannot hide the real failure: the log may be missing or have no score.
       - name: Write summary
-        if: always()
+        if: always() && needs.setup.outputs.backend_mode == 'scoped'
         working-directory: src/backend/buddy.IntegrationTests
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -128,7 +211,7 @@ jobs:
           exit 0
 
       - name: Upload Stryker log
-        if: always()
+        if: always() && needs.setup.outputs.backend_mode == 'scoped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-mutation-log
@@ -136,7 +219,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload report
-        if: always()
+        if: always() && needs.setup.outputs.backend_mode == 'scoped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-mutation-report
@@ -144,6 +227,140 @@ jobs:
             src/backend/buddy.IntegrationTests/StrykerOutput/**/reports/*.html
             src/backend/buddy.IntegrationTests/StrykerOutput/**/reports/*.json
           if-no-files-found: ignore
+
+      # ---- batch mode: this shard's batches, with progress saved between nights ------------------
+
+      # Restore where the last run of this shard got to: the list of tested files (with a
+      # fingerprint of each file and its tests) and the slim results store. Kept as an artifact named
+      # after the shard and the shard count, so artifacts of different counts are never mixed; not in
+      # the Actions cache, which the image builds fill to its limit. With no artifact (first run, or
+      # expired) both files start empty and every file of the shard is tested.
+      - name: Restore mutation progress
+        id: restore
+        if: needs.setup.outputs.backend_mode == 'batch'
+        working-directory: src/backend/buddy.IntegrationTests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash mutation/restore-progress.sh "$SHARD" "$SHARDS"
+
+      # One Postgres, Keycloak and Mailpit for every Stryker test process of this job (instead of
+      # three containers per process, which was 86 % of every mutant's time). The four connection
+      # variables go to a file that the smoke test and batch.mjs --infra read.
+      - name: Start shared test infrastructure
+        id: infra
+        if: needs.setup.outputs.backend_mode == 'batch'
+        run: |
+          cores="$(nproc)"
+          concurrency=$(( cores < 4 ? cores : 4 ))
+          echo "concurrency=$concurrency" >> "$GITHUB_OUTPUT"
+          echo "INFRA_ENV_FILE=$RUNNER_TEMP/buddy-mutation-infra.env" >> "$GITHUB_ENV"
+          bash src/backend/buddy.IntegrationTests/mutation/infra.sh up --concurrency "$concurrency" --env-file "$RUNNER_TEMP/buddy-mutation-infra.env"
+
+      # One use case's tests against the shared infrastructure, before hours of mutants: a broken
+      # external mode fails here in a few minutes, not as thousands of failed mutants.
+      - name: Smoke test the shared infrastructure
+        if: needs.setup.outputs.backend_mode == 'batch'
+        run: |
+          # shellcheck disable=SC2163 # each line is a KEY=value assignment to export
+          while IFS= read -r line; do export "$line"; done < "$INFRA_ENV_FILE"
+          dotnet test src/backend/buddy.IntegrationTests/buddy.IntegrationTests.csproj --no-restore \
+            --filter 'FullyQualifiedName~buddy.IntegrationTests.Features.Guardians.CreateChild.'
+
+      # Works through this shard's batches until the time budget is used up; the next run carries on
+      # from there. Exit 0 also when the budget stopped it; 1 when a batch failed or the first
+      # batch alone needs more than the budget (then lower MAX_FILES above). The script stops itself
+      # at --max-minutes, so the steps below still save and report what it finished; the step
+      # timeout is only a backstop.
+      - name: Run Stryker.NET in batches
+        if: needs.setup.outputs.backend_mode == 'batch'
+        timeout-minutes: 250
+        working-directory: src/backend/buddy.IntegrationTests
+        env:
+          CONCURRENCY: ${{ steps.infra.outputs.concurrency }}
+        run: node mutation/batch.mjs --rerun-changed --max-minutes 230 --max-files "$MAX_FILES" --shard "$SHARD" --shards "$SHARDS" --concurrency "$CONCURRENCY" --infra "$INFRA_ENV_FILE"
+
+      # Idempotent, so it is safe after a failed start too.
+      - name: Stop shared test infrastructure
+        if: always() && needs.setup.outputs.backend_mode == 'batch'
+        run: bash src/backend/buddy.IntegrationTests/mutation/infra.sh down --env-file "${INFRA_ENV_FILE:-$RUNNER_TEMP/buddy-mutation-infra.env}"
+
+      # Not when the restore failed: that would save empty files as the newest progress. The
+      # artifact's paths are relative to src/backend/buddy.IntegrationTests, as the restore script expects.
+      - name: Save mutation progress
+        if: always() && needs.setup.outputs.backend_mode == 'batch' && steps.restore.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-mutation-progress-${{ matrix.shard }}-${{ needs.setup.outputs.shard_count }}
+          path: |
+            src/backend/buddy.IntegrationTests/backend-mutation-results.json
+            src/backend/buddy.IntegrationTests/.backend-mutation-progress
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      # This shard's totals and one row per batch with its minutes; backend-summary adds the shards up.
+      - name: Write summary
+        if: ${{ !cancelled() && needs.setup.outputs.backend_mode == 'batch' }}
+        working-directory: src/backend/buddy.IntegrationTests
+        run: |
+          args=(--title "Backend mutation testing, shard $SHARD of $SHARDS")
+          if [ -f backend-mutation-results.json ]; then
+            args+=(--results backend-mutation-results.json)
+          fi
+          if [ -f mutation/reports/batch-run.json ]; then
+            args+=(--batch-run mutation/reports/batch-run.json)
+          fi
+          node mutation/summary.mjs "${args[@]}" >> "$GITHUB_STEP_SUMMARY"
+
+      # The Json and Html report and the log of every batch this job ran, plus batch-run.json.
+      - name: Upload batch reports
+        if: always() && needs.setup.outputs.backend_mode == 'batch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-mutation-report-${{ needs.setup.outputs.shard_count }}-${{ matrix.shard }}
+          path: src/backend/buddy.IntegrationTests/mutation/reports
+          if-no-files-found: ignore
+
+  # The total of the shards of this run. Nothing waits for it: it only writes the run summary, and
+  # it runs after failed shards too, so a night with a broken shard still shows what the others did.
+  backend-summary:
+    needs: [setup, backend]
+    if: always() && needs.setup.outputs.backend_mode == 'batch' && needs.setup.outputs.scope != 'frontend' && needs.backend.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read # download the shards' artifacts of this run
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/frontend/buddy/.nvmrc
+
+      # Each shard's store holds everything that shard has covered so far (this night and earlier
+      # ones), so the newest entry per file across the shards is the state after this run.
+      - name: Total of all shards
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARDS: ${{ needs.setup.outputs.shard_count }}
+          BACKEND_RESULT: ${{ needs.backend.result }}
+        run: |
+          dir="$RUNNER_TEMP/shards"
+          mkdir -p "$dir"
+          gh run download "$GITHUB_RUN_ID" --dir "$dir" --pattern "backend-mutation-progress-*-$SHARDS" --pattern "backend-mutation-report-$SHARDS-*" \
+            || echo "No shard artifacts could be downloaded."
+          args=(--title "Backend mutation testing, all $SHARDS shard(s) (shards: $BACKEND_RESULT)")
+          while IFS= read -r file; do args+=(--results "$file"); done < <(find "$dir" -name backend-mutation-results.json | sort)
+          while IFS= read -r file; do args+=(--batch-run "$file"); done < <(find "$dir" -name batch-run.json | sort)
+          # The number of mutable files, from the same plan the shards use (run from the test project, as batch.mjs expects).
+          total="$(cd src/backend/buddy.IntegrationTests && node mutation/batch.mjs --status | sed -n 's/^files: \([0-9]*\),.*/\1/p')"
+          if [ -n "$total" ]; then
+            args+=(--files-total "$total")
+          fi
+          node src/backend/buddy.IntegrationTests/mutation/summary.mjs "${args[@]}" >> "$GITHUB_STEP_SUMMARY"
 
   frontend:
     needs: setup
