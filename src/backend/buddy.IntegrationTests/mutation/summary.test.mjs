@@ -17,8 +17,8 @@ const tmp = () => {
 };
 after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-const c = (killed = 0, timeout = 0, survived = 0, noCoverage = 0, compileError = 0, ignored = 0) => ({
-  killed, timeout, survived, noCoverage, compileError, ignored,
+const c = (killed = 0, timeout = 0, survived = 0, noCoverage = 0, compileError = 0, ignored = 0, notVerified = 0) => ({
+  killed, timeout, survived, noCoverage, notVerified, compileError, ignored,
 });
 const surv = (line, status = 'Survived') => ({ line, mutator: 'Boolean', original: 'true', replacement: 'false', status, by: null });
 const entry = (counts, survivors = [], testedAt = '2026-12-29T02:00:00Z') => ({ fingerprint: 'fp', testedAt, counts, survivors });
@@ -53,7 +53,7 @@ describe('score', () => {
 
 describe('sumCounts and mergeStores', () => {
   test('sumCounts adds every key and tolerates missing counts', () => {
-    assert.deepEqual(sumCounts([c(1, 2, 3, 4, 5, 6), c(1, 1, 1, 1, 1, 1), undefined]), c(2, 3, 4, 5, 6, 7));
+    assert.deepEqual(sumCounts([c(1, 2, 3, 4, 5, 6, 7), c(1, 1, 1, 1, 1, 1, 1), undefined]), c(2, 3, 4, 5, 6, 7, 8));
   });
 
   test('per file the newest testedAt wins across shards', () => {

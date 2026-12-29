@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import {
-  dropMissing, emptyCounts, mergeRecheck, mergeResults, openSurvivors, originalSnippet, readResults, reduceReport, writeResults,
+  dropMissing, emptyCounts, mergeRecheck, mergeResults, notVerifiedMutants, openSurvivors, originalSnippet, readResults, reduceRecheck,
+  reduceReport, unsettledSurvivors, writeResults,
 } from './results.mjs';
 
 const dirs = [];
@@ -38,7 +39,7 @@ describe('reduceReport', () => {
   const entries = reduceReport(report, [{ path: P, fingerprint: 'fp1' }], AT);
 
   test('counts every status, Pending is not counted', () => {
-    assert.deepEqual(entries[P].counts, { killed: 1, timeout: 1, survived: 1, noCoverage: 1, compileError: 1, ignored: 1 });
+    assert.deepEqual(entries[P].counts, { killed: 1, timeout: 1, survived: 1, noCoverage: 1, notVerified: 0, compileError: 1, ignored: 1 });
   });
 
   test('keeps fingerprint and testedAt', () => {
@@ -87,6 +88,97 @@ describe('reduceReport', () => {
   test('an empty or missing report gives zero counts for the whole batch', () => {
     assert.deepEqual(reduceReport({}, [{ path: 'a.cs', fingerprint: '1' }], AT)['a.cs'].counts, emptyCounts());
     assert.deepEqual(reduceReport(undefined, [{ path: 'a.cs', fingerprint: '1' }], AT)['a.cs'].counts, emptyCounts());
+  });
+});
+
+describe('reduceReport with coverage mode perTest', () => {
+  const batch = [{ path: P, fingerprint: 'fp1' }];
+  const entries = reduceReport(report, batch, AT, 'perTest');
+
+  test('NoCoverage mutants are counted as notVerified, not as noCoverage or survived', () => {
+    assert.deepEqual(entries[P].counts, { killed: 1, timeout: 1, survived: 1, noCoverage: 0, notVerified: 1, compileError: 1, ignored: 1 });
+  });
+
+  test('they are listed in unverified[] and are not survivors', () => {
+    assert.deepEqual(entries[P].unverified, [
+      { line: 3, mutator: 'Equality', original: 'x ==', replacement: '!=', status: 'NoCoverage', by: null },
+    ]);
+    assert.deepEqual(entries[P].survivors.map((s) => s.status), ['Survived']);
+    assert.deepEqual(openSurvivors(entries[P]).map((s) => s.line), [2]);
+  });
+
+  test('unverified[] is sorted by line and mutator', () => {
+    const r = { files: { 'a.cs': { source: 'x;\ny;\n', mutants: [m('NoCoverage', 2, 'B'), m('NoCoverage', 1, 'Z'), m('NoCoverage', 1, 'A')] } } };
+    const e = reduceReport(r, [{ path: 'a.cs', fingerprint: '1' }], AT, 'perTest')['a.cs'];
+    assert.deepEqual(e.unverified.map((u) => `${u.line}${u.mutator}`), ['1A', '1Z', '2B']);
+    assert.equal(e.counts.notVerified, 3);
+  });
+
+  test('a batch file without mutants gets an empty unverified[]', () => {
+    const e = reduceReport(report, [{ path: 'Features/Missing.cs', fingerprint: 'z' }], AT, 'perTest');
+    assert.deepEqual(e['Features/Missing.cs'].unverified, []);
+    assert.deepEqual(e['Features/Missing.cs'].counts, emptyCounts());
+  });
+
+  test('mode off, and no mode, keep NoCoverage as an open survivor and write no unverified[]', () => {
+    for (const e of [reduceReport(report, batch, AT, 'off')[P], reduceReport(report, batch, AT)[P]]) {
+      assert.equal(e.counts.noCoverage, 1);
+      assert.equal(e.counts.notVerified, 0);
+      assert.ok(!('unverified' in e));
+      assert.deepEqual(openSurvivors(e).map((s) => s.status), ['Survived', 'NoCoverage']);
+    }
+  });
+
+  test('reduceRecheck passes the mode on', () => {
+    assert.equal(reduceRecheck(report, batch, AT, 'perTest')[P].counts.notVerified, 1);
+    assert.equal(reduceRecheck(report, batch, AT, 'off')[P].counts.noCoverage, 1);
+    assert.equal(reduceRecheck(report, batch, AT)[P].counts.noCoverage, 1);
+  });
+});
+
+describe('notVerifiedMutants', () => {
+  test('returns unverified[], and none for an old entry or an off run', () => {
+    const u = { line: 1, mutator: 'B', original: 'a', replacement: 'b', status: 'NoCoverage', by: null };
+    assert.deepEqual(notVerifiedMutants({ unverified: [u] }), [u]);
+    assert.deepEqual(notVerifiedMutants({ survivors: [] }), []);
+  });
+});
+
+describe('re-check with unverified mutants', () => {
+  const s = { line: 2, mutator: 'Boolean', original: 'fals', replacement: 'false', status: 'Survived', by: null };
+  const entry = { fingerprint: '1', testedAt: AT, counts: { ...emptyCounts(), survived: 1 }, survivors: [s] };
+  const again = (extra) => ({ ...entry, survivors: [], killed: [], unverified: [], ...extra });
+
+  test('a first-pass survivor the re-check lists as unverified stays Survived, counts unchanged', () => {
+    const merged = mergeRecheck({ a: entry }, { a: again({ unverified: [{ ...s, status: 'NoCoverage' }] }) }, 'suite');
+    assert.deepEqual(merged.a.survivors, [s]);
+    assert.deepEqual(merged.a.counts, entry.counts);
+  });
+
+  test('it is still unsettled: unverified is no evidence either way', () => {
+    assert.deepEqual(unsettledSurvivors(entry, again({ unverified: [{ ...s, status: 'NoCoverage' }] })), [s]);
+    assert.deepEqual(unsettledSurvivors(entry, again({ survivors: [s] })), []);
+    assert.deepEqual(unsettledSurvivors(entry, again({ killed: [s] })), []);
+  });
+
+  test('a re-check without unverified[] (an off run) merges as before', () => {
+    const { unverified, ...plain } = again({ killed: [s] });
+    const merged = mergeRecheck({ a: entry }, { a: plain }, 'feature');
+    assert.equal(merged.a.counts.killed, 1);
+    assert.equal(merged.a.survivors[0].status, 'Killed');
+  });
+
+  test('the entry keeps its own unverified[] through a merge', () => {
+    const u = { ...s, line: 9, status: 'NoCoverage' };
+    const merged = mergeRecheck({ a: { ...entry, unverified: [u], counts: { ...entry.counts, notVerified: 1 } } }, { a: again({ killed: [s] }) }, 'suite');
+    assert.deepEqual(merged.a.unverified, [u]);
+    assert.equal(merged.a.counts.notVerified, 1);
+  });
+
+  test('two identical survivors are settled one for one against unverified too', () => {
+    const two = { ...entry, counts: { ...emptyCounts(), survived: 2 }, survivors: [s, { ...s }] };
+    const merged = mergeRecheck({ a: two }, { a: again({ unverified: [{ ...s, status: 'NoCoverage' }], killed: [s] }) }, 'suite');
+    assert.deepEqual(merged.a.survivors.map((x) => x.status), ['Survived', 'Killed']);
   });
 });
 
