@@ -2,7 +2,9 @@ import {
   Directive,
   ElementRef,
   HostListener,
+  Injector,
   Signal,
+  afterNextRender,
   computed,
   inject,
   input,
@@ -21,6 +23,7 @@ export abstract class SearchPicker<T> {
   readonly disabled = input(false);
 
   protected readonly elementRef = inject(ElementRef<HTMLElement>);
+  private readonly injector = inject(Injector);
 
   protected readonly queryInput = viewChild.required<ElementRef<HTMLInputElement>>('queryInput');
   protected readonly list = viewChild<ElementRef<HTMLElement>>('list');
@@ -28,6 +31,12 @@ export abstract class SearchPicker<T> {
   protected readonly open = signal(false);
   protected readonly query = signal('');
   protected readonly dropdownStyle = signal<Record<string, string>>({});
+
+  // True when the edit that is about to happen replaces the whole name (see onBeforeInput).
+  private replacesAll = false;
+  // True once the list was opened or edited by typing: Enter then picks nothing from an empty
+  // search. A click or focus opens the list with this false, so Enter picks the first entry.
+  private openedByEditing = false;
 
   // The list's height and narrowest width, in px; see dropdownPosition.
   protected abstract readonly listSize: DropdownSize;
@@ -54,6 +63,8 @@ export abstract class SearchPicker<T> {
     }
 
     this.query.set('');
+    this.replacesAll = false;
+    this.openedByEditing = false;
     this.open.set(true);
 
     this.dropdownStyle.set(
@@ -65,8 +76,44 @@ export abstract class SearchPicker<T> {
   }
 
   protected closeDropdown(): void {
+    const wasOpen = this.open();
     this.open.set(false);
     this.query.set('');
+    this.replacesAll = false;
+    this.openedByEditing = false;
+
+    if (wasOpen) {
+      this.selectTextOnceRendered();
+    }
+  }
+
+  // With the field showing the label again and still focused, typing or pasting replaces it and
+  // Backspace clears it. After a click on an option or the backdrop the focus has moved on, and
+  // focusing the field would reopen the list, so nothing is selected then.
+  private selectTextOnceRendered(): void {
+    afterNextRender(
+      () => {
+        // Stryker disable next-line ConditionalExpression: equivalent -- select() on an unfocused field only sets a selection nobody sees
+        if (document.activeElement === this.queryInput().nativeElement) {
+          this.queryInput().nativeElement.select();
+        }
+      },
+      { injector: this.injector },
+    );
+  }
+
+  // Called before the browser edits the field: records whether the selection covers the whole name
+  // part of the label (everything after the icon prefix up to the end), so onQueryInput() can tell
+  // "replaced the label" from "typed after it".
+  protected onBeforeInput(): void {
+    const field = this.queryInput().nativeElement;
+    const { icon } = this.selection();
+    const prefixEnd = icon ? icon.length + (field.value.startsWith(`${icon} `) ? 1 : 0) : 0;
+
+    this.replacesAll =
+      field.value.length > 0 &&
+      field.selectionEnd === field.value.length &&
+      (field.selectionStart ?? 0) <= prefixEnd;
   }
 
   // Escape from the input or from an option inside the list. If focus is on an option it is about
@@ -88,11 +135,14 @@ export abstract class SearchPicker<T> {
 
   protected onQueryInput(event: Event): void {
     const value = (event.target as HTMLInputElement).value;
-    const query = this.open() ? value : closedQuery(value, this.selection(), false);
+    const replacesAll = this.replacesAll;
+    const query = this.open() ? value : closedQuery(value, this.selection(), replacesAll);
     if (!this.open()) {
       this.openDropdown();
     }
     this.query.set(query);
+    this.replacesAll = false;
+    this.openedByEditing = true;
   }
 
   protected pick(item: T | null): void {
@@ -110,6 +160,11 @@ export abstract class SearchPicker<T> {
     // Enter picks an item, it must not also submit an enclosing form. With nothing matching it is
     // swallowed too, so the form keeps its old selection.
     event.preventDefault();
+
+    // The guardian emptied the field: the list shows everything, but none of it was chosen.
+    if (this.openedByEditing && !this.query().trim()) {
+      return;
+    }
 
     const [first] = this.matches();
 

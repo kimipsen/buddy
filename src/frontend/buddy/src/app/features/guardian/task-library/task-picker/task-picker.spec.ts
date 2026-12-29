@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { Subtask, TaskTemplate } from '../../../../core/task-library.service';
+import { describeSearchPicker } from '../../../../../testing/search-picker-specs';
 import { TaskPicker } from './task-picker';
 
 describe('TaskPicker', () => {
@@ -138,6 +139,40 @@ describe('TaskPicker', () => {
     findTemplateOption(compiled, name).click();
     fixture.detectChanges();
   }
+
+  describeSearchPicker(async (items, selectedId) => {
+    await TestBed.configureTestingModule({ imports: [TaskPicker] }).compileComponents();
+
+    const fixture = TestBed.createComponent(TaskPicker);
+    const emitted = vi.fn();
+    fixture.componentInstance.templateIdChange.subscribe(emitted);
+
+    fixture.componentRef.setInput(
+      'templates',
+      items.map((item) => template({ id: item.id, name: item.name, icon: item.icon })),
+    );
+    fixture.componentRef.setInput('templateId', selectedId);
+    fixture.detectChanges();
+
+    return { fixture, emitted };
+  });
+
+  describe('editing a picture-symbol label in a closed picker', () => {
+    it('replaces the whole name, which has no icon prefix', async () => {
+      const picture = template({ id: 'pic', name: 'Brush teeth', icon: 'pictogram:brush-teeth' });
+      const { fixture, compiled } = await setup({ templateId: 'pic', templates: [picture] });
+      openDropdown(fixture);
+      pressKey(fixture, 'Escape');
+      expect(textInput(compiled).value).toBe('Brush teeth');
+
+      textInput(compiled).select();
+      fireEvent(fixture, new Event('beforeinput'));
+      typeQuery(fixture, 'Brush');
+
+      expect(textInput(compiled).value).toBe('Brush');
+      expect(optionButtons(compiled)[1].textContent).toContain('Brush teeth');
+    });
+  });
 
   describe('closed display value', () => {
     it('shows nothing when no template is selected', async () => {

@@ -23,6 +23,7 @@
     [value]="displayValue()"
     [disabled]="disabled()"
     (focus)="openDropdown()"
+    (beforeinput)="onBeforeInput()"
     (input)="onQueryInput($event)"
     (keydown.enter)="selectFirstMatch($event)"
   />
