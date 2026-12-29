@@ -301,6 +301,88 @@ describe('FeelingsCheckInForm', () => {
     });
   });
 
+  describe('the save error per child', () => {
+    const saveError = 'Unable to save the check-in.';
+
+    // One deferred logCheckIn per child, so a test fails each child's request on its own.
+    async function setupPerChild() {
+      const pending = new Map<string, { reject: (reason: unknown) => void }>();
+      const ctx = await setup();
+      // The child is read when the request starts, as the form passes its own childId.
+      ctx.feelings.logCheckIn.mockImplementation(
+        () =>
+          new Promise<FeelingCheckIn>((_resolve, reject) => {
+            pending.set(ctx.fixture.componentInstance.childId(), { reject });
+          }),
+      );
+
+      async function switchTo(childId: string) {
+        ctx.fixture.componentRef.setInput('childId', childId);
+        await settle(ctx.fixture);
+      }
+
+      async function save() {
+        await pickZone(ctx.fixture, ctx.el, 'Blue');
+        button(ctx.el, 'Save').click();
+        await settle(ctx.fixture);
+      }
+
+      async function fail(childId: string) {
+        pending.get(childId)!.reject(new Error('500'));
+        await settle(ctx.fixture);
+      }
+
+      return { ...ctx, switchTo, save, fail };
+    }
+
+    it('case 1: shows no error for the new child when the failure came before the switch', async () => {
+      const { feelings, el, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      await fail('child-1');
+      expect(feelings.logCheckIn).toHaveBeenCalledWith('child-1', expect.anything(), null, null);
+      expect(el.textContent).toContain(saveError);
+
+      await switchTo('child-2');
+
+      expect(el.textContent).not.toContain(saveError);
+    });
+
+    it('case 2: shows no error for the new child when the first child’s save fails after the switch', async () => {
+      const { feelings, el, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      expect(feelings.logCheckIn).toHaveBeenCalledWith('child-1', expect.anything(), null, null);
+      expect(button(el, 'Save').disabled).toBe(true);
+
+      await switchTo('child-2');
+      await fail('child-1');
+
+      expect(el.textContent).not.toContain(saveError);
+    });
+
+    it('case 3: keeps the first child’s error off the second child’s form, shows the second’s own, and none under the first on return', async () => {
+      const { feelings, el, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      await fail('child-1');
+      expect(el.textContent).toContain(saveError);
+
+      await switchTo('child-2');
+      expect(el.textContent).not.toContain(saveError);
+
+      await save();
+      expect(feelings.logCheckIn).toHaveBeenCalledWith('child-2', expect.anything(), null, null);
+      expect(el.textContent).not.toContain(saveError);
+      await fail('child-2');
+      expect(el.textContent).toContain(saveError);
+
+      // The form starts empty per child by design, so child 1's error is gone too.
+      await switchTo('child-1');
+      expect(el.textContent).not.toContain(saveError);
+    });
+  });
+
   it('shows the save error', async () => {
     const { fixture, feelings, el } = await setup();
     feelings.logCheckIn.mockRejectedValueOnce(new Error('400'));
