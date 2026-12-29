@@ -51,6 +51,14 @@ describe('score', () => {
   });
 });
 
+describe('score and not verified', () => {
+  test('notVerified is not in the denominator', () => {
+    assert.equal(score(c(3, 0, 1, 0, 0, 0, 100)), 75);
+    assert.equal(score(c(0, 0, 0, 0, 0, 0, 5)), null);
+    assert.equal(score(c(1, 0, 0, 1, 0, 0, 9)), 50);
+  });
+});
+
 describe('sumCounts and mergeStores', () => {
   test('sumCounts adds every key and tolerates missing counts', () => {
     assert.deepEqual(sumCounts([c(1, 2, 3, 4, 5, 6, 7), c(1, 1, 1, 1, 1, 1, 1), undefined]), c(2, 3, 4, 5, 6, 7, 8));
@@ -93,6 +101,19 @@ describe('aggregate', () => {
     assert.deepEqual(agg.survivors['B.cs'].map((s) => s.line), [4]);
   });
 
+  test('notVerified and the files it comes from, sorted by path; none when zero', () => {
+    assert.equal(agg.notVerified, 0);
+    assert.deepEqual(agg.notVerifiedFiles, {});
+    const withUnverified = aggregate({
+      'Z.cs': entry(c(1, 0, 0, 0, 0, 0, 2)),
+      'A.cs': entry(c(1, 0, 0, 0, 0, 0, 3)),
+      'M.cs': entry(c(1)),
+    });
+    assert.equal(withUnverified.notVerified, 5);
+    assert.deepEqual(Object.entries(withUnverified.notVerifiedFiles), [['A.cs', 3], ['Z.cs', 2]]);
+    assert.equal(withUnverified.score, 100);
+  });
+
   test('optional numbers default to null', () => {
     const bare = aggregate({});
     assert.equal(bare.filesTotal, null);
@@ -117,8 +138,8 @@ describe('renderSummary', () => {
     const md = renderSummary(aggregate(store, { filesTotal: 120, stale: 3, untested: 40 }));
     assert.match(md, /^## Backend mutation testing/);
     assert.match(md, /\*\*Score:\*\* 78\.57 %/);
-    assert.match(md, /\| Killed \| Timed out \| Survived \| No coverage \| Compile error \| Ignored \|/);
-    assert.match(md, /\| 11 \| 0 \| 1 \| 2 \| 2 \| 0 \|/);
+    assert.match(md, /\| Killed \| Timed out \| Survived \| No coverage \| Not verified \| Compile error \| Ignored \|/);
+    assert.match(md, /\| 11 \| 0 \| 1 \| 2 \| 0 \| 2 \| 0 \|/);
     assert.match(md, /\*\*Files covered:\*\* 1 of 120, stale: 3, untested: 40/);
   });
 
@@ -135,7 +156,7 @@ describe('renderSummary', () => {
   test('a row per finished batch with minutes and its own score', () => {
     const md = renderSummary(aggregate(store), [{ shard: 2, batches: [finished] }]);
     assert.match(md, /### Batches/);
-    assert.match(md, /\| 2 \| Features\/Guardians \| 4 \| 17 \| 11 \| 0 \| 1 \| 2 \| 78\.57 % \|/);
+    assert.match(md, /\| 2 \| Features\/Guardians \| 4 \| 17 \| 11 \| 0 \| 1 \| 2 \| 0 \| 78\.57 % \|/);
     assert.match(md, /Batch time: 17 min in 1 batch\(es\)\./);
     assert.ok(!md.includes('Failed and discarded'));
   });
@@ -165,6 +186,26 @@ describe('renderSummary', () => {
     const md = renderSummary(aggregate(store), [{ shard: 1, skipped: 0, batches: [] }]);
     assert.ok(!md.includes('No batch finished'));
     assert.ok(!md.includes('not started'));
+  });
+
+  test('the not verified line and file table appear only when something is not verified', () => {
+    const none = renderSummary(aggregate(store));
+    assert.ok(!none.includes('**Not verified:**'));
+    assert.ok(!none.includes('### Not verified'));
+    const md = renderSummary(aggregate({
+      'A.cs': entry(c(3, 0, 1, 0, 0, 0, 2)),
+      'B.cs': entry(c(1, 0, 0, 0, 0, 0, 1234)),
+    }));
+    assert.match(md, /\*\*Score:\*\* 80\.00 %/);
+    assert.match(md, /\| 4 \| 0 \| 1 \| 0 \| 1,236 \| 0 \| 0 \|/);
+    assert.match(md, /\*\*Not verified:\*\* 1,236 mutant\(s\)/);
+    assert.match(md, /### Not verified: 1,236\n\n\| File \| Not verified \|\n\| --- \| --- \|\n\| A\.cs \| 2 \|\n\| B\.cs \| 1,234 \|/);
+  });
+
+  test('the per-batch table has a Not verified column', () => {
+    const md = renderSummary(aggregate(store), [{ shard: 1, batches: [{ ...finished, counts: c(11, 0, 1, 2, 0, 0, 7) }] }]);
+    assert.match(md, /\| No coverage \| Not verified \| Score \|/);
+    assert.match(md, /\| 11 \| 0 \| 1 \| 2 \| 7 \| 78\.57 % \|/);
   });
 
   test('open survivors are counted and listed per file', () => {
