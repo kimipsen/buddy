@@ -249,6 +249,67 @@ for the start cost and the survivor re-check.
 - Postgres `max_connections` for the shared server is not measured here; slice 2 sets it from the
   concurrency and measures it.
 
+### Slice 2: shared containers, the "after" table (local, 2026-12-29)
+
+Gate G1 said to do it, so `BuddyApiFixture` has an **external-infrastructure mode** and
+`src/backend/buddy.IntegrationTests/mutation/infra.sh` starts the containers it uses.
+
+- **Switch.** The mode is on only when all four variables are set: `BUDDY_TEST_INFRA_POSTGRES` (an admin
+  connection string), `BUDDY_TEST_INFRA_KEYCLOAK` (base URL), `BUDDY_TEST_INFRA_MAILPIT_HTTP` (URL) and
+  `BUDDY_TEST_INFRA_MAILPIT_SMTP` (`host:port`). None set is the normal mode, whose code path is the
+  container path as before; a partial set throws an error that names the missing variables
+  (`ExternalInfraSettings.Parse`, unit-tested without Docker in `ExternalInfraSettingsTests`).
+- **Isolation per test process.** A database `buddy_test_<id>` (Marten), a realm `buddy-test-<id>`
+  imported from `TestRealm.json` with the name replaced, and a master-realm admin client
+  `buddy-admin-cli-<id>`. `RealmName` is an instance property, so the three MCP test files use
+  `fixture.RealmName`. Mailpit is shared (the tests search by a unique recipient). The pool of the
+  process is capped at 10 (`Maximum Pool Size`). `DisposeAsync` drops the database with `WITH (FORCE)`
+  and deletes the realm and the client; it is best effort, because Stryker may kill the process, and
+  `infra.sh down` removes the containers with whatever is left in them.
+- **`infra.sh up [--concurrency N] [--env-file F]` / `down`.** The Keycloak image comes from
+  `BuddyApiFixture.KeycloakImage`. Keycloak starts as in the fixture (`start-dev`,
+  `KC_BOOTSTRAP_ADMIN_USERNAME=admin`, `KC_BOOTSTRAP_ADMIN_PASSWORD=admin`) with heap `-Xms128m -Xmx1g`
+  in a 1.5 GiB limit. Postgres gets `max_connections = max(100, concurrency x 10 x 4)`, printed by `up`.
+  The four variables go to a `KEY=value` file (the `$GITHUB_ENV` format). `down` is idempotent. The shell
+  test `mutation/infra.test.sh` uses a stub `docker`; `mutation/infra-isolation-check.sh` is the scripted
+  proof that two `dotnet test` processes at once against one infra both pass and leave no database,
+  realm or admin client behind.
+- **Checked.** The whole suite passes in the normal mode (3,496 passed, 3 skipped, 15 min 8 s) and in
+  the external mode (3,499 tests, 14 min 14 s; its one failure was `PostgresDataSourceTests`, which
+  expected the default pool cap of 50, so it now expects the external cap of 10 when the variables are
+  set, and that class passes in external mode). The two-process check passed on the 125 MCP tests, which delete every
+  dynamically registered client of a realm and so fail if two processes ever shared one.
+- **Fallbacks not needed.** A template database was not needed (schema creation is part of the host build,
+  4.3 s before), and Keycloak did not need a restart between runs: after the full suite, the isolation
+  check and three Stryker runs (about 30 realm create and delete cycles, one per test process), it held 1.2 GiB of its 1.5 GiB
+  limit with no out-of-memory errors in its log. That is close to the limit, so a long batch run on a
+  4 vCPU runner may want `infra.sh restart` between batches or a 2 GiB limit; the first CI table decides.
+  The 100 Postgres connections were enough at concurrency 4 (9 open at the end).
+
+**M2 again, after** (same file, filter and 15 tests as the before table; 4 mutants, all killed, no
+timeouts, guard exit 0 in every run; shared containers from `infra.sh up`):
+
+| Concurrency | Wall (guard) | Analysis + build | Initial run + create mutants | Coverage capture | Testing 4 mutants | Per mutant, wall | Per mutant, per slot |
+| ----------- | ------------ | ---------------- | ---------------------------- | ---------------- | ----------------- | ---------------- | -------------------- |
+| 1           | 258 s        | 64 s             | 128 s                        | 20 s             | 45 s              | 11 s             | 11 s                 |
+| 2           | 218 s        | 48 s             | 126 s                        | 18 s             | 24 s              | 6 s              | 12 s                 |
+| 4           | 191 s        | 28 s             | 128 s                        | 18 s             | 16 s              | 4 s              | 16 s                 |
+
+Before and after, per mutant: wall 51, 35, 26 s became 11, 6, 4 s; per slot 51, 70, 104 s became 11, 12,
+16 s. The start cost per batch, `s`, fell from 4.3 and 4.9 min (concurrency 2 and 4) to 3.2 and 2.9 min
+(analysis, build, initial run, coverage capture), because the initial run and the coverage capture start
+their fixture from shared containers too; what remains is the build and the compile of the instrumented
+project (about 2 min). With four mutants per run the per-mutant figures are a small sample, and this
+machine has 16 logical CPUs.
+
+**What this changes in the gates.** G2 again, with `t` = 16 s, `c` = 4, `s` = 2.9 min, 70 batches:
+12,900 x 16 / 4 = 51,600 s = 860 min, plus 70 x 2.9 = 203 min, so 1,063 min = **4.6 nights** for one job
+(it was 25.8). The default shard count stays **8** (about 0.6 night per shard, which leaves room for a
+4 vCPU runner being slower than this machine) until a CI table exists; `MUTATION_BACKEND_SHARDS` lowers
+it. The sizing rule for `--max-files` gives 8,280 x 4 / (16 x 8.0) = 258, so 255 files; as `t` comes from
+four mutants, slice 5 should not default to that. A default of 100 files (about 800 mutants, about 55
+minutes at these speeds) keeps a batch far inside the budget, and the first CI table can raise it.
+
 ## Running on .NET 11
 
 The backend targets `net11.0` with `LangVersion preview`. The SDK is the GA 11.0.100 pinned in

@@ -17,6 +17,8 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
+using Npgsql;
+
 using Testcontainers.PostgreSql;
 
 using Xunit;
@@ -33,14 +35,16 @@ public sealed class BuddyApiFixture : IAsyncLifetime
     // KeycloakParityTests fails when they drift apart.
     public const string KeycloakImage = "quay.io/keycloak/keycloak:26.8.4-2";
 
-    private const string RealmName = "buddy-test";
+    private const string DefaultRealmName = "buddy-test";
     private const string Audience = "buddy-api";
     private const string AdminClientId = "buddy-admin-cli";
     private const string AdminClientSecret = "buddy-admin-cli-test-secret";
 
-    private PostgreSqlContainer _postgres = null!;
-    private IContainer _keycloak = null!;
-    private IContainer _mailpit = null!;
+    private PostgreSqlContainer? _postgres;
+    private IContainer? _keycloak;
+    private IContainer? _mailpit;
+    private ExternalInfraSettings? _external;
+    private string _adminClientId = AdminClientId;
     private HttpClient _mailpitClient = null!;
     private readonly Dictionary<string, string> _tokenCache = [];
     private readonly Dictionary<string, Task<IAlbaHost>> _sharedHosts = [];
@@ -48,8 +52,23 @@ public sealed class BuddyApiFixture : IAsyncLifetime
 
     public IAlbaHost Host { get; private set; } = null!;
 
+    // The realm of this run: "buddy-test", or a per-process "buddy-test-<id>" in external-infrastructure mode.
+    public string RealmName { get; private set; } = DefaultRealmName;
+
+    // The test Keycloak's base URL (no realm), for tests that talk to it directly.
+    public string KeycloakBaseUrl { get; private set; } = "";
+
     public async Task InitializeAsync()
     {
+        // Mutation runs share containers started once by mutation/infra.sh (see ExternalInfraSettings);
+        // every other run takes the container path below, unchanged.
+        _external = ExternalInfraSettings.Parse(Environment.GetEnvironmentVariable);
+        if (_external is not null)
+        {
+            await InitializeExternalAsync(_external);
+            return;
+        }
+
         _postgres = new PostgreSqlBuilder("postgres:18")
             .Build();
 
@@ -76,7 +95,7 @@ public sealed class BuddyApiFixture : IAsyncLifetime
             .WithWaitStrategy(Wait.ForUnixContainer()
                 .UntilHttpRequestIsSucceeded(r => r
                     .ForPort(8080)
-                    .ForPath($"/realms/{RealmName}/.well-known/openid-configuration")))
+                    .ForPath($"/realms/{DefaultRealmName}/.well-known/openid-configuration")))
             .Build();
 
         _mailpit = new ContainerBuilder("axllent/mailpit:latest")
@@ -91,17 +110,58 @@ public sealed class BuddyApiFixture : IAsyncLifetime
             _keycloak.StartAsync(),
             _mailpit.StartAsync());
 
-        var keycloakBaseUrl = $"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}";
-        var keycloakAuthority = $"{keycloakBaseUrl}/realms/{RealmName}";
+        KeycloakBaseUrl = $"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}";
         var mailpitHttpPort = _mailpit.GetMappedPublicPort(8025);
 
         _mailpitClient = new HttpClient { BaseAddress = new Uri($"http://{_mailpit.Hostname}:{mailpitHttpPort}") };
 
-        var adminClientSecret = await SetUpKeycloakAdminServiceAccountAsync(keycloakBaseUrl);
+        var adminClientSecret = await SetUpKeycloakAdminServiceAccountAsync(KeycloakBaseUrl);
+
+        await StartHostAsync(
+            _postgres.GetConnectionString(),
+            adminClientSecret,
+            _mailpit.Hostname,
+            _mailpit.GetMappedPublicPort(1025));
+    }
+
+    // External-infrastructure mode: a database, a realm and an admin client of this process's own inside
+    // the shared containers, so two test processes against one infra never see each other's data.
+    private async Task InitializeExternalAsync(ExternalInfraSettings settings)
+    {
+        KeycloakBaseUrl = settings.KeycloakBaseUrl;
+        RealmName = settings.RealmName;
+        _adminClientId = settings.AdminClientId;
+        _mailpitClient = new HttpClient { BaseAddress = new Uri(settings.MailpitHttpUrl) };
+
+        await using (var admin = new NpgsqlConnection(settings.PostgresAdminConnectionString))
+        {
+            await admin.OpenAsync();
+            await using var create = new NpgsqlCommand($"CREATE DATABASE \"{settings.DatabaseName}\"", admin);
+            await create.ExecuteNonQueryAsync();
+        }
+
+        // The whole test realm, renamed: the realm is the only place the file spells the name.
+        var realmJson = (await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "TestRealm.json")))
+            .Replace(DefaultRealmName, settings.RealmName, StringComparison.Ordinal);
+        await CreateRealmAsync(realmJson);
+
+        var adminClientSecret = await SetUpKeycloakAdminServiceAccountAsync(KeycloakBaseUrl);
+
+        await StartHostAsync(
+            settings.DatabaseConnectionString,
+            adminClientSecret,
+            settings.MailpitSmtpHost,
+            settings.MailpitSmtpPort);
+    }
+
+    private async Task StartHostAsync(string postgresConnectionString, string adminClientSecret, string mailHost, int mailPort)
+    {
+        var keycloakBaseUrl = KeycloakBaseUrl;
+        var keycloakAuthority = $"{keycloakBaseUrl}/realms/{RealmName}";
 
         _configOverrides = new Dictionary<string, string?>
         {
-            ["ConnectionStrings:Postgres"] = _postgres.GetConnectionString(),
+            ["ConnectionStrings:Postgres"] = postgresConnectionString,
             ["Authentication:Keycloak:Authority"] = keycloakAuthority,
             ["Authentication:Keycloak:Audience"] = Audience,
             ["Authentication:Keycloak:RequireHttpsMetadata"] = "false",
@@ -111,10 +171,10 @@ public sealed class BuddyApiFixture : IAsyncLifetime
             ["Authentication:KeycloakAdmin:Realm"] = RealmName,
             ["Authentication:KeycloakAdmin:TokenEndpoint"] = $"{keycloakBaseUrl}/realms/master/protocol/openid-connect/token",
             ["Authentication:KeycloakAdmin:AdminBaseUrl"] = $"{keycloakBaseUrl}/admin/realms/{RealmName}",
-            ["Authentication:KeycloakAdmin:ClientId"] = AdminClientId,
+            ["Authentication:KeycloakAdmin:ClientId"] = _adminClientId,
             ["Authentication:KeycloakAdmin:ClientSecret"] = adminClientSecret,
-            ["Mail:Host"] = _mailpit.Hostname,
-            ["Mail:Port"] = _mailpit.GetMappedPublicPort(1025).ToString(CultureInfo.InvariantCulture),
+            ["Mail:Host"] = mailHost,
+            ["Mail:Port"] = mailPort.ToString(CultureInfo.InvariantCulture),
 
             // The whole suite shares this host, and under TestServer every anonymous request has the
             // same (null) client IP -- production limits would throttle unrelated tests. Rate limits
@@ -220,7 +280,7 @@ public sealed class BuddyApiFixture : IAsyncLifetime
         }
 
         using var client = new HttpClient();
-        var tokenEndpoint = $"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}/realms/{RealmName}/protocol/openid-connect/token";
+        var tokenEndpoint = $"{KeycloakBaseUrl}/realms/{RealmName}/protocol/openid-connect/token";
 
         var response = await client.PostAsync(tokenEndpoint, new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -246,7 +306,7 @@ public sealed class BuddyApiFixture : IAsyncLifetime
     public async Task<string> GetAccessTokenForClientAsync(string clientId, TestUser user, string scope = "openid profile email")
     {
         using var client = new HttpClient();
-        var tokenEndpoint = $"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}/realms/{RealmName}/protocol/openid-connect/token";
+        var tokenEndpoint = $"{KeycloakBaseUrl}/realms/{RealmName}/protocol/openid-connect/token";
 
         var response = await client.PostAsync(tokenEndpoint, new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -280,7 +340,7 @@ public sealed class BuddyApiFixture : IAsyncLifetime
     public async Task<string?> GetPasswordGrantErrorAsync(string username, string password)
     {
         using var client = new HttpClient();
-        var tokenEndpoint = $"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}/realms/{RealmName}/protocol/openid-connect/token";
+        var tokenEndpoint = $"{KeycloakBaseUrl}/realms/{RealmName}/protocol/openid-connect/token";
 
         using var response = await client.PostAsync(tokenEndpoint, new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -346,7 +406,7 @@ public sealed class BuddyApiFixture : IAsyncLifetime
 
         using var client = new HttpClient
         {
-            BaseAddress = new Uri($"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}")
+            BaseAddress = new Uri(KeycloakBaseUrl)
         };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
 
@@ -378,7 +438,7 @@ public sealed class BuddyApiFixture : IAsyncLifetime
 
         using var client = new HttpClient
         {
-            BaseAddress = new Uri($"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}")
+            BaseAddress = new Uri(KeycloakBaseUrl)
         };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
 
@@ -405,7 +465,7 @@ public sealed class BuddyApiFixture : IAsyncLifetime
 
         using var client = new HttpClient
         {
-            BaseAddress = new Uri($"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}")
+            BaseAddress = new Uri(KeycloakBaseUrl)
         };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
 
@@ -424,7 +484,7 @@ public sealed class BuddyApiFixture : IAsyncLifetime
 
         using var client = new HttpClient
         {
-            BaseAddress = new Uri($"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}")
+            BaseAddress = new Uri(KeycloakBaseUrl)
         };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
 
@@ -443,16 +503,13 @@ public sealed class BuddyApiFixture : IAsyncLifetime
 
         using var client = new HttpClient
         {
-            BaseAddress = new Uri($"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}")
+            BaseAddress = new Uri(KeycloakBaseUrl)
         };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
 
         var users = await client.GetFromJsonAsync<JsonElement>($"/admin/realms/{RealmName}/users?username={Uri.EscapeDataString(username)}&exact=true", cancellationToken);
         return users.GetArrayLength() > 0;
     }
-
-    // The test Keycloak's base URL (no realm), for tests that talk to it directly.
-    public string KeycloakBaseUrl => $"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}";
 
     // Anonymous dynamic client registration (RFC 7591), exactly as an MCP client does it, with the
     // body as given: returns the response so a test can look at a refusal's status and error.
@@ -677,7 +734,7 @@ public sealed class BuddyApiFixture : IAsyncLifetime
 
         using var client = new HttpClient
         {
-            BaseAddress = new Uri($"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}")
+            BaseAddress = new Uri(KeycloakBaseUrl)
         };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
 
@@ -688,7 +745,7 @@ public sealed class BuddyApiFixture : IAsyncLifetime
     private async Task<string> GetAdminTokenAsync(CancellationToken cancellationToken)
     {
         using var client = new HttpClient();
-        var tokenEndpoint = $"http://{_keycloak.Hostname}:{_keycloak.GetMappedPublicPort(8080)}/realms/master/protocol/openid-connect/token";
+        var tokenEndpoint = $"{KeycloakBaseUrl}/realms/master/protocol/openid-connect/token";
 
         var response = await client.PostAsync(tokenEndpoint, new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -721,7 +778,7 @@ public sealed class BuddyApiFixture : IAsyncLifetime
 
         var createResponse = await client.PostAsJsonAsync("/admin/realms/master/clients", new
         {
-            clientId = AdminClientId,
+            clientId = _adminClientId,
             enabled = true,
             publicClient = false,
             serviceAccountsEnabled = true,
@@ -803,10 +860,49 @@ public sealed class BuddyApiFixture : IAsyncLifetime
             await Host.DisposeAsync();
         }
 
+        if (_external is not null)
+        {
+            await CleanUpExternalAsync(_external);
+            return;
+        }
+
         await Task.WhenAll(
-            _postgres.DisposeAsync().AsTask(),
-            _keycloak.DisposeAsync().AsTask(),
-            _mailpit.DisposeAsync().AsTask());
+            _postgres!.DisposeAsync().AsTask(),
+            _keycloak!.DisposeAsync().AsTask(),
+            _mailpit!.DisposeAsync().AsTask());
+    }
+
+    // Best effort: Stryker may kill the process before this runs, and infra.sh down removes whatever is left.
+    private async Task CleanUpExternalAsync(ExternalInfraSettings settings)
+    {
+        try
+        {
+            await DeleteRealmAsync(settings.RealmName);
+
+            using var client = new HttpClient { BaseAddress = new Uri(KeycloakBaseUrl) };
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await GetAdminTokenAsync(CancellationToken.None));
+            var clients = await client.GetFromJsonAsync<JsonElement>($"/admin/realms/master/clients?clientId={Uri.EscapeDataString(settings.AdminClientId)}");
+            foreach (var adminClient in clients.EnumerateArray())
+            {
+                using var deleted = await client.DeleteAsync($"/admin/realms/master/clients/{adminClient.GetProperty("id").GetString()}");
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+        {
+            // Left behind for infra.sh down.
+        }
+
+        try
+        {
+            await using var admin = new NpgsqlConnection(settings.PostgresAdminConnectionString);
+            await admin.OpenAsync();
+            await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{settings.DatabaseName}\" WITH (FORCE)", admin);
+            await drop.ExecuteNonQueryAsync();
+        }
+        catch (NpgsqlException)
+        {
+            // Left behind for infra.sh down.
+        }
     }
 }
 
