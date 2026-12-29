@@ -119,6 +119,18 @@ run_case "expired newest, older still valid" 0 \
   "$({ artifact 71 feature $REPO_ID 2026-12-05T00:00:00Z true; artifact 72 feature $REPO_ID 2026-12-01T00:00:00Z; } | list)" both
 [[ "$(downloaded_run)" == "72" ]]; check "expired newest: downloads run 72" $?
 
+# --- old-format results (written before "notVerified" existed) ---
+old='{"Features/A.cs":{"fingerprint":"f","testedAt":"t","counts":{"killed":1,"timeout":0,"survived":0,"noCoverage":2,"compileError":0,"ignored":0},"survivors":[]}}'
+n=$((n + 1)); d="$root/case$n"; mkdir -p "$d/work" "$d/download"
+printf '%s' "$({ artifact 91 feature $REPO_ID 2026-12-01T00:00:00Z; } | list)" > "$d/artifacts.json"
+echo 'Features/A.cs abc123' > "$d/download/.backend-mutation-progress"
+printf '%s' "$old" > "$d/download/backend-mutation-results.json"
+(cd "$d/work" && env PATH="$root/bin:$PATH" STUB_DIR="$d" STUB_ARTIFACTS="$d/artifacts.json" STUB_DOWNLOAD="$d/download" \
+  GITHUB_REPOSITORY=owner/repo GITHUB_REPOSITORY_ID=$REPO_ID GITHUB_REF_NAME=feature DEFAULT_BRANCH=master \
+  bash "$script" 2 8 > "$d/out" 2>&1)
+check "old-format results: restore exits 0" $?
+[[ "$(cat "$d/work/backend-mutation-results.json")" == "$old" ]]; check "old-format results: restored unchanged (no notVerified key added)" $?
+
 # --- missing file ---
 one="$({ artifact 81 feature $REPO_ID 2026-12-01T00:00:00Z; } | list)"
 run_case "progress file missing from the artifact exits non-zero" 1 "$one" results

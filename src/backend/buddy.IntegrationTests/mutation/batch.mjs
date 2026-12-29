@@ -245,6 +245,12 @@ export function readEnvFile(file) {
   return env;
 }
 
+/** The `coverage-analysis` of a generated Stryker config file; `off` when the key is missing. */
+export function readCoverage(cfgFile) {
+  const mode = JSON.parse(readFileSync(cfgFile, 'utf8'))['stryker-config']?.['coverage-analysis'];
+  return typeof mode === 'string' && mode ? mode : 'off';
+}
+
 function writeScopedConfig({ testRoot, out, concurrency, filter, patterns }) {
   const args = [SCOPED_CONFIG, '--out', out, '--concurrency', String(concurrency), '--test-filter', filter, ...patterns];
   const r = spawnSync(process.execPath, args, { cwd: testRoot, encoding: 'utf8' });
@@ -347,6 +353,10 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     mkdirSync(dir, { recursive: true });
     const cfg = join(dir, 'stryker-config.json');
     writeScopedConfig({ testRoot: opts.testRoot, out: cfg, concurrency: opts.concurrency, filter, patterns });
+    // the mode Stryker will use is whatever the generated config says; a config without the key is
+    // unknown and read as `off` (every mutant is tested, so NoCoverage is exact)
+    const coverage = readCoverage(cfg);
+    label = `${label} [coverage ${coverage}]`;
     const remaining = deadline - Date.now();
     const res = await runChild(runner, ['-f', cfg, '-O', dir], {
       cwd: opts.testRoot,
@@ -355,15 +365,15 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
       signal,
       out,
     });
-    if (res.discarded) return { discarded: res.discarded, tail: res.tail };
+    if (res.discarded) return { discarded: res.discarded, tail: res.tail, coverage };
     const reportFile = join(dir, REPORT_REL);
-    if (res.code === NO_MUTANTS && !existsSync(reportFile)) return { report: { files: {} }, tail: res.tail };
-    if (res.code !== 0 && res.code !== NO_MUTANTS) return { failure: `${label} exited with status ${res.code}`, tail: res.tail };
-    if (!existsSync(reportFile)) return { failure: `${label} wrote no report at ${reportFile}`, tail: res.tail };
+    if (res.code === NO_MUTANTS && !existsSync(reportFile)) return { report: { files: {} }, tail: res.tail, coverage };
+    if (res.code !== 0 && res.code !== NO_MUTANTS) return { failure: `${label} exited with status ${res.code}`, tail: res.tail, coverage };
+    if (!existsSync(reportFile)) return { failure: `${label} wrote no report at ${reportFile}`, tail: res.tail, coverage };
     try {
-      return { report: JSON.parse(readFileSync(reportFile, 'utf8')), tail: res.tail };
+      return { report: JSON.parse(readFileSync(reportFile, 'utf8')), tail: res.tail, coverage };
     } catch (err) {
-      return { failure: `${label} report is not valid JSON: ${err.message}`, tail: res.tail };
+      return { failure: `${label} report is not valid JSON: ${err.message}`, tail: res.tail, coverage };
     }
   };
 
@@ -392,7 +402,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     const desc = describeBatch(batch, plan.selections, plan.rechecks);
     for (const line of desc.lines) log(line);
     const began = Date.now();
-    const row = { key: batch.key, dir, files: batch.files.length, minutes: 0, status: 'finished', reason: '', tail: [], counts: null, recheck: null };
+    const row = { key: batch.key, dir, files: batch.files.length, minutes: 0, status: 'finished', reason: '', tail: [], counts: null, recheck: null, recheckInconclusive: 0, coverage: { first: null, recheck: null } };
     rows.push(row);
 
     const settle = (patch) => {
@@ -421,7 +431,8 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     }
 
     const files = batch.files.map((path) => ({ path, fingerprint: fingerprintOf.get(path) }));
-    let entries = reduceReport(first.report, files, stamp());
+    row.coverage.first = first.coverage;
+    let entries = reduceReport(first.report, files, stamp(), first.coverage);
 
     if (desc.needsRecheck && Object.values(entries).some((e) => openSurvivors(e).length)) {
       const by = desc.recheckFilter === '' ? 'suite' : 'feature';
@@ -438,6 +449,8 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
       }
       entries = rechecked.entries;
       row.recheck = rechecked.note;
+      row.recheckInconclusive = rechecked.inconclusive;
+      row.coverage.recheck = rechecked.coverage;
     } else {
       row.recheck = desc.needsRecheck ? 'no survivors to re-check' : 'skipped: first-pass filter equals the re-check filter';
     }
@@ -469,7 +482,9 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     log(`${r.status.toUpperCase()} ${r.key}: ${r.reason}`);
     for (const line of r.tail) log(`  | ${line}`);
   }
-  log(`done: ${rows.filter((r) => r.status === 'finished').length} batch(es) finished, ${failed.length} failed, ${discarded ? `1 discarded (${discarded}), ` : ''}${Math.max(skipped, 0)} not started, ${minutes(Date.now() - startedAt)} min`);
+  const notVerified = rows.reduce((n, r) => n + (r.counts?.notVerified ?? 0), 0);
+  const inconclusive = rows.reduce((n, r) => n + r.recheckInconclusive, 0);
+  log(`done: ${rows.filter((r) => r.status === 'finished').length} batch(es) finished, ${failed.length} failed, ${discarded ? `1 discarded (${discarded}), ` : ''}${Math.max(skipped, 0)} not started, ${minutes(Date.now() - startedAt)} min${notVerified > 0 ? `, ${notVerified} not verified` : ''}${inconclusive > 0 ? `, ${inconclusive} re-check inconclusive` : ''}`);
   return { exitCode, batches: rows, failed, discarded, skipped, files: plan.files.length };
 }
 
@@ -490,19 +505,26 @@ async function recheck({ batch, entries, report, desc, by, dir, strykerRun, file
   const attempt = await strykerRun(join(dir, 'recheck'), patterns, desc.recheckFilter, `re-check of ${batch.key}`);
   if (attempt.discarded || attempt.failure) return attempt;
 
-  const again = reduceRecheck(attempt.report, files, stamp());
+  let coverage = attempt.coverage;
+  const again = reduceRecheck(attempt.report, files, stamp(), attempt.coverage);
   const unsettled = withSurvivors.filter((p) => unsettledSurvivors(entries[p], again[p]).length);
   let note = `${withSurvivors.length} file(s) by spans`;
   if (unsettled.length) {
     const whole = await strykerRun(join(dir, 'recheck-whole'), unsettled, desc.recheckFilter, `whole-file re-check of ${batch.key}`);
     if (whole.discarded || whole.failure) return whole;
-    const wholeEntries = reduceRecheck(whole.report, files, stamp());
+    coverage = whole.coverage;
+    const wholeEntries = reduceRecheck(whole.report, files, stamp(), whole.coverage);
     for (const p of unsettled) again[p] = wholeEntries[p];
     const still = unsettled.filter((p) => unsettledSurvivors(entries[p], again[p]).length).length;
     note = `${withSurvivors.length - unsettled.length} file(s) by spans, ${unsettled.length} whole (spans did not settle them)${still ? `, ${still} not settled at all` : ''}`;
   }
   // keep only the re-run files' view; files with no open survivors have nothing to settle
-  return { entries: mergeRecheck(entries, again, by), note, tail: attempt.tail };
+  // a first-pass survivor a perTest re-check reports as NoCoverage proves nothing: it stays a survivor
+  const inconclusive = withSurvivors.reduce(
+    (n, p) => n + openSurvivors(entries[p]).filter((s) => (again[p]?.unverified ?? []).some((u) => u.line === s.line && u.mutator === s.mutator && u.original === s.original && u.replacement === s.replacement)).length,
+    0,
+  );
+  return { entries: mergeRecheck(entries, again, by), note, tail: attempt.tail, coverage, inconclusive };
 }
 
 // ---------------------------------------------------------------------------------------------

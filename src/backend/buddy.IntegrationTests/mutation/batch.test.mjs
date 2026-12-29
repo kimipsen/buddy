@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { makeTree } from './lib/tree.testutil.mjs';
-import { offsetOf, parseArgs, run, spanOf, spanPattern } from './batch.mjs';
+import { offsetOf, parseArgs, readCoverage, run, spanOf, spanPattern } from './batch.mjs';
 import { reduceReport } from './lib/results.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -23,7 +23,7 @@ const STUB = join(here, 'fixtures', 'stub-stryker.mjs');
 
 const fact = (ns) => `namespace buddy.IntegrationTests.${ns};\npublic class T { [Fact] public void A() {} }\n`;
 const base = {
-  'buddy.IntegrationTests/stryker-config.json': JSON.stringify({ 'stryker-config': { concurrency: 8, solution: '../backend.slnx', mutate: ['**/*.cs', '!**/obj/**/*.cs'], reporters: ['Progress'] } }),
+  'buddy.IntegrationTests/stryker-config.json': JSON.stringify({ 'stryker-config': { concurrency: 8, 'coverage-analysis': 'perTest', solution: '../backend.slnx', mutate: ['**/*.cs', '!**/obj/**/*.cs'], reporters: ['Progress'] } }),
   'dotnet-tools.json': JSON.stringify({ tools: { 'dotnet-stryker': { version: '5.2.0' } } }),
   'buddy/Features/D1/U/A.cs': 'class A {}',
   'buddy/Features/D2/U/B.cs': 'class B {}',
@@ -268,6 +268,61 @@ describe('the survivor re-check', () => {
   it('does not credit a kill when neither run settled the survivor', async () => {
     await go([], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs', STUB_NOSPAN: '1', STUB_STILL_SURVIVES: '1' } });
     assert.equal(results()['Features/D1/U/A.cs'].counts.survived, 1);
+  });
+});
+
+describe('coverage mode', () => {
+  const batchRun = () => JSON.parse(readFileSync(join(tree.root, 'reports/batch-run.json'), 'utf8'));
+
+  it('a filtered first pass runs with coverage off and logs it in the run label and the stub log', async () => {
+    const lines = [];
+    await go(['--shard', '1', '--shards', '1'], { log: (l) => lines.push(l), env: { STUB_FAIL: 'Features/D1' } });
+    assert.ok(calls().filter((c) => c.filter).every((c) => c.coverage === 'off'));
+    assert.match(lines.join('\n'), /batch Features\/D1\/U \[coverage off\] exited with status 1/);
+  });
+
+  it('a whole-suite first pass runs with perTest, and its NoCoverage mutants are "not verified", outside the score', async () => {
+    const lines = [];
+    await go([], { log: (l) => lines.push(l), env: { STUB_NOCOVERAGE: 'Loose.cs' } });
+    assert.equal(calls().find((c) => c.patterns[0] === 'Loose.cs').coverage, 'perTest');
+    const entry = results()['Loose.cs'];
+    assert.equal(entry.counts.notVerified, 1);
+    assert.equal(entry.counts.noCoverage, 0);
+    assert.equal(entry.survivors.length, 0);
+    assert.equal(entry.unverified[0].mutator, 'Linq');
+    const loose = batchRun().batches.find((b) => b.key === 'Loose.cs');
+    assert.deepEqual(loose.coverage, { first: 'perTest', recheck: null });
+    assert.match(lines.find((l) => l.startsWith('done:')), /, 1 not verified/);
+  });
+
+  it('a filtered pass keeps NoCoverage exact: it is a no-coverage count and an open survivor', async () => {
+    await go([], { env: { STUB_NOCOVERAGE: 'Features/D2' } });
+    const entry = results()['Features/D2/U/B.cs'];
+    assert.equal(entry.counts.noCoverage, 1);
+    assert.equal(entry.counts.notVerified, 0);
+    assert.equal(entry.survivors[0].status, 'NoCoverage');
+    assert.equal(entry.unverified, undefined);
+  });
+
+  it('the done line has no "not verified" part when there is none', async () => {
+    const lines = [];
+    await go([], { log: (l) => lines.push(l) });
+    assert.doesNotMatch(lines.find((l) => l.startsWith('done:')), /not verified|inconclusive/);
+  });
+
+  it('records the coverage of each pass in the batch-run.json row', async () => {
+    await go([], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs' } });
+    const d1 = batchRun().batches.find((b) => b.key === 'Features/D1/U');
+    assert.deepEqual(d1.coverage, { first: 'off', recheck: 'off' });
+    assert.equal(d1.recheckInconclusive, 0);
+  });
+
+  it('reads a generated config without a coverage-analysis key as off', () => {
+    const f = join(tree.root, 'cfg.json');
+    writeFileSync(f, JSON.stringify({ 'stryker-config': { mutate: ['x'] } }));
+    assert.equal(readCoverage(f), 'off');
+    writeFileSync(f, JSON.stringify({ 'stryker-config': { 'coverage-analysis': 'perTest' } }));
+    assert.equal(readCoverage(f), 'perTest');
   });
 });
 
