@@ -5,6 +5,7 @@ import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { TranslationService } from '../../../../core/i18n/translation.service';
 import { FeelingsService } from '../../../../core/feelings.service';
 import { createAction } from '../../../../shared/action-state/action-state';
+import { createChildAction } from '../../../../shared/action-state/child-action';
 import {
   SegmentedControl,
   SegmentedControlOption,
@@ -45,7 +46,7 @@ export class FeelingsShareLinks {
     { value: 0, label: this.translation.translate('feelings.guardian.share.expiry.never') },
   ]);
 
-  protected readonly creating = createAction();
+  protected readonly creating = createChildAction(this.childId);
   // A fresh revoke state per child, so a revoke error doesn't follow the guardian to another child.
   protected readonly revoking = linkedSignal({
     source: this.childId,

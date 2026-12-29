@@ -240,4 +240,122 @@ describe('FeelingsShareLinks', () => {
     expect(button(compiled, 'Copy')).toBeDefined();
     expect(button(compiled, 'Copied')).toBeUndefined();
   });
+
+  describe('the create action per child', () => {
+    function deferred<T>() {
+      let resolve: (value: T) => void = () => undefined;
+      let reject: (reason: unknown) => void = () => undefined;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    // One deferred create per child, so a test finishes each child's request on its own.
+    async function setupPerChild() {
+      const pending = new Map<string, ReturnType<typeof deferred<CreatedFeelingsShareLink>>>();
+      const createShareLink = vi.fn<FeelingsService['createShareLink']>((childId) => {
+        const request = deferred<CreatedFeelingsShareLink>();
+        pending.set(childId, request);
+        return request.promise;
+      });
+      const result = await setup({ createShareLink });
+
+      async function switchTo(childId: string) {
+        result.fixture.componentRef.setInput('childId', childId);
+        await settle(result.fixture);
+      }
+
+      async function create() {
+        button(result.compiled, 'Create link')!.click();
+        await settle(result.fixture);
+      }
+
+      async function fail(childId: string) {
+        pending.get(childId)!.reject(new Error('boom'));
+        await settle(result.fixture);
+      }
+
+      return { ...result, switchTo, create, fail, pending };
+    }
+
+    const createError = 'Unable to create a link.';
+
+    it('case 1: shows no error for the new child when the failure came before the switch', async () => {
+      const { compiled, switchTo, create, fail } = await setupPerChild();
+
+      await create();
+      await fail('child-1');
+      expect(compiled.textContent).toContain(createError);
+
+      await switchTo('child-2');
+
+      expect(compiled.textContent).not.toContain(createError);
+    });
+
+    it('case 2: shows no error for the new child when the first child’s request fails after the switch', async () => {
+      const { compiled, switchTo, create, fail } = await setupPerChild();
+
+      await create();
+      await switchTo('child-2');
+      await fail('child-1');
+
+      expect(compiled.textContent).not.toContain(createError);
+    });
+
+    it('case 3: shows the second child’s own failure under it only, and the first child’s again on return', async () => {
+      const { compiled, switchTo, create, fail } = await setupPerChild();
+
+      await create();
+      await fail('child-1');
+      await switchTo('child-2');
+      await create();
+      await fail('child-2');
+      expect(compiled.textContent).toContain(createError);
+
+      await switchTo('child-1');
+      expect(compiled.textContent).toContain(createError);
+
+      await switchTo('child-2');
+      expect(compiled.textContent).toContain(createError);
+    });
+
+    it('case 3: keeps the first child’s error off the second child’s page until the second fails', async () => {
+      const { compiled, switchTo, create, fail } = await setupPerChild();
+
+      await create();
+      await fail('child-1');
+      await switchTo('child-2');
+      expect(compiled.textContent).not.toContain(createError);
+
+      await create();
+      expect(compiled.textContent).not.toContain(createError);
+      await fail('child-2');
+      expect(compiled.textContent).toContain(createError);
+    });
+
+    it('case 4: keeps the first child’s create button disabled while it is pending, and the second child’s enabled', async () => {
+      const { fixture, compiled, switchTo, create, pending } = await setupPerChild();
+
+      await create();
+      expect(button(compiled, 'Create link')!.disabled).toBe(true);
+
+      await switchTo('child-2');
+      expect(button(compiled, 'Create link')!.disabled).toBe(false);
+
+      await switchTo('child-1');
+      expect(button(compiled, 'Create link')!.disabled).toBe(true);
+
+      pending.get('child-1')!.resolve({
+        id: 'link-3',
+        token: 'secret-token',
+        createdAt: '2026-03-05T10:00:00Z',
+        expiresAt: null,
+      });
+      await settle(fixture);
+
+      expect(button(compiled, 'Create link')!.disabled).toBe(false);
+    });
+  });
 });
