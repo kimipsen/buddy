@@ -12,6 +12,10 @@ on:
         type: choice
         options: [frontend, backend, both]
         default: frontend
+      backend_files:
+        description: Backend scope only. Files to mutate, comma-separated globs relative to src/backend/buddy
+        type: string
+        default: Features/Guardians/CreateChild/**/*.cs
       dry_run:
         description: Only list what the findings-issue step would create, edit, reopen or close (in the run summary), without touching any issue
         type: boolean
@@ -28,9 +32,9 @@ concurrency:
 
 jobs:
   # Scheduled runs can't take inputs, so they read the MUTATION_SCOPE repository variable instead
-  # (Settings -> Secrets and variables -> Actions -> Variables). Unset means frontend only. The
-  # backend suite works again (Stryker.NET 5.0.0 + the SDK Roslyn overlay in run-stryker.sh) but
-  # an unscoped run takes hours -- set it to "both" once that cost is acceptable nightly.
+  # (Settings -> Secrets and variables -> Actions -> Variables). Unset means frontend only. A
+  # backend run mutates only the files chosen with the backend_files input (scheduled runs use the
+  # default, Features/Guardians/CreateChild): an unscoped backend run takes hours.
   setup:
     runs-on: ubuntu-latest
     outputs:
@@ -55,6 +59,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Seconds, no .NET needed: a broken script fails here, not after the Stryker build.
+      - name: Test mutation scripts
+        run: |
+          bash src/backend/buddy.IntegrationTests/run-stryker.test.sh
+          bash .github/scripts/validate-mutation-files.test.sh
+
+      # Checks backend_files (the input goes through env, never into the script text) and exports
+      # BACKEND_FILES, so a bad value fails now instead of after the ~3 minute build.
+      - name: Validate backend scope
+        working-directory: src/backend/buddy
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FILES: ${{ inputs.backend_files }}
+        run: bash ../../../.github/scripts/validate-mutation-files.sh
+
       # Same SDK as the devcontainer, pinned in global.json at the repo root.
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -69,16 +88,44 @@ jobs:
 
       # Testcontainers needs a Docker daemon, which the ubuntu-latest runner provides natively.
       # This is a slow, thorough check (every mutant reruns the real integration suite against
-      # Postgres/Keycloak/mailpit; a full run can take multiple hours) -- see
-      # docs/backend/analysis/mutation-testing-strategy.md. To scope a run to one feature, edit
-      # the "mutate" array in stryker-config.json rather than passing --mutate here -- Stryker.NET
-      # does not honor the CLI flag when the config file also sets "mutate".
-      # run-stryker.sh runs the tool with the SDK's Roslyn swapped in (the bundled one can't compile
-      # C# preview unions) and fails the step when Stryker tested no mutants (no tests discovered,
-      # initial test run failed, mutated build failed, crash) -- Stryker.NET itself can exit 0 then.
+      # Postgres/Keycloak/mailpit) -- see docs/backend/analysis/mutation-testing-strategy.md.
+      # The run is scoped to BACKEND_FILES (the backend_files input) through a generated config,
+      # because it also adds the Json reporter (on Stryker.NET 4.16 the CLI --mutate was ignored
+      # when the config set "mutate"; on 5.2.0 it wins). The generator
+      # lives under .claude/skills/mutation-fix-backend; moving it fails this step.
+      - name: Scope the run
+        working-directory: src/backend/buddy.IntegrationTests
+        run: node ../../../.claude/skills/mutation-fix-backend/scoped-config.mjs --out "$RUNNER_TEMP/stryker-scoped.json" --concurrency 2 "$BACKEND_FILES"
+
+      # run-stryker.sh fails the step when Stryker tested no mutants (no tests discovered, initial
+      # test run failed, mutated build failed, crash) -- Stryker.NET itself can exit 0 then.
       - name: Run Stryker.NET
         working-directory: src/backend/buddy.IntegrationTests
-        run: ./run-stryker.sh
+        run: ./run-stryker.sh -f "$RUNNER_TEMP/stryker-scoped.json"
+
+      # Never fails, so it cannot hide the real failure: the log may be missing or have no score.
+      - name: Write summary
+        if: always()
+        working-directory: src/backend/buddy.IntegrationTests
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          log=StrykerOutput/stryker-run.log
+          {
+            echo "### Mutation run result"
+            echo
+            if [ "$EVENT_NAME" = "schedule" ]; then
+              echo "Scheduled run: uses the default scope."
+            fi
+            echo "Scope: \`${BACKEND_FILES:-not validated}\`"
+            echo
+            if [ -f "$log" ]; then
+              grep -E 'total mutants will be tested|The final mutation score is' "$log" | sed 's/^\[[^]]*\] //' || true
+            else
+              echo "No Stryker log was written."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          exit 0
 
       - name: Upload Stryker log
         if: always()
@@ -93,7 +140,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: backend-mutation-report
-          path: src/backend/buddy.IntegrationTests/StrykerOutput/**/reports/*.html
+          path: |
+            src/backend/buddy.IntegrationTests/StrykerOutput/**/reports/*.html
+            src/backend/buddy.IntegrationTests/StrykerOutput/**/reports/*.json
           if-no-files-found: ignore
 
   frontend:

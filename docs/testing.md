@@ -303,10 +303,27 @@ from **Actions → Mutation testing → Run workflow**, where a `scope` input pi
 
 Scheduled runs can't take inputs, so they read the `MUTATION_SCOPE` repository
 variable (**Settings → Secrets and variables → Actions → Variables**) and fall
-back to `frontend` when it is unset. The backend job stays opt-in because
-Stryker.NET doesn't support .NET 11 yet, so a backend run is expected to fail
-for now. Once it's supported, set `MUTATION_SCOPE=both`; no code change is
-needed.
+back to `frontend` when it is unset.
+
+The backend job runs Stryker.NET on .NET 11 through
+`src/backend/buddy.IntegrationTests/run-stryker.sh`. A whole-project backend
+run takes hours and can't finish in one job, so the job mutates a chosen set of
+files. The manual run has a `backend_files` input, a comma-separated list of
+globs relative to `src/backend/buddy`, and it defaults to
+`Features/Guardians/CreateChild/**/*.cs`, about 12 mutants and 40 minutes at
+concurrency 2. A scheduled run with `MUTATION_SCOPE=backend` or `both` has no
+input to read and mutates that same default, so don't expect full-backend
+coverage from the nightly run. The job validates the list first (a blank value,
+`..`, braces or a glob that matches no file fails in seconds, before the
+build). Its summary shows the scope, the mutant count and the final score.
+
+The job starts with the two shell tests for its scripts, so a broken script
+fails before the Stryker build. You can run them by hand:
+
+```bash
+bash src/backend/buddy.IntegrationTests/run-stryker.test.sh
+bash .github/scripts/validate-mutation-files.test.sh
+```
 
 A full frontend run doesn't fit in one job, so the job works through the
 source files in batches with `scripts/mutation-batch.sh` on all runner vCPUs,
