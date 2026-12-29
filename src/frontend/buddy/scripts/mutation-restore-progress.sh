@@ -7,8 +7,8 @@
 # Artifacts uploaded by a fork's workflow run are ignored: a fork can use the
 # same artifact and branch names.
 #
-# With no artifact (first run, or expired) nothing is changed, and the run
-# starts from the committed report. Any other problem fails, rather than
+# With no artifact (first run, or expired) the run starts from the committed
+# report, with an empty list of covered files. Any other problem fails, rather than
 # quietly starting over and then saving that as the newest progress.
 #
 # Env vars: GH_TOKEN (needs actions: read), DEFAULT_BRANCH, and GitHub's own
@@ -33,6 +33,9 @@ run_id="$(jq -r \
   ' <<< "$artifacts")"
 
 if [[ -z "$run_id" ]]; then
+  # Both files must exist from here on: a run stopped before its first batch still
+  # uploads them, and later runs fail on an artifact that has only the report.
+  touch .mutation-batch-progress
   echo "No saved progress found; starting from the committed report."
   exit 0
 fi
