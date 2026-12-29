@@ -90,7 +90,8 @@ jobs:
       # This is a slow, thorough check (every mutant reruns the real integration suite against
       # Postgres/Keycloak/mailpit) -- see docs/backend/analysis/mutation-testing-strategy.md.
       # The run is scoped to BACKEND_FILES (the backend_files input) through a generated config,
-      # because Stryker.NET ignores --mutate when the config file also sets "mutate". The generator
+      # because it also adds the Json reporter (on Stryker.NET 4.16 the CLI --mutate was ignored
+      # when the config set "mutate"; on 5.2.0 it wins). The generator
       # lives under .claude/skills/mutation-fix-backend; moving it fails this step.
       - name: Scope the run
         working-directory: src/backend/buddy.IntegrationTests
