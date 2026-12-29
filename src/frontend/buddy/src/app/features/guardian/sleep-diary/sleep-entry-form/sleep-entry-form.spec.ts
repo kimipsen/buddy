@@ -426,4 +426,128 @@ describe('SleepEntryForm', () => {
     expect(compiled.textContent).toContain('Unable to clear this night.');
     expect(cleared).not.toHaveBeenCalled();
   });
+
+  describe('the actions per child', () => {
+    const saveError = 'Unable to save this night.';
+
+    // One deferred logEntry per child, so a test finishes each child's request on its own.
+    async function setupPerChild() {
+      const pending = new Map<
+        string,
+        { resolve: (value: SleepEntry) => void; reject: (reason: unknown) => void }
+      >();
+      const logEntry = vi.fn<SleepDiaryService['logEntry']>(
+        (childId) =>
+          new Promise<SleepEntry>((resolve, reject) => {
+            pending.set(childId, { resolve, reject });
+          }),
+      );
+      const result = await setup({ service: { logEntry } });
+
+      async function switchTo(childId: string) {
+        result.fixture.componentRef.setInput('childId', childId);
+        await settle(result.fixture);
+      }
+
+      async function save() {
+        button(result.compiled, 'Save night')!.click();
+        await settle(result.fixture);
+      }
+
+      async function fail(childId: string) {
+        pending.get(childId)!.reject(new Error('boom'));
+        await settle(result.fixture);
+      }
+
+      async function succeed(childId: string) {
+        pending.get(childId)!.resolve(entry());
+        await settle(result.fixture);
+      }
+
+      const saveButton = () => button(result.compiled, 'Save night')!;
+
+      return { ...result, switchTo, save, fail, succeed, saveButton };
+    }
+
+    it('case 1: shows no error for the new child when the failure came before the switch', async () => {
+      const { compiled, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      await fail('child-1');
+      expect(compiled.textContent).toContain(saveError);
+
+      await switchTo('child-2');
+
+      expect(compiled.textContent).not.toContain(saveError);
+    });
+
+    it('case 2: shows no error for the new child when the first child’s save fails after the switch', async () => {
+      const { compiled, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      await switchTo('child-2');
+      await fail('child-1');
+
+      expect(compiled.textContent).not.toContain(saveError);
+    });
+
+    it('case 3: keeps the first child’s error off the second child until it fails too, and shows it again on return', async () => {
+      const { compiled, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      await fail('child-1');
+      await switchTo('child-2');
+      await save();
+      expect(compiled.textContent).not.toContain(saveError);
+      await fail('child-2');
+      expect(compiled.textContent).toContain(saveError);
+
+      await switchTo('child-1');
+      expect(compiled.textContent).toContain(saveError);
+    });
+
+    it('case 4: keeps the first child’s Save disabled while pending, and the second child’s enabled', async () => {
+      const { switchTo, save, succeed, saveButton } = await setupPerChild();
+
+      await save();
+      expect(saveButton().disabled).toBe(true);
+
+      await switchTo('child-2');
+      expect(saveButton().disabled).toBe(false);
+
+      await switchTo('child-1');
+      expect(saveButton().disabled).toBe(true);
+
+      await succeed('child-1');
+      expect(saveButton().disabled).toBe(false);
+    });
+
+    it('case 5: shows no Saved. for the second child when the first child’s save succeeds late', async () => {
+      const { compiled, switchTo, save, succeed } = await setupPerChild();
+
+      await save();
+      await switchTo('child-2');
+      await succeed('child-1');
+
+      expect(compiled.querySelector('[role="status"]')).toBeNull();
+
+      await switchTo('child-1');
+      expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
+    });
+
+    it('case 5: clears the error after a successful save for the same child', async () => {
+      const { compiled, switchTo, save, fail, succeed } = await setupPerChild();
+
+      await save();
+      await fail('child-1');
+      await switchTo('child-2');
+      await switchTo('child-1');
+      expect(compiled.textContent).toContain(saveError);
+
+      await save();
+      await succeed('child-1');
+
+      expect(compiled.textContent).not.toContain(saveError);
+    });
+  });
 });

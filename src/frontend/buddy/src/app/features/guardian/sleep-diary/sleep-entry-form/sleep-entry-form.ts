@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { SleepDiaryService, SleepEntry, SleepInterval } from '../../../../core/sleep-diary.service';
 import { ChildResult } from '../../../../shared/child-result';
-import { createAction } from '../../../../shared/action-state/action-state';
+import { createChildAction } from '../../../../shared/action-state/child-action';
 import { DateSelect } from '../../../../shared/date-select/date-select';
 import { RepeatableRow } from '../../../../shared/repeatable-row/repeatable-row';
 import { TimeRange } from '../../../../shared/time-range/time-range';
@@ -122,7 +122,7 @@ export class SleepEntryForm {
   protected readonly splitSuggestion = computed(() => splitMinutes(this.suggestion() ?? 0));
 
   protected readonly intervalGroups = INTERVAL_GROUPS;
-  protected readonly action = createAction<FormAction>();
+  protected readonly action = createChildAction<FormAction>(this.childId);
   // `${childId}|${date}` of the last successful save, until the next edit.
   private readonly savedKey = signal<string | null>(null);
   protected readonly justSaved = computed(

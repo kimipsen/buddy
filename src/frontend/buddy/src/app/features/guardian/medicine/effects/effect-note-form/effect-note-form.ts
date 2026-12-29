@@ -30,7 +30,7 @@ import {
   SideEffectSeverity,
 } from '../../../../../core/medicines.service';
 import { TimeOfDayPipe } from '../../../../../core/time-of-day.pipe';
-import { createAction } from '../../../../../shared/action-state/action-state';
+import { createChildAction } from '../../../../../shared/action-state/child-action';
 import { Card } from '../../../../../shared/card/card';
 import { ChildResult } from '../../../../../shared/child-result';
 import { DateSelect } from '../../../../../shared/date-select/date-select';
@@ -190,7 +190,7 @@ export class EffectNoteForm {
     })),
   ]);
 
-  protected readonly action = createAction<FormAction>();
+  protected readonly action = createChildAction<FormAction>(this.childId);
   // `${childId}|${date}` of the last successful save, until the next edit.
   private readonly savedKey = signal<string | null>(null);
   protected readonly justSaved = computed(
