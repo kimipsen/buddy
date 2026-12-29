@@ -15,7 +15,7 @@ Every mutant re-runs the real integration suite against Postgres/Keycloak/Mailpi
 
 ```bash
 docker info >/dev/null && echo docker ok
-cd src/backend && dotnet tool restore && cd buddy.IntegrationTests   # dotnet-stryker 5.0.0 from src/backend/dotnet-tools.json
+cd src/backend && dotnet tool restore && cd buddy.IntegrationTests   # dotnet-stryker 5.2.0 from src/backend/dotnet-tools.json
 ```
 
 **Always run Stryker through `./run-stryker.sh`, never `dotnet stryker` directly.** On the .NET 11 preview SDK the shipped tool can't compile the mutated code: its bundled Roslyn 5.9 doesn't understand the C# preview `union` `Result<T>`. The script runs a copy of the tool with the SDK's Roslyn swapped in. It also fails (exit 1, with an `ERROR: Stryker.NET did not test any mutants: ...` line) whenever the log shows that no mutants were actually tested. Stryker itself can exit 0, and even print `The final mutation score is 0.00 %`, after a discovery failure, a failed initial test run or a failed mutated build. The strategy doc's "Running on the net11.0 preview SDK" section has the details. If the script fails, read the quoted line and the log (`StrykerOutput/stryker-run.log`, or `$STRYKER_LOG`). Then stop, report it, and notify (step 6). Don't work around it silently. If the failure is new (not in the strategy doc), say so. A newer `dotnet-stryker` may fix it (`dotnet tool search dotnet-stryker`), but tell the user rather than bumping `dotnet-tools.json` yourself.
