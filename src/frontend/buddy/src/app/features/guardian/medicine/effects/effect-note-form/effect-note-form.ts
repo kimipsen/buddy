@@ -34,6 +34,7 @@ import { createChildAction } from '../../../../../shared/action-state/child-acti
 import { Card } from '../../../../../shared/card/card';
 import { ChildResult } from '../../../../../shared/child-result';
 import { DateSelect } from '../../../../../shared/date-select/date-select';
+import { LateFailures } from '../../../../../shared/late-failures/late-failures';
 import {
   SegmentedControl,
   SegmentedControlOption,
@@ -105,6 +106,7 @@ function isEmpty(request: MedicineEffectNoteRequest): boolean {
 export class EffectNoteForm {
   private readonly medicines = inject(MedicinesService);
   private readonly translation = inject(TranslationService);
+  private readonly lateFailures = inject(LateFailures);
 
   readonly childId = input.required<string>();
   readonly date = input.required<string>();
@@ -228,7 +230,7 @@ export class EffectNoteForm {
       return;
     }
 
-    await this.action.run(
+    const ok = await this.action.run(
       'save',
       async () => {
         const note = await this.medicines.logEffectNote(childId, date, request);
@@ -237,13 +239,17 @@ export class EffectNoteForm {
       },
       'medicine.effects.form.saveError',
     );
+
+    if (!ok && this.childId() !== childId) {
+      this.lateFailures.report(childId, 'medicine.effects.form.lateSaveError');
+    }
   }
 
   protected async clear(): Promise<void> {
     const childId = this.childId();
     const date = this.date();
 
-    await this.action.run(
+    const ok = await this.action.run(
       'clear',
       async () => {
         await this.medicines.clearEffectNote(childId, date);
@@ -251,6 +257,10 @@ export class EffectNoteForm {
       },
       'medicine.effects.form.clearError',
     );
+
+    if (!ok && this.childId() !== childId) {
+      this.lateFailures.report(childId, 'medicine.effects.form.lateClearError');
+    }
   }
 
   private patch(change: Partial<EffectDraft>): void {

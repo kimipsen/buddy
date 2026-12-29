@@ -42,6 +42,8 @@ export const sleepDiary = {
     clear: 'Clear this night',
     saveError: 'Unable to save this night.',
     clearError: 'Unable to clear this night.',
+    lateSaveError: 'Unable to save the night for {name}.',
+    lateClearError: 'Unable to clear the night for {name}.',
   },
   history: {
     title: 'Nights',
@@ -65,6 +67,7 @@ export const sleepDiary = {
     save: 'Save notes',
     saved: 'Saved.',
     saveError: 'Unable to save the notes.',
+    lateSaveError: 'Unable to save the notes for {name}.',
   },
   share: {
     title: 'Share with a doctor',
@@ -78,6 +81,7 @@ export const sleepDiary = {
     },
     create: 'Create link',
     createError: 'Unable to create a link.',
+    lateCreateError: 'Unable to create a link for {name}.',
     newLinkLabel: 'New share link',
     newLinkHelp: 'Copy it now – it is only shown once.',
     copy: 'Copy',
@@ -89,6 +93,7 @@ export const sleepDiary = {
     noExpiry: 'no expiry',
     revoke: 'Revoke',
     revokeError: 'Unable to revoke the link.',
+    lateRevokeError: 'Unable to revoke the link for {name}. It still works.',
     loadError: 'Unable to load the share links.',
   },
   shared: {

@@ -69,6 +69,8 @@ export const medicine = {
       nothingToSave: 'Rate something, give a wear-off time or write a note before saving.',
       saveError: 'Unable to save this day.',
       clearError: 'Unable to clear this day.',
+      lateSaveError: 'Unable to save the day for {name}.',
+      lateClearError: 'Unable to clear the day for {name}.',
     },
     days: {
       title: 'Day by day',
@@ -94,6 +96,7 @@ export const medicine = {
       hint: 'Also applies to visit summaries and their shared links.',
       toggle: 'Include {name} in the summary',
       saveError: 'Could not save the change. Try again.',
+      lateSaveError: 'Unable to save the medicine choice for {name}.',
     },
   },
   manageMedicines: {

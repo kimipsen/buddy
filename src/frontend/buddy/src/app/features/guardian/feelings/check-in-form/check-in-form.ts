@@ -25,6 +25,7 @@ import { ChildResult } from '../../../../shared/child-result';
 import { DateSelect } from '../../../../shared/date-select/date-select';
 import { FeelingTagChips } from '../../../../shared/feeling-tag-chips/feeling-tag-chips';
 import { FeelingZoneButtons } from '../../../../shared/feeling-zone-buttons/feeling-zone-buttons';
+import { LateFailures } from '../../../../shared/late-failures/late-failures';
 import {
   SegmentedControl,
   SegmentedControlOption,
@@ -55,6 +56,7 @@ type When = 'now' | 'earlier';
 export class FeelingsCheckInForm {
   private readonly feelings = inject(FeelingsService);
   private readonly translation = inject(TranslationService);
+  private readonly lateFailures = inject(LateFailures);
 
   readonly childId = input.required<string>();
   // The day selected on the page: an earlier observation defaults to it.
@@ -160,8 +162,10 @@ export class FeelingsCheckInForm {
               ? await this.feelings.logCheckIn(childId, content, null, null)
               : await this.feelings.logCheckIn(childId, content, date, time);
         } catch (error: unknown) {
-          // A failure for a child no longer shown is not this form's to report.
+          // A failure for a child no longer shown is not this form's to show (the form was reset for
+          // the new child), so the page-level banner names the child it was for.
           if (this.childId() !== childId) {
+            this.lateFailures.report(childId, 'feelings.guardian.form.lateSaveError');
             return;
           }
 

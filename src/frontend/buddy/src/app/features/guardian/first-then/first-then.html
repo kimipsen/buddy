@@ -33,6 +33,8 @@
     }
   </div>
 
+  <app-late-failures [childId]="selectedChildId()" [children]="childList()" />
+
   @if (children.isLoading()) {
     <app-loading-spinner [label]="'firstThen.guardian.loading' | translate" />
   } @else if (children.error()) {

@@ -71,6 +71,8 @@ export const medicine = {
         'Vurdér noget, angiv hvornår virkningen aftog, eller skriv en note, før du gemmer.',
       saveError: 'Kunne ikke gemme dagen.',
       clearError: 'Kunne ikke rydde dagen.',
+      lateSaveError: 'Kunne ikke gemme dagen for {name}.',
+      lateClearError: 'Kunne ikke rydde dagen for {name}.',
     },
     days: {
       title: 'Dag for dag',
@@ -96,6 +98,7 @@ export const medicine = {
       hint: 'Gælder også lægebesøgsoversigter og deres delte links.',
       toggle: 'Medtag {name} i oversigten',
       saveError: 'Ændringen kunne ikke gemmes. Prøv igen.',
+      lateSaveError: 'Kunne ikke gemme medicinvalget for {name}.',
     },
   },
   manageMedicines: {

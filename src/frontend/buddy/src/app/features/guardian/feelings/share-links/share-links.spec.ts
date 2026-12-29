@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CreatedFeelingsShareLink, FeelingsService } from '../../../../core/feelings.service';
+import { LateFailures } from '../../../../shared/late-failures/late-failures';
 import { FeelingsShareLinks } from './share-links';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -41,7 +42,7 @@ describe('FeelingsShareLinks', () => {
 
     await TestBed.configureTestingModule({
       imports: [FeelingsShareLinks],
-      providers: [{ provide: FeelingsService, useValue: stub }],
+      providers: [{ provide: FeelingsService, useValue: stub }, LateFailures],
     }).compileComponents();
 
     const fixture = TestBed.createComponent(FeelingsShareLinks);
@@ -239,6 +240,123 @@ describe('FeelingsShareLinks', () => {
     await settle(fixture);
     expect(button(compiled, 'Copy')).toBeDefined();
     expect(button(compiled, 'Copied')).toBeUndefined();
+  });
+
+  describe('late failures', () => {
+    function deferred<T>() {
+      let resolve: (value: T) => void = () => undefined;
+      let reject: (reason: unknown) => void = () => undefined;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    async function setupLate() {
+      const revokes: ReturnType<typeof deferred<void>>[] = [];
+      const creates: ReturnType<typeof deferred<CreatedFeelingsShareLink>>[] = [];
+      const revokeShareLink = vi.fn<FeelingsService['revokeShareLink']>(() => {
+        const d = deferred<void>();
+        revokes.push(d);
+        return d.promise;
+      });
+      const createShareLink = vi.fn<FeelingsService['createShareLink']>(() => {
+        const d = deferred<CreatedFeelingsShareLink>();
+        creates.push(d);
+        return d.promise;
+      });
+      const ctx = await setup({ revokeShareLink, createShareLink });
+      const lateFailures = TestBed.inject(LateFailures);
+
+      async function switchTo(id: string) {
+        ctx.fixture.componentRef.setInput('childId', id);
+        await settle(ctx.fixture);
+      }
+      async function revoke() {
+        (ctx.compiled.querySelector('li button') as HTMLButtonElement).click();
+        await settle(ctx.fixture);
+      }
+
+      return { ...ctx, revokes, creates, lateFailures, switchTo, revoke };
+    }
+
+    it('reports a revoke that fails after a switch, for the click-time child', async () => {
+      const { fixture, stub, revokes, lateFailures, switchTo, revoke } = await setupLate();
+
+      await revoke();
+      await switchTo('child-2');
+      revokes[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(stub.revokeShareLink).toHaveBeenCalledWith('child-1', 'link-1');
+      expect(lateFailures.entries()).toEqual([
+        { childId: 'child-1', messageKey: 'feelings.guardian.share.lateRevokeError' },
+      ]);
+    });
+
+    it('reports a revoke that fails after A -> B -> A (an instance check, not a childId one)', async () => {
+      const { fixture, revokes, lateFailures, switchTo, revoke } = await setupLate();
+
+      await revoke();
+      await switchTo('child-2');
+      await switchTo('child-1');
+      revokes[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([
+        { childId: 'child-1', messageKey: 'feelings.guardian.share.lateRevokeError' },
+      ]);
+    });
+
+    it('reports nothing when the child stays selected, and shows the in-form revoke error', async () => {
+      const { fixture, compiled, revokes, lateFailures, revoke } = await setupLate();
+
+      await revoke();
+      revokes[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+      expect(compiled.textContent).toContain('Unable to revoke the link.');
+    });
+
+    it('reports nothing for a revoke that succeeds after a switch', async () => {
+      const { fixture, revokes, lateFailures, switchTo, revoke } = await setupLate();
+
+      await revoke();
+      await switchTo('child-2');
+      revokes[0].resolve();
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+    });
+
+    it('reports a create that fails after a switch', async () => {
+      const { fixture, compiled, creates, lateFailures, switchTo } = await setupLate();
+
+      button(compiled, 'Create link')!.click();
+      await settle(fixture);
+      await switchTo('child-2');
+      creates[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([
+        { childId: 'child-1', messageKey: 'feelings.guardian.share.lateCreateError' },
+      ]);
+      expect(compiled.textContent).not.toContain('Unable to create a link.');
+    });
+
+    it('reports nothing for a create that fails while the child stays selected', async () => {
+      const { fixture, compiled, creates, lateFailures } = await setupLate();
+
+      button(compiled, 'Create link')!.click();
+      await settle(fixture);
+      creates[0].reject(new Error('500'));
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+      expect(compiled.textContent).toContain('Unable to create a link.');
+    });
   });
 
   describe('the create action per child', () => {

@@ -6,6 +6,7 @@ import { SleepDiaryService, SleepEntry, SleepInterval } from '../../../../core/s
 import { ChildResult } from '../../../../shared/child-result';
 import { createChildAction } from '../../../../shared/action-state/child-action';
 import { DateSelect } from '../../../../shared/date-select/date-select';
+import { LateFailures } from '../../../../shared/late-failures/late-failures';
 import { RepeatableRow } from '../../../../shared/repeatable-row/repeatable-row';
 import { TimeRange } from '../../../../shared/time-range/time-range';
 import { TimeSelect } from '../../../../shared/time-select/time-select';
@@ -72,6 +73,7 @@ const INTERVAL_GROUPS: {
 })
 export class SleepEntryForm {
   private readonly sleepDiary = inject(SleepDiaryService);
+  private readonly lateFailures = inject(LateFailures);
 
   readonly childId = input.required<string>();
   readonly date = input.required<string>();
@@ -190,7 +192,7 @@ export class SleepEntryForm {
     const date = this.date();
     const request = draftToRequest(this.draft(), this.total());
 
-    await this.action.run(
+    const ok = await this.action.run(
       'save',
       async () => {
         const entry = await this.sleepDiary.logEntry(childId, date, request);
@@ -199,13 +201,19 @@ export class SleepEntryForm {
       },
       'sleepDiary.form.saveError',
     );
+
+    // The failure is kept for the child it was for (createChildAction); the banner tells the
+    // guardian, who is looking at another child.
+    if (!ok && this.childId() !== childId) {
+      this.lateFailures.report(childId, 'sleepDiary.form.lateSaveError');
+    }
   }
 
   protected async clear(): Promise<void> {
     const childId = this.childId();
     const date = this.date();
 
-    await this.action.run(
+    const ok = await this.action.run(
       'clear',
       async () => {
         await this.sleepDiary.clearEntry(childId, date);
@@ -213,6 +221,10 @@ export class SleepEntryForm {
       },
       'sleepDiary.form.clearError',
     );
+
+    if (!ok && this.childId() !== childId) {
+      this.lateFailures.report(childId, 'sleepDiary.form.lateClearError');
+    }
   }
 
   private patch(change: Partial<SleepEntryDraft>): void {

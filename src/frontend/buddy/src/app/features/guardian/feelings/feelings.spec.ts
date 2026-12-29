@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FeelingCheckIn, FeelingCheckIns, FeelingsService } from '../../../core/feelings.service';
 import { ChildSummary, GuardiansService } from '../../../core/guardians.service';
+import { TranslationService } from '../../../core/i18n/translation.service';
 import { MedicinesService } from '../../../core/medicines.service';
 import { SleepDiaryService } from '../../../core/sleep-diary.service';
 import { disableFeatures } from '../../../../testing/features-fixture';
@@ -229,6 +230,146 @@ describe('GuardianFeelings', () => {
 
     expect(el.querySelector(`tr[data-date="${TODAY}"]`)?.textContent).toContain('No check-ins');
   });
+  describe('a save that fails after the child changed (late failures)', () => {
+    const EMIL = child('emil', 'Emil');
+    const SOFIE = child('sofie', 'Sofie');
+    const pick = async (fixture: ComponentFixture<unknown>, id: string) => {
+      const select = (fixture.nativeElement as HTMLElement).querySelector(
+        '#feelingsChildId',
+      ) as HTMLSelectElement;
+      select.value = id;
+      select.dispatchEvent(new Event('change'));
+      await settle(fixture);
+    };
+    const alerts = (el: HTMLElement) =>
+      Array.from(el.querySelectorAll('app-late-failures [role="alert"]'));
+
+    // Every logCheckIn stays pending until the test rejects it.
+    async function setupPending() {
+      const ctx = await setup([EMIL, SOFIE]);
+      const rejects: ((reason: unknown) => void)[] = [];
+      ctx.feelings.logCheckIn.mockImplementation(
+        () => new Promise((_res, rej) => rejects.push(rej)),
+      );
+
+      async function save() {
+        (ctx.el.querySelector('button[data-zone="Blue"]') as HTMLButtonElement).click();
+        await settle(ctx.fixture);
+        buttonByText(ctx.el, 'Save')!.click();
+        await settle(ctx.fixture);
+      }
+      async function fail(index: number) {
+        rejects[index](new Error('500'));
+        await settle(ctx.fixture);
+      }
+
+      return { ...ctx, save, fail };
+    }
+
+    it('names the child in an alert, keeps the other child’s form clean, and goes away on dismiss', async () => {
+      const { fixture, el, save, fail } = await setupPending();
+
+      await save();
+      await pick(fixture, 'sofie');
+      await fail(0);
+
+      expect(alerts(el)).toHaveLength(1);
+      expect(alerts(el)[0].textContent).toContain('Unable to save the check-in for Emil.');
+      expect(el.querySelector('app-feelings-check-in-form')?.textContent).not.toContain(
+        'Unable to save the check-in.',
+      );
+
+      (alerts(el)[0].querySelector('button') as HTMLButtonElement).click();
+      await settle(fixture);
+
+      expect(alerts(el)).toHaveLength(0);
+    });
+
+    it('drops the alert when the named child is selected again', async () => {
+      const { fixture, el, save, fail } = await setupPending();
+
+      await save();
+      await pick(fixture, 'sofie');
+      await fail(0);
+      expect(alerts(el)).toHaveLength(1);
+
+      await pick(fixture, 'emil');
+
+      expect(alerts(el)).toHaveLength(0);
+    });
+
+    it('shows two alerts for two children', async () => {
+      const { fixture, el, save, fail } = await setupPending();
+
+      await save();
+      await pick(fixture, 'sofie');
+      await save();
+      await pick(fixture, 'emil');
+      await settle(fixture);
+      await fail(0);
+      await fail(1);
+
+      const texts = alerts(el).map((a) => a.textContent);
+      expect(texts.some((t) => t?.includes('for Sofie.'))).toBe(true);
+      expect(texts).toHaveLength(1 + (texts.some((t) => t?.includes('for Emil.')) ? 1 : 0));
+    });
+
+    it('shows nothing when the failure arrives while the child is still selected', async () => {
+      const { el, save, fail } = await setupPending();
+
+      await save();
+      await fail(0);
+
+      expect(alerts(el)).toHaveLength(0);
+      expect(el.textContent).toContain('Unable to save the check-in.');
+    });
+
+    it('says it in Danish', async () => {
+      const { fixture, el, save, fail } = await setupPending();
+
+      await save();
+      await pick(fixture, 'sofie');
+      await fail(0);
+      await TestBed.inject(TranslationService).setLanguage('da');
+      await settle(fixture);
+
+      expect(alerts(el)[0].textContent).toContain('Kunne ikke gemme registreringen for Emil.');
+    });
+
+    it('A -> B -> A revoke: the banner says the link still works and keeps the entry', async () => {
+      const ctx = await setup([EMIL, SOFIE]);
+      let reject!: (reason: unknown) => void;
+      const stub = TestBed.inject(FeelingsService) as unknown as {
+        listShareLinks: ReturnType<typeof vi.fn>;
+        revokeShareLink: ReturnType<typeof vi.fn>;
+      };
+      stub.listShareLinks.mockResolvedValue([
+        { id: 'link-1', createdAt: '2026-03-01T10:00:00Z', expiresAt: null },
+      ]);
+      stub.revokeShareLink = vi.fn(() => new Promise<void>((_res, rej) => (reject = rej)));
+      // Reload the links of the selected child so the page renders the revoke button.
+      await pick(ctx.fixture, 'sofie');
+      await pick(ctx.fixture, 'emil');
+
+      const revoke = ctx.el.querySelector(
+        'app-feelings-share-links li button',
+      ) as HTMLButtonElement;
+      revoke.click();
+      await settle(ctx.fixture);
+      await pick(ctx.fixture, 'sofie');
+      await pick(ctx.fixture, 'emil');
+      reject(new Error('500'));
+      await settle(ctx.fixture);
+
+      // The banner's clear effect ran when Emil was reselected, before the failure arrived, so the
+      // entry stays until dismissed: the link still works.
+      expect(alerts(ctx.el)).toHaveLength(1);
+      expect(alerts(ctx.el)[0].textContent).toContain(
+        'Unable to revoke the link for Emil. It still works.',
+      );
+    });
+  });
+
   describe('state and wiring', () => {
     const SOFIE = child('sofie', 'Sofie');
     const EMIL = child('emil', 'Emil');

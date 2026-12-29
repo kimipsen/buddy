@@ -5,6 +5,7 @@ import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { SleepDiaryService } from '../../../../core/sleep-diary.service';
 import { ChildResult } from '../../../../shared/child-result';
 import { createChildAction } from '../../../../shared/action-state/child-action';
+import { LateFailures } from '../../../../shared/late-failures/late-failures';
 
 // The diary-wide "sleep hygiene measures" box -- kept apart from the nightly form so it reads as a
 // setting, not a log row (visual-specification.md, worked example).
@@ -15,6 +16,7 @@ import { createChildAction } from '../../../../shared/action-state/child-action'
 })
 export class HygieneNotes {
   private readonly sleepDiary = inject(SleepDiaryService);
+  private readonly lateFailures = inject(LateFailures);
 
   readonly childId = input.required<string>();
   readonly notes = input<string>('');
@@ -36,7 +38,7 @@ export class HygieneNotes {
     const childId = this.childId();
     const notes = this.text().trim();
 
-    await this.saving.run(
+    const ok = await this.saving.run(
       true,
       async () => {
         await this.sleepDiary.updateHygieneNotes(childId, notes);
@@ -45,5 +47,9 @@ export class HygieneNotes {
       },
       'sleepDiary.hygiene.saveError',
     );
+
+    if (!ok && this.childId() !== childId) {
+      this.lateFailures.report(childId, 'sleepDiary.hygiene.lateSaveError');
+    }
   }
 }

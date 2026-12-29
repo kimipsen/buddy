@@ -148,6 +148,7 @@ export const feelings = {
       cancel: 'Annuller',
       saved: 'Gemt.',
       saveError: 'Kunne ikke gemme registreringen.',
+      lateSaveError: 'Kunne ikke gemme registreringen for {name}.',
     },
     settings: {
       title: 'Indstillinger',
@@ -177,6 +178,7 @@ export const feelings = {
       },
       create: 'Opret link',
       createError: 'Kunne ikke oprette et link.',
+      lateCreateError: 'Kunne ikke oprette et link for {name}.',
       newLinkLabel: 'Nyt delingslink',
       newLinkHelp: 'Kopiér det nu – det vises kun én gang.',
       copy: 'Kopiér',
@@ -188,6 +190,7 @@ export const feelings = {
       noExpiry: 'udløber ikke',
       revoke: 'Tilbagekald',
       revokeError: 'Kunne ikke tilbagekalde linket.',
+      lateRevokeError: 'Kunne ikke tilbagekalde linket for {name}. Det virker stadig.',
       loadError: 'Kunne ikke indlæse delingslinks.',
     },
   },

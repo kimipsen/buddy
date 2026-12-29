@@ -40,6 +40,8 @@
     </div>
   </div>
 
+  <app-late-failures [childId]="selectedChildId()" [children]="childList()" />
+
   @if (children.isLoading()) {
     <p class="text-sm text-slate-500 dark:text-slate-400">
       {{ 'medicine.effects.loading' | translate }}

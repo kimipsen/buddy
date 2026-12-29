@@ -20,6 +20,9 @@ export const common = {
     taskDone: 'Gjort',
     taskOpen: 'Ikke gjort',
   },
+  lateFailure: {
+    dismiss: 'Luk',
+  },
   ical: {
     subscribeLink: 'Åbn i kalenderapp',
     googleLink: 'Tilføj til Google Kalender',

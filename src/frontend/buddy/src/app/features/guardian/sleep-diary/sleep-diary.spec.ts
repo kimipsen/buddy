@@ -10,6 +10,7 @@ import {
   SleepDiaryService,
   SleepEntry,
 } from '../../../core/sleep-diary.service';
+import { TranslationService } from '../../../core/i18n/translation.service';
 import { GuardianSleepDiary } from './sleep-diary';
 
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
@@ -650,6 +651,125 @@ describe('GuardianSleepDiary', () => {
 
       expect(nightDuty.listNights).not.toHaveBeenCalled();
       expect(headers(compiled)).not.toContain('On duty');
+    });
+  });
+
+  describe('a save that fails after the child changed (late failures)', () => {
+    const alerts = (compiled: HTMLElement) =>
+      Array.from(compiled.querySelectorAll('app-late-failures [role="alert"]'));
+
+    async function pick(fixture: ComponentFixture<unknown>, compiled: HTMLElement, index: number) {
+      const select = compiled.querySelector<HTMLSelectElement>('#sleepDiaryChildId')!;
+      select.value = select.options[index].value;
+      select.dispatchEvent(new Event('change'));
+      await settle(fixture);
+    }
+
+    // Every logEntry stays pending until the test rejects it.
+    async function setupPending() {
+      const rejects: ((reason: unknown) => void)[] = [];
+      const ctx = await setup({
+        sleepDiary: {
+          logEntry: vi.fn(() => new Promise<SleepEntry>((_res, rej) => rejects.push(rej))),
+        },
+      });
+
+      async function save() {
+        type(bedTimeInput(ctx.compiled), '20:00');
+        await settle(ctx.fixture);
+        button(ctx.compiled, 'Save night')!.click();
+        await settle(ctx.fixture);
+      }
+      async function fail(index: number) {
+        rejects[index](new Error('500'));
+        await settle(ctx.fixture);
+      }
+
+      return { ...ctx, save, fail };
+    }
+
+    it('names the child in an alert, keeps the other child’s form clean, and goes away on dismiss', async () => {
+      const { fixture, compiled, save, fail } = await setupPending();
+
+      await save();
+      await pick(fixture, compiled, 1);
+      await fail(0);
+
+      expect(alerts(compiled)).toHaveLength(1);
+      expect(alerts(compiled)[0].textContent).toContain('Unable to save the night for Alex.');
+      expect(compiled.querySelector('app-sleep-entry-form')?.textContent).not.toContain(
+        'Unable to save this night.',
+      );
+
+      (alerts(compiled)[0].querySelector('button') as HTMLButtonElement).click();
+      await settle(fixture);
+
+      expect(alerts(compiled)).toHaveLength(0);
+    });
+
+    it('drops the alert when the named child is selected again', async () => {
+      const { fixture, compiled, save, fail } = await setupPending();
+
+      await save();
+      await pick(fixture, compiled, 1);
+      await fail(0);
+      expect(alerts(compiled)).toHaveLength(1);
+
+      await pick(fixture, compiled, 0);
+
+      expect(alerts(compiled)).toHaveLength(0);
+    });
+
+    it('shows two alerts for two children', async () => {
+      const rejects: ((reason: unknown) => void)[] = [];
+      const ctx = await setup({
+        children: [child('c1', 'Alex'), child('c2', 'Sam'), child('c3', 'Robin')],
+        sleepDiary: {
+          logEntry: vi.fn(() => new Promise<SleepEntry>((_res, rej) => rejects.push(rej))),
+        },
+      });
+      const { fixture, compiled } = ctx;
+      const save = async () => {
+        type(bedTimeInput(compiled), '20:00');
+        await settle(fixture);
+        button(compiled, 'Save night')!.click();
+        await settle(fixture);
+      };
+
+      await save();
+      await pick(fixture, compiled, 1);
+      await save();
+      await pick(fixture, compiled, 2);
+      rejects[0](new Error('500'));
+      rejects[1](new Error('500'));
+      await settle(fixture);
+
+      const texts = alerts(compiled).map((a) => a.textContent);
+      expect(texts).toHaveLength(2);
+      expect(texts.some((t) => t?.includes('for Alex.'))).toBe(true);
+      expect(texts.some((t) => t?.includes('for Sam.'))).toBe(true);
+    });
+
+    it('shows nothing when the failure arrives while the child is still selected', async () => {
+      const { compiled, save, fail } = await setupPending();
+
+      await save();
+      await fail(0);
+
+      expect(alerts(compiled)).toHaveLength(0);
+      expect(compiled.textContent).toContain('Unable to save this night.');
+    });
+
+    it('says it in Danish', async () => {
+      const { fixture, compiled, save, fail } = await setupPending();
+
+      await save();
+      await pick(fixture, compiled, 1);
+      await fail(0);
+      await TestBed.inject(TranslationService).setLanguage('da');
+      await settle(fixture);
+
+      expect(alerts(compiled)[0].textContent).toContain('Kunne ikke gemme natten for Alex.');
     });
   });
 });

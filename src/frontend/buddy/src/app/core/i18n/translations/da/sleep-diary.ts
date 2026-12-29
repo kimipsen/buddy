@@ -42,6 +42,8 @@ export const sleepDiary = {
     clear: 'Ryd denne nat',
     saveError: 'Kunne ikke gemme natten.',
     clearError: 'Kunne ikke rydde natten.',
+    lateSaveError: 'Kunne ikke gemme natten for {name}.',
+    lateClearError: 'Kunne ikke rydde natten for {name}.',
   },
   history: {
     title: 'Nætter',
@@ -65,6 +67,7 @@ export const sleepDiary = {
     save: 'Gem noter',
     saved: 'Gemt.',
     saveError: 'Kunne ikke gemme noterne.',
+    lateSaveError: 'Kunne ikke gemme noterne for {name}.',
   },
   share: {
     title: 'Del med en læge',
@@ -78,6 +81,7 @@ export const sleepDiary = {
     },
     create: 'Opret link',
     createError: 'Kunne ikke oprette et link.',
+    lateCreateError: 'Kunne ikke oprette et link for {name}.',
     newLinkLabel: 'Nyt delingslink',
     newLinkHelp: 'Kopiér det nu – det vises kun én gang.',
     copy: 'Kopiér',
@@ -89,6 +93,7 @@ export const sleepDiary = {
     noExpiry: 'udløber ikke',
     revoke: 'Tilbagekald',
     revokeError: 'Kunne ikke tilbagekalde linket.',
+    lateRevokeError: 'Kunne ikke tilbagekalde linket for {name}. Det virker stadig.',
     loadError: 'Kunne ikke indlæse delingslinks.',
   },
   shared: {

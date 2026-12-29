@@ -17,6 +17,8 @@ import { SleepEntryForm } from './sleep-entry-form/sleep-entry-form';
 import { NightDutyCell, SleepNightDuty } from './sleep-night-duty';
 import { SleepHistory } from './sleep-history/sleep-history';
 import { ChildResult } from '../../../shared/child-result';
+import { LateFailures } from '../../../shared/late-failures/late-failures';
+import { LateFailuresBanner } from '../../../shared/late-failures/late-failures-banner';
 import { Page } from '../../../shared/page/page';
 
 // The paper form a sleep clinic hands out covers 14 nights; the history pages by the same window.
@@ -37,6 +39,7 @@ const EMPTY_DIARY: SleepDiaryEntries = { sleepHygieneNotes: '', entries: [] };
   imports: [
     FormsModule,
     HygieneNotes,
+    LateFailuresBanner,
     RouterLink,
     SleepEntryForm,
     SleepHistory,
@@ -44,6 +47,7 @@ const EMPTY_DIARY: SleepDiaryEntries = { sleepHygieneNotes: '', entries: [] };
     TranslatePipe,
     Page,
   ],
+  providers: [LateFailures],
   templateUrl: './sleep-diary.html',
 })
 export class GuardianSleepDiary {

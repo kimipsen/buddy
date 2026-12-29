@@ -7,6 +7,8 @@ import { ChildSummary, GuardiansService } from '../../../../core/guardians.servi
 import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { MedicineEffectNote, MedicinesService } from '../../../../core/medicines.service';
 import { ChildResult } from '../../../../shared/child-result';
+import { LateFailures } from '../../../../shared/late-failures/late-failures';
+import { LateFailuresBanner } from '../../../../shared/late-failures/late-failures-banner';
 import { Page } from '../../../../shared/page/page';
 import { EffectDays } from './effect-days/effect-days';
 import { EffectInclusion } from './effect-inclusion/effect-inclusion';
@@ -40,9 +42,11 @@ function sameRequest(a: NotesRequest | undefined, b: NotesRequest | undefined): 
     EffectInclusion,
     EffectNoteForm,
     EffectPeriods,
+    LateFailuresBanner,
     Page,
     TranslatePipe,
   ],
+  providers: [LateFailures],
   templateUrl: './effects.html',
 })
 export class GuardianMedicineEffects {
