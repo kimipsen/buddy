@@ -1,7 +1,7 @@
 @for (row of rows(); track row.failure.childId + row.failure.messageKey) {
   <div
     role="alert"
-    class="mb-3 flex items-start justify-between gap-3 rounded-lg border border-red-300 bg-red-50 p-3 dark:border-red-800 dark:bg-red-950"
+    class="print:hidden mb-3 flex items-start justify-between gap-3 rounded-lg border border-red-300 bg-red-50 p-3 dark:border-red-800 dark:bg-red-950"
   >
     <p class="text-sm text-red-600 dark:text-red-400">
       {{ row.failure.messageKey | translate: { name: row.name } }}

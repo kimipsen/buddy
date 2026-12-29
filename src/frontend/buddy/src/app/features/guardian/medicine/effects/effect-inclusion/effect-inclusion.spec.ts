@@ -209,6 +209,18 @@ describe('EffectInclusion', () => {
       expect(alert(element)).toBeNull();
     });
 
+    it('drops the reported failure when the guardian tries again', async () => {
+      const { fixture, switches, pending, lateFailures } = await setupPending();
+      pending[0].resolve();
+      await settle(fixture);
+      lateFailures.report('child-1', 'medicine.effects.inclusion.lateSaveError');
+
+      (switches()[0] as HTMLButtonElement).click();
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([]);
+    });
+
     it('reports nothing and shows the error when the same child is still on screen', async () => {
       const { fixture, element, pending, lateFailures } = await setupPending();
 

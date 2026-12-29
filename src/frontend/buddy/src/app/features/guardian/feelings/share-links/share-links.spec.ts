@@ -309,6 +309,25 @@ describe('FeelingsShareLinks', () => {
       ]);
     });
 
+    it('drops the reported revoke failure when the guardian tries again', async () => {
+      const { fixture, revokes, lateFailures, switchTo, revoke } = await setupLate();
+      await revoke();
+      await switchTo('child-2');
+      await switchTo('child-1');
+      revokes[0].reject(new Error('500'));
+      await settle(fixture);
+      lateFailures.report('child-2', 'feelings.guardian.share.lateRevokeError');
+      expect(lateFailures.entries()).toHaveLength(2);
+
+      await revoke();
+      revokes[1].resolve();
+      await settle(fixture);
+
+      expect(lateFailures.entries()).toEqual([
+        { childId: 'child-2', messageKey: 'feelings.guardian.share.lateRevokeError' },
+      ]);
+    });
+
     it('reports nothing when the child stays selected, and shows the in-form revoke error', async () => {
       const { fixture, compiled, revokes, lateFailures, revoke } = await setupLate();
 

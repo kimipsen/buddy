@@ -62,6 +62,14 @@ describe('LateFailuresBanner', () => {
     expect(alerts()[0].querySelector('p')?.textContent?.trim()).toBe('was created.');
   });
 
+  it('is left out of a printed page, which may be about another child', async () => {
+    const { fixture, store, alerts } = await setup();
+    store.report('a', KEY);
+    fixture.detectChanges();
+
+    expect(alerts()[0].classList).toContain('print:hidden');
+  });
+
   it('has a native dismiss button with a translated label', async () => {
     const { fixture, store, alerts } = await setup();
     store.report('a', KEY);

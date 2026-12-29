@@ -38,6 +38,7 @@ export class EffectInclusion {
     const childId = this.childId();
     this.savingId.set(medicineId);
     this.error.set(null);
+    this.lateFailures.dismiss({ childId, messageKey: 'medicine.effects.inclusion.lateSaveError' });
 
     try {
       await this.medicines.setEffectInclusion(childId, medicineId, included);

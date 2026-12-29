@@ -101,6 +101,8 @@ export class SleepShareLinks {
     // when it settles.
     const childId = this.childId();
     const action = this.revoking();
+    // Trying again: the banner must not go on saying that the link still works.
+    this.lateFailures.dismiss({ childId, messageKey: 'sleepDiary.share.lateRevokeError' });
 
     const ok = await action.run(
       shareLinkId,
