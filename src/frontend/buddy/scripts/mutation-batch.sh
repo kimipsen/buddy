@@ -37,12 +37,12 @@
 #                     they were last covered (CI's nightly mode). Without it a
 #                     covered file stays covered until --reset.
 #   --baseline FILE   A report whose results match reports/mutation-fingerprints.json
-#                     (CI passes the committed report, saved before its cache
-#                     restore replaces it). A file whose recorded fingerprint
+#                     (CI passes the committed report, saved before its
+#                     progress restore replaces it). A file whose recorded fingerprint
 #                     there is its current one, but whose progress line has
 #                     another or none, takes its results from FILE and counts as
 #                     covered, so a fix committed with /mutation-fix isn't
-#                     shadowed by older cached results.
+#                     shadowed by older saved results.
 #   --record FILE...  Records the files as covered at their current fingerprint,
 #                     after re-running Stryker on them yourself (e.g. with
 #                     --force once their specs are fixed).
@@ -465,7 +465,7 @@ if [[ "$MODE" == "dry-run" ]]; then
   exit 0
 fi
 
-# Keeps the report small enough to commit and cache, however the run ends.
+# Keeps the report small enough to commit and upload, however the run ends.
 trap 'node scripts/mutation-slim-report.mjs "$INCREMENTAL_FILE"' EXIT
 
 deadline=""

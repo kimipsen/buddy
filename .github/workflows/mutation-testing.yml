@@ -102,6 +102,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     permissions:
+      actions: read # download the previous run's progress artifact
       contents: read
       issues: write
     defaults:
@@ -120,24 +121,23 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # The cache restore below replaces the committed report. Keep a copy: a file whose committed
+      # The progress restore below replaces the committed report. Keep a copy: a file whose committed
       # results are at its current fingerprint (e.g. survivors just fixed with /mutation-fix) takes
-      # them from here rather than from an older cached run (--baseline below).
+      # them from here rather than from an older run's progress (--baseline below).
       - name: Keep committed mutation report
         run: cp reports/stryker-incremental.json "$RUNNER_TEMP/stryker-committed.json"
 
       # Restore where the last run got to: the cumulative results and the list of files covered
-      # (with a fingerprint of each file and its specs). With no cache (first run, or evicted after
-      # 7 days unused) the committed reports/stryker-incremental.json is the starting point and
-      # every file is run again.
+      # (with a fingerprint of each file and its specs). Kept as an artifact, not in the Actions
+      # cache: the image builds fill that to its 10 GB limit, which evicted the progress between
+      # nights. With no artifact (first run, or expired) the committed
+      # reports/stryker-incremental.json is the starting point and every file is run again.
       - name: Restore mutation progress
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            src/frontend/buddy/reports/stryker-incremental.json
-            src/frontend/buddy/.mutation-batch-progress
-          key: stryker-batches-${{ github.run_id }}
-          restore-keys: stryker-batches-
+        id: restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: ./scripts/mutation-restore-progress.sh
 
       # A full run doesn't fit in one job, so work through the files in batches until the time
       # budget is used up; the next run carries on from there. Each batch only runs the specs that
@@ -150,19 +150,25 @@ jobs:
         run: ./scripts/mutation-batch.sh --rerun-changed --baseline "$RUNNER_TEMP/stryker-committed.json" --max-minutes 230 --batch-size 10 --concurrency "$(nproc)"
 
       # The batch script slims the report on exit; this repeats it in case anything wrote the
-      # report after that, so the cache and the findings issue never carry an unslimmed one.
+      # report after that, so the saved progress and the findings issue never carry an unslimmed one.
       - name: Slim mutation report
         if: always()
         run: node scripts/mutation-slim-report.mjs
 
+      # Not when the restore failed: that would save the committed report as the newest progress.
+      # The artifact's paths are relative to src/frontend/buddy, as the restore script expects.
       - name: Save mutation progress
-        if: always()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.restore.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: stryker-progress
           path: |
             src/frontend/buddy/reports/stryker-incremental.json
             src/frontend/buddy/.mutation-batch-progress
-          key: stryker-batches-${{ github.run_id }}
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
       - name: Write summary
         if: ${{ !cancelled() }}
@@ -184,7 +190,7 @@ jobs:
       # pass over all files is done, the issue lists the findings in the files covered so far.
       # Files whose source or specs changed since their recorded results, and which this run didn't
       # reach, are only named in the issue: their old line numbers and findings no longer apply.
-      # Files without any results (the progress cache was lost and this run didn't reach them) are
+      # Files without any results (the saved progress was lost and this run didn't reach them) are
       # passed on too: an issue that lists one is left alone, never closed as if it had no findings.
       - name: Build findings list
         run: |
