@@ -253,6 +253,35 @@ export function describeSearchPicker(create: CreatePicker): void {
       expect(input(harness).value).toBe(expected);
     });
 
+    // The browser leaves the caret where the edit happened. Taking the icon off the front of the text
+    // must move it along, or the next key press would edit the end of the name.
+    it('keeps the caret where the name was edited', async () => {
+      const harness = await closedWithFocus(create, library, 'pancakes');
+      const field = input(harness);
+      field.setSelectionRange(6, 6);
+      field.dispatchEvent(new Event('beforeinput'));
+
+      // Backspace after "🥞 Pan".
+      field.value = '🥞 Pacakes';
+      field.setSelectionRange(5, 5);
+      fire(harness, new Event('input'));
+
+      expect(field.value).toBe('Pacakes');
+      expect([field.selectionStart, field.selectionEnd]).toEqual([2, 2]);
+    });
+
+    it('puts the caret at the start when the edit was inside the removed icon', async () => {
+      const harness = await closedWithFocus(create, [apple, chef], 'chef');
+      const field = input(harness);
+
+      field.value = `${chef.icon}xChef salad`;
+      field.setSelectionRange(2, 2);
+      fire(harness, new Event('input'));
+
+      expect(field.value).toBe('xChef salad');
+      expect([field.selectionStart, field.selectionEnd]).toEqual([0, 0]);
+    });
+
     it('treats the first plain edit after a cancelled beforeinput as typed after the label', async () => {
       const harness = await closedWithFocus(create, library, 'pancakes');
       // beforeinput with everything selected, but the edit is cancelled: no input event follows.

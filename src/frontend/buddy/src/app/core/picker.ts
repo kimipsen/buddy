@@ -102,6 +102,13 @@ export abstract class SearchPicker<T> {
     );
   }
 
+  // Taking text off the front of the field rewrites it, which puts the caret at the end. Keep it where
+  // the edit happened, so the next key press goes on from there.
+  private moveCaretOnceRendered(field: HTMLInputElement, removed: number): void {
+    const caret = Math.max(0, (field.selectionStart ?? field.value.length) - removed);
+    afterNextRender(() => field.setSelectionRange(caret, caret), { injector: this.injector });
+  }
+
   // Called before the browser edits the field: records whether the selection covers the whole name
   // part of the label (everything after the icon prefix up to the end), so onQueryInput() can tell
   // "replaced the label" from "typed after it".
@@ -134,9 +141,13 @@ export abstract class SearchPicker<T> {
   }
 
   protected onQueryInput(event: Event): void {
-    const value = (event.target as HTMLInputElement).value;
+    const field = event.target as HTMLInputElement;
+    const value = field.value;
     const replacesAll = this.replacesAll;
     const query = this.open() ? value : closedQuery(value, this.selection(), replacesAll);
+    if (query !== value) {
+      this.moveCaretOnceRendered(field, value.length - query.length);
+    }
     if (!this.open()) {
       this.openDropdown();
     }
