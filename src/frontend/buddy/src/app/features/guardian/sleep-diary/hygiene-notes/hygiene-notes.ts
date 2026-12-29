@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { SleepDiaryService } from '../../../../core/sleep-diary.service';
 import { ChildResult } from '../../../../shared/child-result';
-import { createAction } from '../../../../shared/action-state/action-state';
+import { createChildAction } from '../../../../shared/action-state/child-action';
 
 // The diary-wide "sleep hygiene measures" box -- kept apart from the nightly form so it reads as a
 // setting, not a log row (visual-specification.md, worked example).
@@ -25,7 +25,7 @@ export class HygieneNotes {
 
   protected readonly text = linkedSignal(() => this.notes());
   protected readonly changed = computed(() => this.text().trim() !== this.notes());
-  protected readonly saving = createAction();
+  protected readonly saving = createChildAction(this.childId);
   private readonly savedFor = signal<string | null>(null);
   protected readonly justSaved = computed(
     () => this.savedFor() === this.childId() && !this.changed(),
