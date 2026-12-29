@@ -1,0 +1,218 @@
+// The slim results store of the nightly backend mutation run, `backend-mutation-results.json`:
+//   { "<path>": { fingerprint, testedAt, counts, survivors: [...] } }
+// keyed by the path relative to src/backend/buddy. `counts` has killed, timeout, survived,
+// noCoverage, compileError, ignored. `survivors[]` holds line, mutator, original, replacement,
+// status and `by`; no file source, so the artifact stays small.
+//
+// Input is a Stryker.NET JSON report (reporter `Json`). Stryker lists every source file of the
+// project, also those outside the run's `mutate` scope: those have no mutants, or only mutants with
+// statusReason "Removed by mutate filter". They are dropped, as survivors.mjs does.
+import { readFileSync } from 'node:fs';
+import { writeFileAtomic } from './progress.mjs';
+
+export const COUNT_KEYS = ['killed', 'timeout', 'survived', 'noCoverage', 'compileError', 'ignored'];
+
+const STATUS_TO_COUNT = {
+  Killed: 'killed',
+  Timeout: 'timeout',
+  Survived: 'survived',
+  NoCoverage: 'noCoverage',
+  CompileError: 'compileError',
+  Ignored: 'ignored',
+};
+const SURVIVOR_STATUSES = new Set(['Survived', 'NoCoverage']);
+const REMOVED_BY_FILTER = 'Removed by mutate filter';
+
+export const emptyCounts = () => Object.fromEntries(COUNT_KEYS.map((k) => [k, 0]));
+
+const norm = (p) => String(p).replaceAll('\\', '/').replace(/^\.\//, '');
+
+/** Report keys are absolute paths; show them relative to the report's projectRoot. */
+function relativeTo(report) {
+  const root = report.projectRoot ? norm(report.projectRoot).replace(/\/?$/, '/') : '';
+  return (key) => (root && norm(key).startsWith(root) ? norm(key).slice(root.length) : norm(key));
+}
+
+/** The text a mutant replaced, cut from the file source by its location (1-based line and column). */
+export function originalSnippet(source, location) {
+  const lines = String(source ?? '').split('\n');
+  const { start, end } = location;
+  if (!start || !end) return '';
+  if (start.line === end.line) return (lines[start.line - 1] ?? '').slice(start.column - 1, end.column - 1);
+  const parts = [(lines[start.line - 1] ?? '').slice(start.column - 1)];
+  for (let l = start.line + 1; l < end.line; l++) parts.push(lines[l - 1] ?? '');
+  parts.push((lines[end.line - 1] ?? '').slice(0, end.column - 1));
+  return parts.join('\n');
+}
+
+/** One mutant of a report file, in the shape of the store. */
+const storedMutant = (file, m) => ({
+  line: m.location?.start?.line ?? 0,
+  mutator: m.mutatorName ?? '',
+  original: originalSnippet(file.source, m.location ?? {}),
+  replacement: m.replacement ?? '',
+  status: m.status,
+  by: null,
+});
+
+/** Counts and survivors of one report file entry. */
+function reduceFile(file) {
+  const counts = emptyCounts();
+  const survivors = [];
+  for (const m of file.mutants ?? []) {
+    if (m.statusReason === REMOVED_BY_FILTER) continue;
+    const key = STATUS_TO_COUNT[m.status];
+    if (!key) continue; // Pending and unknown statuses prove nothing
+    counts[key]++;
+    if (SURVIVOR_STATUSES.has(m.status)) survivors.push(storedMutant(file, m));
+  }
+  survivors.sort((a, b) => a.line - b.line || a.mutator.localeCompare(b.mutator));
+  return { counts, survivors };
+}
+
+const inScope = (file) => (file.mutants ?? []).some((m) => m.statusReason !== REMOVED_BY_FILTER);
+
+/**
+ * Reduces a report to one entry per file of the batch.
+ *  report:   parsed Stryker JSON
+ *  batch:    [{ path, fingerprint }]  every file the batch was meant to test
+ *  testedAt: ISO timestamp to store
+ * Every batch file gets an entry, with zero counts when the report has no mutants for it (zero
+ * mutants, absent from the report, outside the scope), so it can be recorded as covered. Report
+ * files that are not in the batch are dropped.
+ */
+export function reduceReport(report, batch, testedAt) {
+  const find = fileFinder(report);
+  const entries = {};
+  for (const { path, fingerprint } of batch) {
+    const file = find(path);
+    const { counts, survivors } = file ? reduceFile(file) : { counts: emptyCounts(), survivors: [] };
+    entries[path] = { fingerprint, testedAt, counts, survivors };
+  }
+  return entries;
+}
+
+/**
+ * Reduces the report of a survivor re-check: as reduceReport, plus `killed`, the mutants the run
+ * killed or timed out on, which mergeRecheck needs to credit a kill to the right survivor.
+ */
+export function reduceRecheck(report, batch, testedAt) {
+  const find = fileFinder(report);
+  const entries = reduceReport(report, batch, testedAt);
+  for (const [path, entry] of Object.entries(entries)) {
+    const file = find(path);
+    entry.killed = (file?.mutants ?? []).filter((m) => m.status === 'Killed' || m.status === 'Timeout').map((m) => storedMutant(file, m));
+  }
+  return entries;
+}
+
+/** Returns `find(path)`: the report's entry of a source file that was in the run's scope. */
+function fileFinder(report) {
+  report ??= {};
+  const rel = relativeTo(report);
+  const byPath = new Map();
+  for (const [key, file] of Object.entries(report.files ?? {})) {
+    if (inScope(file)) byPath.set(rel(key), file);
+  }
+  return (path) => byPath.get(norm(path)) ?? findBySuffix(byPath, norm(path));
+}
+
+function findBySuffix(byPath, path) {
+  for (const [key, file] of byPath) if (key.endsWith(`/${path}`) || path.endsWith(`/${key}`)) return file;
+  return undefined;
+}
+
+const sameMutant = (a, b) =>
+  a.line === b.line && a.mutator === b.mutator && a.original === b.original && a.replacement === b.replacement;
+
+/** The survivors a re-check entry says nothing about: neither killed nor surviving there. */
+export function unsettledSurvivors(entry, again) {
+  const reported = [...again.survivors, ...again.killed];
+  return openSurvivors(entry).filter((s) => {
+    const at = reported.findIndex((r) => sameMutant(r, s));
+    if (at !== -1) reported.splice(at, 1);
+    return at === -1;
+  });
+}
+
+/**
+ * Merges the survivor re-check into a batch's entries. `recheck` is the reduced result of the
+ * second run (reduceRecheck's output) and `by` says what it ran against ("feature" or
+ * "suite"). A survivor the re-check killed (or timed out) is recorded as Killed with `by`; the
+ * counts move with it. One re-check mutant settles at most one survivor. Returns new entries.
+ */
+export function mergeRecheck(entries, recheck, by) {
+  const merged = {};
+  for (const [path, entry] of Object.entries(entries)) {
+    const again = recheck[path];
+    if (!again) {
+      merged[path] = entry;
+      continue;
+    }
+    // A survivor is only credited as killed when the re-check lists that same mutant as killed. One
+    // it doesn't report at all (a span can cover other mutants) stays a survivor.
+    const remaining = [...again.survivors];
+    const killed = [...again.killed];
+    const counts = { ...entry.counts };
+    const survivors = [];
+    for (const s of entry.survivors) {
+      const at = remaining.findIndex((r) => sameMutant(r, s));
+      if (at !== -1) {
+        // still surviving; the re-check may have changed Survived <-> NoCoverage
+        const [still] = remaining.splice(at, 1);
+        if (still.status !== s.status) {
+          counts[STATUS_TO_COUNT[s.status]]--;
+          counts[STATUS_TO_COUNT[still.status]]++;
+        }
+        survivors.push({ ...s, status: still.status });
+        continue;
+      }
+      const dead = killed.findIndex((r) => sameMutant(r, s));
+      if (dead === -1) {
+        survivors.push(s);
+      } else {
+        killed.splice(dead, 1);
+        counts[STATUS_TO_COUNT[s.status]]--;
+        counts.killed++;
+        survivors.push({ ...s, status: 'Killed', by });
+      }
+    }
+    // Killed-by-recheck entries are kept in the list (status Killed, `by` set) so the store shows
+    // what the wider filter caught; they no longer count as survivors.
+    merged[path] = { ...entry, counts, survivors };
+  }
+  return merged;
+}
+
+/** Survivors that are still open (Survived or NoCoverage). */
+export const openSurvivors = (entry) => (entry.survivors ?? []).filter((s) => SURVIVOR_STATUSES.has(s.status));
+
+/** Merges new entries into the store (the newest `testedAt` wins per file). Returns a new store. */
+export function mergeResults(store, entries) {
+  const next = { ...store };
+  for (const [path, entry] of Object.entries(entries)) {
+    const old = next[path];
+    if (!old || String(entry.testedAt) >= String(old.testedAt)) next[path] = entry;
+  }
+  return next;
+}
+
+/** Drops the files that are no longer mutable (renamed, deleted). */
+export function dropMissing(store, existingPaths) {
+  const keep = new Set(existingPaths);
+  return Object.fromEntries(Object.entries(store).filter(([path]) => keep.has(path)));
+}
+
+export function readResults(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return {};
+    throw err;
+  }
+}
+
+export function writeResults(file, store) {
+  const sorted = Object.fromEntries(Object.entries(store).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  writeFileAtomic(file, `${JSON.stringify(sorted, null, 2)}\n`);
+}

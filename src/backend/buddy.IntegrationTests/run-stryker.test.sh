@@ -61,7 +61,8 @@ run_case "caller DOTNET_ROLL_FORWARD=Major is kept" "$good_log" 0 0 DOTNET_ROLL_
 grep -q '^ROLL_FORWARD: Major$' "$CASE_DIR/roll"; check "caller value Major arrives unchanged" $?
 
 run_case "Unhandled exception exits 1" $'Unhandled exception. System.Exception: boom\n12 total mutants will be tested\nThe final mutation score is 75.00 %\n' 0 1
-run_case "zero mutants exits 1" $'0 total mutants will be tested\nThe final mutation score is 0.00 %\n' 0 1
+run_case "zero mutants exits 3" $'0 total mutants will be tested\nThe final mutation score is 0.00 %\n' 0 3
+run_case "zero mutants after a failure exits 1" $'Unhandled exception. boom\n0 total mutants will be tested\n' 0 1
 run_case "no final score exits 1" $'12 total mutants will be tested\n' 0 1
 run_case "non-zero Stryker exit exits 1 with a passing log" "$good_log" 3 1
 

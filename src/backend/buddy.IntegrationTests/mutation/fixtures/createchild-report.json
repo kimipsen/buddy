@@ -1,0 +1,356 @@
+{
+ "files": {
+  "/proj/Features/Guardians/CreateChild/CreateChild.Endpoint.cs": {
+   "language": "cs",
+   "source": "using System.Security.Claims;\n\nusing buddy.Common;\nusing buddy.Common.OpenApi;\nusing buddy.Features.Users;\n\nusing Microsoft.AspNetCore.Http.HttpResults;\n\nusing Wolverine;\n\nnamespace buddy.Features.Guardians;\n\npublic static class CreateChildEndpoint\n{\n    public static RouteGroupBuilder MapCreateChild(this RouteGroupBuilder children)\n    {\n        children.MapPost(\"/\", async Task<Results<Ok<ChildResponse>, Conflict<ErrorEnvelope>, BadRequest<ErrorEnvelope>>> (\n            ClaimsPrincipal principal,\n            CreateChildRequest request,\n            IMessageBus bus,\n            HttpContext httpContext,\n            CancellationToken cancellationToken) =>\n        {\n            var command = CreateChild.FromClaims(\n                principal,\n                request.GivenName.Trim(),\n                request.FamilyName.Trim(),\n                request.Username.Trim(),\n                request.Kind);\n            var result = await bus.InvokeAsync<CreateChildOutcome>(command, cancellationToken);\n\n            return result switch\n            {\n                CreateChildOutcome.Success(var child, var link, var username, var temporaryPassword) =>\n                    TypedResults.Ok(ChildResponse.FromChild(child, link, username, temporaryPassword)),\n                CreateChildOutcome.UsernameUnavailable => TypedResults.Conflict(new ErrorEnvelope(\n                    CreateChildOutcome.UsernameUnavailableCode,\n                    \"That username is already in use.\",\n                    new Dictionary<string, string[]>(),\n                    httpContext.TraceIdentifier)),\n                CreateChildOutcome.Validation(var problem) => TypedResults.BadRequest(problem.ToEnvelope(httpContext)),\n            };\n        })\n        .ProducesErrorCode(StatusCodes.Status409Conflict, CreateChildOutcome.UsernameUnavailableCode)\n        .WithName(\"CreateChild\");\n\n        return children;\n    }\n}\n\npublic sealed record CreateChildRequest(string GivenName, string FamilyName, string Username, GuardianKind Kind = GuardianKind.Guardian);\n\n// Username and TemporaryPassword are shown exactly once, in this response -- neither is persisted\n// or retrievable again (see the doc's \"guardian is given the credential out of band\"). The child\n// has no email, so this username/password pair is the only way to log in as them.\npublic sealed record ChildResponse(UserId Id, Name Name, GuardianLinkId GuardianLinkId, GuardianKind Kind, string Username, string TemporaryPassword)\n{\n    public static ChildResponse FromChild(User child, GuardianLink link, string username, string temporaryPassword) =>\n        new(child.Id, child.Name, link.Id, link.Kind, username, temporaryPassword);\n}\n",
+   "mutants": [
+    {
+     "id": "5082",
+     "mutatorName": "Block removal mutation",
+     "replacement": "{}",
+     "status": "Ignored",
+     "statusReason": "Removed by block already covered filter",
+     "location": {
+      "start": {
+       "line": 16,
+       "column": 5
+      },
+      "end": {
+       "line": 48,
+       "column": 6
+      }
+     }
+    },
+    {
+     "id": "5083",
+     "mutatorName": "Statement mutation",
+     "replacement": ";",
+     "status": "Killed",
+     "location": {
+      "start": {
+       "line": 17,
+       "column": 9
+      },
+      "end": {
+       "line": 45,
+       "column": 34
+      }
+     }
+    },
+    {
+     "id": "5084",
+     "mutatorName": "String mutation",
+     "replacement": "\"\"",
+     "status": "Killed",
+     "location": {
+      "start": {
+       "line": 17,
+       "column": 26
+      },
+      "end": {
+       "line": 17,
+       "column": 29
+      }
+     }
+    },
+    {
+     "id": "5085",
+     "mutatorName": "Block removal mutation",
+     "replacement": "{}",
+     "status": "Ignored",
+     "statusReason": "Removed by block already covered filter",
+     "location": {
+      "start": {
+       "line": 23,
+       "column": 9
+      },
+      "end": {
+       "line": 43,
+       "column": 10
+      }
+     }
+    },
+    {
+     "id": "5086",
+     "mutatorName": "String mutation",
+     "replacement": "\"\"",
+     "status": "Survived",
+     "location": {
+      "start": {
+       "line": 38,
+       "column": 21
+      },
+      "end": {
+       "line": 38,
+       "column": 55
+      }
+     }
+    },
+    {
+     "id": "5087",
+     "mutatorName": "String mutation",
+     "replacement": "\"\"",
+     "status": "Killed",
+     "location": {
+      "start": {
+       "line": 45,
+       "column": 19
+      },
+      "end": {
+       "line": 45,
+       "column": 32
+      }
+     }
+    }
+   ]
+  },
+  "/proj/Features/Guardians/CreateChild/CreateChild.Handler.cs": {
+   "language": "cs",
+   "source": "using buddy.Common.Validation;\nusing buddy.Features.Users;\n\nusing FluentValidation;\n\nnamespace buddy.Features.Guardians;\n\npublic static class CreateChildHandler\n{\n    public static async Task<CreateChildOutcome> Handle(\n        CreateChild command,\n        IValidator<CreateChild> validator,\n        IKeycloakAdminClient keycloak,\n        IGuardianLinkEventStore guardianLinks,\n        IUserEventStore users,\n        ILogger<CreateChild> logger,\n        TimeProvider time,\n        CancellationToken cancellationToken)\n    {\n        if (await validator.ValidateCommandAsync(command, cancellationToken) is { } problem)\n        {\n            return new CreateChildOutcome.Validation(problem);\n        }\n\n        var guardianId = command.GuardianId;\n\n        // ProvisionedUserMiddleware guarantees the caller has a Buddy user. A child starts on\n        // the creating guardian's time zone and language.\n        var guardian = await users.FindSnapshotAsync(guardianId, cancellationToken)\n            ?? throw new InvalidOperationException($\"No snapshot for the provisioned guardian {guardianId}.\");\n\n        var provisioning = await keycloak.CreateChildUserAsync(\n            command.GivenName,\n            command.FamilyName,\n            command.Username,\n            cancellationToken);\n\n        if (provisioning is KeycloakCreateUserResult.UsernameUnavailable)\n        {\n            return new CreateChildOutcome.UsernameUnavailable();\n        }\n\n        var provisioned = provisioning switch\n        {\n            KeycloakCreateUserResult.Success(var user) => user,\n            KeycloakCreateUserResult.UsernameUnavailable => throw new InvalidOperationException(\"Username availability changed while creating the Keycloak user.\"),\n        };\n\n        var now = time.GetUtcNow();\n        var childId = UserId.New();\n        var linkId = GuardianLinkId.New();\n\n        // Email.Unverified(\"\") reuses the existing \"no email\" convention GetOrCreateUserHandler\n        // already produces for any OIDC principal with no email claim -- no schema change needed.\n        // Fully qualified: unqualified \"Email\" here would resolve to the sibling \"buddy.Email\"\n        // namespace (enclosing-namespace lookup wins over the using for buddy.Features.Users).\n        var userCreated = new UserCreated(\n            childId,\n            provisioned.Subject,\n            buddy.Features.Users.Email.Unverified(\"\"),\n            provisioned.Username,\n            Name.New(command.GivenName, command.FamilyName),\n            guardian.TimeZoneId,\n            guardian.Language,\n            now);\n        var guardianLinked = new GuardianLinked(linkId, childId, guardianId, command.Kind, now);\n\n        var (userEvents, guardianEvents) = await guardianLinks.CreateChildAndLinkAsync(\n            provisioned.Subject, childId, [userCreated], linkId, [guardianLinked], cancellationToken);\n\n        var child = User.Replay(userEvents);\n        var link = GuardianLink.Replay(guardianEvents);\n\n        logger.ChildCreated(childId.Value, guardianId.Value);\n\n        return new CreateChildOutcome.Success(child, link, provisioned.Username, provisioned.TemporaryPassword);\n    }\n}\n",
+   "mutants": [
+    {
+     "id": "5088",
+     "mutatorName": "Block removal mutation",
+     "replacement": "{}",
+     "status": "Ignored",
+     "statusReason": "Removed by block already covered filter",
+     "location": {
+      "start": {
+       "line": 19,
+       "column": 5
+      },
+      "end": {
+       "line": 77,
+       "column": 6
+      }
+     }
+    },
+    {
+     "id": "5089",
+     "mutatorName": "Equality mutation",
+     "replacement": "await validator.ValidateCommandAsync(command, cancellationToken) is not { } problem",
+     "status": "CompileError",
+     "statusReason": "Mutant caused compile errors",
+     "location": {
+      "start": {
+       "line": 20,
+       "column": 13
+      },
+      "end": {
+       "line": 20,
+       "column": 92
+      }
+     }
+    },
+    {
+     "id": "5090",
+     "mutatorName": "Block removal mutation",
+     "replacement": "{}",
+     "status": "CompileError",
+     "statusReason": "Mutant caused compile errors",
+     "location": {
+      "start": {
+       "line": 21,
+       "column": 9
+      },
+      "end": {
+       "line": 23,
+       "column": 10
+      }
+     }
+    },
+    {
+     "id": "5091",
+     "mutatorName": "String mutation",
+     "replacement": "$\"\"",
+     "status": "NoCoverage",
+     "statusReason": "Not covered by any test.",
+     "location": {
+      "start": {
+       "line": 30,
+       "column": 52
+      },
+      "end": {
+       "line": 30,
+       "column": 109
+      }
+     }
+    },
+    {
+     "id": "5092",
+     "mutatorName": "Negate expression",
+     "replacement": "!(provisioning is KeycloakCreateUserResult.UsernameUnavailable)",
+     "status": "Killed",
+     "location": {
+      "start": {
+       "line": 38,
+       "column": 13
+      },
+      "end": {
+       "line": 38,
+       "column": 73
+      }
+     }
+    },
+    {
+     "id": "5093",
+     "mutatorName": "Block removal mutation",
+     "replacement": "{}",
+     "status": "Killed",
+     "location": {
+      "start": {
+       "line": 39,
+       "column": 9
+      },
+      "end": {
+       "line": 41,
+       "column": 10
+      }
+     }
+    },
+    {
+     "id": "5094",
+     "mutatorName": "String mutation",
+     "replacement": "\"\"",
+     "status": "NoCoverage",
+     "statusReason": "Not covered by any test.",
+     "location": {
+      "start": {
+       "line": 46,
+       "column": 97
+      },
+      "end": {
+       "line": 46,
+       "column": 162
+      }
+     }
+    },
+    {
+     "id": "5095",
+     "mutatorName": "String mutation",
+     "replacement": "\"Stryker was here!\"",
+     "status": "Killed",
+     "location": {
+      "start": {
+       "line": 60,
+       "column": 51
+      },
+      "end": {
+       "line": 60,
+       "column": 53
+      }
+     }
+    },
+    {
+     "id": "5096",
+     "mutatorName": "Statement mutation",
+     "replacement": ";",
+     "status": "Killed",
+     "location": {
+      "start": {
+       "line": 74,
+       "column": 9
+      },
+      "end": {
+       "line": 74,
+       "column": 62
+      }
+     }
+    }
+   ]
+  },
+  "/proj/Features/Guardians/CreateChild/CreateChild.Validator.cs": {
+   "language": "cs",
+   "source": "using buddy.Features.Users;\n\nusing FluentValidation;\n\nnamespace buddy.Features.Guardians;\n\npublic sealed class CreateChildValidator : AbstractValidator<CreateChild>\n{\n    public CreateChildValidator()\n    {\n        RuleFor(x => x.GivenName).PersonName();\n        RuleFor(x => x.FamilyName).PersonName();\n        RuleFor(x => x.Username).NotEmpty().MaximumLength(200);\n        RuleFor(x => x.Kind).IsInEnum();\n    }\n}\n",
+   "mutants": [
+    {
+     "id": "5097",
+     "mutatorName": "Block removal mutation",
+     "replacement": "{}",
+     "status": "Ignored",
+     "statusReason": "Removed by block already covered filter",
+     "location": {
+      "start": {
+       "line": 10,
+       "column": 5
+      },
+      "end": {
+       "line": 15,
+       "column": 6
+      }
+     }
+    },
+    {
+     "id": "5098",
+     "mutatorName": "Statement mutation",
+     "replacement": ";",
+     "status": "Killed",
+     "location": {
+      "start": {
+       "line": 11,
+       "column": 9
+      },
+      "end": {
+       "line": 11,
+       "column": 48
+      }
+     }
+    },
+    {
+     "id": "5099",
+     "mutatorName": "Statement mutation",
+     "replacement": ";",
+     "status": "Killed",
+     "location": {
+      "start": {
+       "line": 12,
+       "column": 9
+      },
+      "end": {
+       "line": 12,
+       "column": 49
+      }
+     }
+    },
+    {
+     "id": "5100",
+     "mutatorName": "Statement mutation",
+     "replacement": ";",
+     "status": "Killed",
+     "location": {
+      "start": {
+       "line": 13,
+       "column": 9
+      },
+      "end": {
+       "line": 13,
+       "column": 64
+      }
+     }
+    },
+    {
+     "id": "5101",
+     "mutatorName": "Statement mutation",
+     "replacement": ";",
+     "status": "Killed",
+     "location": {
+      "start": {
+       "line": 14,
+       "column": 9
+      },
+      "end": {
+       "line": 14,
+       "column": 41
+      }
+     }
+    }
+   ]
+  }
+ },
+ "projectRoot": "/proj",
+ "schemaVersion": "2",
+ "thresholds": {
+  "high": 80,
+  "low": 60
+ }
+}

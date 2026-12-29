@@ -112,7 +112,7 @@ public sealed class McpKeycloakClientRegistryTests(BuddyApiFixture fixture)
             ["password"] = "admin"
         }));
         var access = (await token.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("access_token").GetString();
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{fixture.KeycloakBaseUrl}/admin/realms/buddy-test/users?username={username}&exact=true");
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{fixture.KeycloakBaseUrl}/admin/realms/{fixture.RealmName}/users?username={username}&exact=true");
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", access);
         using var response = await http.SendAsync(request);
         return (await response.Content.ReadFromJsonAsync<JsonElement>())[0].GetProperty("id").GetString()!;

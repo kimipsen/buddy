@@ -137,6 +137,252 @@ cost multiplies by mutant count, so:
   30 minutes on 5.2.0 with the whole test suite (the initial run and the coverage capture
   dominate). A `test-case-filter` removes most of it.
 
+### Where the time goes: the "before" table (local, 2026-12-29)
+
+Measured for issue #358 (nightly backend mutation testing in batches). **These are local numbers**,
+taken on the development machine before any change to how the fixture starts containers: 16 logical
+CPUs (11th Gen Intel i7-11800H, WSL2), 15.9 GB RAM, Docker, Stryker.NET 5.2.0, .NET 11 GA. A GitHub
+`ubuntu-latest` runner has 4 vCPU and 16 GB, so CI will be slower per process. The first nightly
+batch runs add the CI numbers (the per-batch table in the job summary); until then these drive the
+gates below. The timing instrumentation was a temporary stopwatch in `BuddyApiFixture`, not
+committed.
+
+**M1. One fixture start** (`dotnet test --filter FullyQualifiedName~Features.Guardians.CreateChild.`,
+15 tests, 1 min 11 s in all):
+
+| Step                                                         | Time       |
+| ------------------------------------------------------------ | ---------- |
+| Postgres start (in parallel)                                 | 5.5 s      |
+| Mailpit start (in parallel)                                  | 4.2 s      |
+| Keycloak start with realm import (in parallel, the slowest)  | 38.3 s     |
+| All three containers (they start in parallel)                | 38.5 s     |
+| Admin service account setup                                  | 0.9 s      |
+| Host build (Marten schema creation, Wolverine startup)       | 4.3 s      |
+| **Fixture `InitializeAsync` in all**                         | **43.7 s** |
+| The 15 tests                                                 | 6 s        |
+| Build, discovery and test host start (rest of the 71 s wall) | about 20 s |
+
+**M3. The same containers alone** (`docker run`, time to healthy): Mailpit 0.3 s, Postgres 2.2 s,
+Keycloak 35.7 s (598 MiB of its 1 GiB limit with `-Xms64m -Xmx512m`). Keycloak's boot and realm
+import is the cost; the other two are noise. Starting them through Testcontainers adds a few
+seconds over plain `docker run`.
+
+**M2. Stryker on one small file** (`Features/Guardians/CreateChild/CreateChild.Validator.cs`,
+`test-case-filter` `FullyQualifiedName~CreateChild.`, 15 tests, 4 mutants, all killed in every run):
+
+| Concurrency | Wall (guard) | Analysis + build | Initial run + create mutants | Coverage capture | Testing 4 mutants | Per mutant, wall | Per mutant, per slot | Fixture start in a process |
+| ----------- | ------------ | ---------------- | ---------------------------- | ---------------- | ----------------- | ---------------- | -------------------- | -------------------------- |
+| 1           | 466 s        | 32 s             | 168 s                        | 62 s             | 203 s             | 51 s             | 51 s                 | 41 to 49 s (mean 44 s)     |
+| 2           | 400 s        | 34 s             | 164 s                        | 60 s             | 141 s             | 35 s             | 70 s                 | 39 to 61 s                 |
+| 4           | 397 s        | 62 s             | 177 s                        | 54 s             | 104 s             | 26 s             | 104 s                | 41 to 89 s                 |
+
+("Analysis + build" is from "Analysis starting" to "Initial test run started"; "Initial run + create mutants" is
+from there to "14975 mutants created", so it includes the compile of the instrumented project; the
+log has no separate timestamp for the initial run.) The start cost per batch, `s`, is everything
+before the first mutant: analysis, build, initial run, coverage capture. It was 4.3 min at
+concurrency 2 and 4.9 min at concurrency 4 (the first four columns of the table).
+
+**Fixture starts per mutant: exactly 1.** Every run logged 6 `InitializeAsync` calls for 4 mutants:
+one for the initial run, one for the coverage capture and one for each mutant. So every mutant starts
+a new test process, with a new Postgres, Keycloak and Mailpit. At concurrency 4 the Keycloak starts
+are serialised by CPU and memory (the fixture start is about 89 s, twice the single-process 44 s), so
+the per-mutant time per slot grows with concurrency (51, 70, 104 s) while the wall time per mutant
+shrinks more slowly (51, 35, 26 s). Four processes took about 5.3 GB of the machine's memory (the
+available memory fell from 11.0 to 5.7 GB), so 4 fits a 16 GB runner and 8 does not leave room for
+the host.
+
+**Mutants per file** (`mutants_per_file`): 14,975 mutants created for the project, 2,021 do not
+compile (`CompileError`), so 12,954 are testable, over 1,612 mutable files (1,887 `.cs` files minus
+generated ones, and minus the 275 committed Wolverine files in `Internal/Generated`, which the batch
+plan excludes). 12,954 / 1,612 = **8.0 mutants per file**. There are 253 use-case folders in 22 domains.
+
+### Gate G1: shared containers (decides slice 2)
+
+Rule: do slice 2 if container start plus per-process setup is at least 50 % of the per-mutant wall
+time and the fixture starts per mutant are at least 1.
+
+- Per-process fixture start 44 s of 51 s per mutant at concurrency 1 (86 %), 89 s of 104 s at
+  concurrency 4 (86 %). More than 50 %.
+- Fixture starts per mutant: 1.
+
+**G1 outcome: do slice 2 (shared containers for mutation runs).** The reason: about 86 % of every
+mutant's time is starting the same three containers again. Keycloak alone is 38 s of the 44.
+
+### Gate G2: default shard count (before slice 2)
+
+`nights = (mutants × t / c + batches × s) / 230 min`, for one job, with these inputs:
+
+- mutants: 12,900 (12,954 testable, rounded as in the plan);
+- `c` = 4 (what a 4 vCPU runner carries by the memory figure above), `t` = 104 s per mutant per slot
+  (measured at concurrency 4; the runner has fewer cores than this machine, so CI is probably slower);
+- `s` = 4.9 min (measured at concurrency 4), batches 70 (about 38 first-pass batches plus their
+  re-checks).
+
+Arithmetic: 12,900 × 104 s / 4 = 335,400 s = 5,590 min; 70 × 4.9 min = 343 min; total 5,933 min;
+5,933 / 230 = **25.8 nights** for one job. The same with the concurrency-2 measurement (`t` = 70 s,
+`s` = 4.3 min) gives 12,900 × 70 / 2 = 7,525 min + 301 min = 7,826 min = 34.0 nights.
+
+**G2 outcome: more than 3 nights, so the default shard count is 8** (about 3.2 nights per shard before
+slice 2; slice 2 removes most of the 86 % that is container start, and its "after" table decides whether
+the default can come down). The shard mechanism is built for any count, and `MUTATION_BACKEND_SHARDS`
+overrides the default. Because these are local numbers, 8 stays the default until a CI batch table exists.
+
+### Sizing rule for `--max-files`, and the defaults
+
+`max-files = floor(0.6 × 230 min × 60 × c / (t × mutants_per_file))`, rounded down to a multiple of 5,
+with a floor of one use-case folder (a unit larger than the cap is a batch alone). The 0.6 leaves room
+for the start cost and the survivor re-check.
+
+- Measured at `c` = 4, `t` = 104 s, 8.0 mutants per file: 0.6 × 230 × 60 = 8,280 s; 8,280 × 4 /
+  (104 × 8.0) = 39.8, so 39, rounded down to **35 files**. With the concurrency-2 figures
+  (`t` = 70 s) it would be 8,280 × 2 / (70 × 8.0) = 29.6, so 25.
+- **Default `--max-files` = 35** (superseded by the "after" table below: 100 files, 8 shards, concurrency 4), below 80 as expected before slice 2 (80 files is about 640 mutants and
+  more than 4 hours at these speeds, which never fits in the budget). After slice 2 `t` shrinks and the
+  rule is applied again to its "after" numbers.
+- **Default concurrency** = `min(nproc, 4)`: 4 on the runner. Eight processes would need about 10.6 GB
+  for the containers alone (4 took about 5.3 GB), and the measured speed-up from 2 to 4 is only 35 to
+  26 s per mutant.
+- **Keycloak heap**: keep `-Xms64m -Xmx512m` and the 1 GiB container limit of the fixture (a single
+  Keycloak used 598 MiB at idle after import). The one shared Keycloak of slice 2 serves several processes
+  and 200+ realm create and delete cycles, so slice 2 starts it with `-Xms128m -Xmx1g` and a 1.5 GiB
+  limit and confirms that against its own run; these are starting values, not measurements.
+- Postgres `max_connections` for the shared server is not measured here; slice 2 sets it from the
+  concurrency and measures it.
+
+### Slice 2: shared containers, the "after" table (local, 2026-12-29)
+
+Gate G1 said to do it, so `BuddyApiFixture` has an **external-infrastructure mode** and
+`src/backend/buddy.IntegrationTests/mutation/infra.sh` starts the containers it uses.
+
+- **Switch.** The mode is on only when all four variables are set: `BUDDY_TEST_INFRA_POSTGRES` (an admin
+  connection string), `BUDDY_TEST_INFRA_KEYCLOAK` (base URL), `BUDDY_TEST_INFRA_MAILPIT_HTTP` (URL) and
+  `BUDDY_TEST_INFRA_MAILPIT_SMTP` (`host:port`). None set is the normal mode, whose code path is the
+  container path as before; a partial set throws an error that names the missing variables
+  (`ExternalInfraSettings.Parse`, unit-tested without Docker in `ExternalInfraSettingsTests`).
+- **Isolation per test process.** A database `buddy_test_<id>` (Marten), a realm `buddy-test-<id>`
+  imported from `TestRealm.json` with the name replaced, and a master-realm admin client
+  `buddy-admin-cli-<id>`. `RealmName` is an instance property, so the three MCP test files use
+  `fixture.RealmName`. Mailpit is shared (the tests search by a unique recipient). The pool of the
+  process is capped at 10 (`Maximum Pool Size`). `DisposeAsync` drops the database with `WITH (FORCE)`
+  and deletes the realm and the client; it is best effort, because Stryker may kill the process, and
+  `infra.sh down` removes the containers with whatever is left in them.
+- **`infra.sh up [--concurrency N] [--env-file F]` / `down`.** The Keycloak image comes from
+  `BuddyApiFixture.KeycloakImage`. Keycloak starts as in the fixture (`start-dev`,
+  `KC_BOOTSTRAP_ADMIN_USERNAME=admin`, `KC_BOOTSTRAP_ADMIN_PASSWORD=admin`) with heap `-Xms128m -Xmx1g`
+  in a 2 GiB limit. Postgres gets `max_connections = max(100, concurrency x 10 x 4)`, printed by `up`.
+  The four variables go to a `KEY=value` file (the `$GITHUB_ENV` format). `down` is idempotent. The shell
+  test `mutation/infra.test.sh` uses a stub `docker`; `mutation/infra-isolation-check.sh` is the scripted
+  proof that two `dotnet test` processes at once against one infra both pass and leave no database,
+  realm or admin client behind.
+- **Checked.** The whole suite passes in the normal mode (3,496 passed, 3 skipped, 15 min 8 s) and in
+  the external mode (3,499 tests, 14 min 14 s; its one failure was `PostgresDataSourceTests`, which
+  expected the default pool cap of 50, so it now expects the external cap of 10 when the variables are
+  set, and that class passes in external mode). The two-process check passed on the 125 MCP tests, which delete every
+  dynamically registered client of a realm and so fail if two processes ever shared one.
+- **Fallbacks not needed.** A template database was not needed (schema creation is part of the host build,
+  4.3 s before), and Keycloak did not need a restart between runs: after the full suite, the isolation
+  check and three Stryker runs (about 30 realm create and delete cycles, one per test process), it held 1.2 GiB of its 1.5 GiB
+  limit with no out-of-memory errors in its log. That is close to the limit, so the limit was raised to 2 GiB
+  and `batch.mjs` starts fresh containers for every batch. The first CI table shows whether that is enough.
+  The 100 Postgres connections were enough at concurrency 4 (9 open at the end).
+
+**M2 again, after** (same file, filter and 15 tests as the before table; 4 mutants, all killed, no
+timeouts, guard exit 0 in every run; shared containers from `infra.sh up`):
+
+| Concurrency | Wall (guard) | Analysis + build | Initial run + create mutants | Coverage capture | Testing 4 mutants | Per mutant, wall | Per mutant, per slot |
+| ----------- | ------------ | ---------------- | ---------------------------- | ---------------- | ----------------- | ---------------- | -------------------- |
+| 1           | 258 s        | 64 s             | 128 s                        | 20 s             | 45 s              | 11 s             | 11 s                 |
+| 2           | 218 s        | 48 s             | 126 s                        | 18 s             | 24 s              | 6 s              | 12 s                 |
+| 4           | 191 s        | 28 s             | 128 s                        | 18 s             | 16 s              | 4 s              | 16 s                 |
+
+Before and after, per mutant: wall 51, 35, 26 s became 11, 6, 4 s; per slot 51, 70, 104 s became 11, 12,
+16 s. The start cost per batch, `s`, fell from 4.3 and 4.9 min (concurrency 2 and 4) to 3.2 and 2.9 min
+(analysis, build, initial run, coverage capture), because the initial run and the coverage capture start
+their fixture from shared containers too; what remains is the build and the compile of the instrumented
+project (about 2 min). With four mutants per run the per-mutant figures are a small sample, and this
+machine has 16 logical CPUs.
+
+**What this changes in the gates.** G2 again, with `t` = 16 s, `c` = 4, `s` = 2.9 min, 70 batches:
+12,900 x 16 / 4 = 51,600 s = 860 min, plus 70 x 2.9 = 203 min, so 1,063 min = **4.6 nights** for one job
+(it was 25.8). The default shard count stays **8** (about 0.6 night per shard, which leaves room for a
+4 vCPU runner being slower than this machine) until a CI table exists; `MUTATION_BACKEND_SHARDS` lowers
+it. The sizing rule for `--max-files` gives 8,280 x 4 / (16 x 8.0) = 258, so 255 files; as `t` comes from
+four mutants, slice 5 should not default to that. A default of 100 files (about 800 mutants, about 55
+minutes at these speeds) keeps a batch far inside the budget, and the first CI table can raise it.
+
+**Health check of the shared containers.** Stryker.NET counts a failing test run as a kill, so a Keycloak
+that was OOM-killed or a Postgres out of connections would turn every later mutant into a false "Killed".
+With `--infra`, `batch.mjs` therefore runs `infra.sh check` (containers running, Keycloak not
+`OOMKilled`, `pg_isready`, the Keycloak realm URL and Mailpit's info endpoint, with one retry after 5 s)
+before every batch and after its last Stryker run. A failed check before a batch restarts the
+infrastructure once with `infra.sh up`, and stops the shard (exit 1) if that does not help. A failed check
+after the run discards the batch: status `failed`, reason "shared infrastructure unhealthy after the run",
+nothing written to the results or the progress file, and the shard stops, since the remaining batches
+would fail the same way. The next night tests those files again. The commands can be replaced with
+`BATCH_INFRA_CHECK` and `BATCH_INFRA_UP`. Every batch but the first starts with fresh containers (`infra.sh up`),
+because Stryker may kill a test process before it deletes its realm, and Keycloak held 1.2 GiB after about 30
+realm cycles. `pg_isready` also succeeds when all connections are taken, so the check also looks for refused
+connections in the log of the batch's Postgres.
+
+## Nightly batch mode (issue #358)
+
+The nightly job used to mutate one small default scope, so most of the backend never got a mutation
+run. Batch mode (`src/backend/buddy.IntegrationTests/mutation/batch.mjs`, run by the `backend` job of
+`.github/workflows/mutation-testing.yml`) works through every mutable file over several nights.
+
+**Before and after, in numbers** (local, 2026-12-29; the sections above hold the tables):
+
+| What                           | Before                           | After (shared containers)        |
+| ------------------------------ | -------------------------------- | -------------------------------- |
+| Fixture start per test process | 44 s (Keycloak 38 s of it)       | none per mutant (one per job)    |
+| Per mutant, wall (c = 1, 2, 4) | 51, 35, 26 s                     | 11, 6, 4 s                       |
+| Per mutant, per slot           | 51, 70, 104 s                    | 11, 12, 16 s                     |
+| Start cost per batch `s`       | 4.3 min (c = 2), 4.9 min (c = 4) | 3.2 min (c = 2), 2.9 min (c = 4) |
+| One job over the whole backend | 25.8 nights (gate G2)            | 4.6 nights                       |
+| Default shard count            | 8 (G2 outcome)                   | 8, about 0.6 night per shard     |
+
+**G1 and G2 arithmetic.** G1: 44 s of 51 s per mutant is container start (86 %, at least 50 %) and
+there is one fixture start per mutant, so slice 2 was done. G2: `nights = (mutants × t / c + batches × s)
+/ 230 min`. Before: (12,900 × 104 s / 4 + 70 × 4.9 min) / 230 = 5,933 / 230 = 25.8. After:
+(12,900 × 16 s / 4 + 70 × 2.9 min) / 230 = 1,063 / 230 = 4.6. More than 3 nights either way, so
+the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
+
+**Batch design.**
+
+- **Files.** The mutable files are the `.cs` files of `buddy` without `obj/`, `bin/`, designer and
+  generated files and without the committed Wolverine code in `Internal/Generated`: 1,612 files and
+  about 8.0 testable mutants each.
+- **Batches.** The use-case folders of a feature are joined in sorted order up to `--max-files`
+  (default 100, about 800 mutants, about 55 minutes at 16 s per mutant per slot and concurrency 4). A
+  folder is never split, a folder over the cap is a batch alone, and a file whose tests fall back to
+  the whole suite is a batch alone. Batches are spread over the shards by size in steps of 25 files.
+- **Test selection.** First pass: the first folder from the file's own up to its feature that has
+  tests (the namespaces are read from the test sources), else the whole suite. This is passed as a
+  `test-case-filter` by `scoped-config.mjs --test-filter`.
+- **Survivor re-check.** A first-pass survivor or uncovered mutant may only be killed by tests
+  outside the narrow selection. Those mutants run again, on their own spans (`--mutate
+"<file>{a..b}"`, character offsets, verified on 5.2.0), against the feature's tests plus
+  `SnapshotTests` and `EventShapeTests`; shared code gets the whole suite. If spans stop working, the
+  files are re-run whole and only the earlier survivors take the new status. A batch that fails or
+  runs out of time is discarded and not recorded as done.
+- **Progress.** `.backend-mutation-progress` (path and fingerprint of each finished file) and
+  `backend-mutation-results.json` (counts and survivors per file), kept per shard as an artifact
+  between nights. Stryker.NET has no incremental file like StrykerJS, hence the own store.
+- **Fingerprint.** sha1 over the source, the `.cs` files of the first-pass test folders and the pinned
+  Stryker version, 12 hex characters. It leaves out `Fixtures/`, the production code a file depends on
+  and the re-check's extra tests; `--reset` or a Stryker bump forces a full pass.
+- **Matrix.** `setup` computes the shard list; `backend` runs once per shard (`fail-fast` off), each
+  with its own infrastructure, 230 minute budget and concurrency `min(nproc, 4)`; `backend-summary`
+  adds the shards up and runs after failed shards too.
+- **Score.** (killed + timeout) / (killed + timeout + survived + no coverage); compile errors and
+  ignored mutants are not counted. `Timeout` counts as detected but proves little.
+
+**Status of the analysis.** Slices 1 to 8 are implemented. The numbers are local (a 16 CPU machine);
+a GitHub runner has 4 vCPU, so the first nightly job summaries will add the CI table, and until
+then they drive G1, G2 and the defaults (8 shards, 100 files, concurrency 4). Rollout: two manual
+`backend` runs with 1 shard, then the default shard count, then `MUTATION_SCOPE=backend`. Local
+use: `task test:mutation:backend:batch` (see [testing](../../testing.md#backend-mutation-testing)).
+
 ## Running on .NET 11
 
 The backend targets `net11.0` with `LangVersion preview`. The SDK is the GA 11.0.100 pinned in
@@ -172,7 +418,7 @@ above (4.16 discovery abort with exit 0 or 1, the 5.0 rollback crash, the "can n
 that printed a 0.00 % score, an initial-test-run failure, a missing solution, and a killed run).
 All of them fail the guard, and the successful runs pass it. `run-stryker.test.sh` pins the
 script's contract with a stub `dotnet` (the roll-forward value, no tool copy, and exit 1 for an
-unhandled exception, zero mutants, no final score and a non-zero exit). It proves the script, not
+unhandled exception, no final score and a non-zero exit, exit 3 when no mutant is in scope). It proves the script, not
 the runtime fix: the real runs under "Verification status" prove that.
 
 **Remaining rough edges:**

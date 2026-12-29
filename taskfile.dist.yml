@@ -324,6 +324,26 @@ tasks:
       - dotnet tool restore
       - ./run-stryker.sh {{.CLI_ARGS}}
 
+  test:mutation:backend:batch:
+    desc: >-
+      Work through backend mutation testing in batches of whole use-case
+      folders (see src/backend/buddy.IntegrationTests/mutation/batch.mjs),
+      running only the tests that exercise them, and keep progress in
+      .backend-mutation-progress. Re-run to continue. Start the shared
+      containers first (mutation/infra.sh up --env-file F) and pass --infra F,
+      or each mutant starts its own. Usage: task test:mutation:backend:batch --
+      [--dry-run|--status|--stale|--untested|--reset|--max-files N|--max-minutes
+      N|--concurrency N|--shard I --shards N|--rerun-changed|--infra FILE]
+    dir: src/backend/buddy.IntegrationTests
+    cmds:
+      - dotnet tool restore
+      - node mutation/batch.mjs {{.CLI_ARGS}}
+
+  test:mutation:backend:batch:scripts:
+    desc: Run the Node tests of the backend batch scripts (no Docker needed)
+    cmds:
+      - node --test "src/backend/buddy.IntegrationTests/mutation/**/*.test.mjs"
+
   test:mutation:frontend:
     desc: Run frontend mutation tests (Stryker)
     dir: src/frontend/buddy

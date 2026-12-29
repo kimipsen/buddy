@@ -118,7 +118,12 @@ public sealed class PostgresDataSourceHostTests(BuddyApiFixture fixture)
         var parsed = new NpgsqlConnectionStringBuilder(dataSource.ConnectionString);
 
         Assert.NotEqual("...", parsed.Host);
-        Assert.Equal(PostgresDataSource.DefaultMaxPoolSize, parsed.MaxPoolSize);
+        // A mutation run shares one Postgres between test processes, so the fixture caps each pool
+        // (ExternalInfraSettings); every other run keeps the default.
+        var expectedCap = ExternalInfraSettings.Parse(Environment.GetEnvironmentVariable) is null
+            ? PostgresDataSource.DefaultMaxPoolSize
+            : ExternalInfraSettings.MaximumPoolSize;
+        Assert.Equal(expectedCap, parsed.MaxPoolSize);
         Assert.Equal(PostgresDataSource.DefaultApplicationName, parsed.ApplicationName);
     }
 

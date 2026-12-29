@@ -518,3 +518,8 @@ StrykerOutput/
 
 .gc/
 plans/
+# Nightly backend mutation testing (mutation/batch.mjs): saved progress and per-batch reports
+src/backend/buddy.IntegrationTests/.backend-mutation-progress
+src/backend/buddy.IntegrationTests/backend-mutation-results.json
+src/backend/buddy.IntegrationTests/mutation/reports/
+src/backend/buddy.IntegrationTests/StrykerOutput/

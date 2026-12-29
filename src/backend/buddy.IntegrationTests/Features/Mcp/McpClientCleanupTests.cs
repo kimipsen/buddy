@@ -140,7 +140,7 @@ public sealed class McpClientCleanupTests(BuddyApiFixture fixture)
         var hand = $"buddy-cursor-{Guid.NewGuid():N}";
         foreach (var (clientId, isPublic) in new[] { (confidentialUuid, false), (hand, true) })
         {
-            using var created = await admin.PostAsJsonAsync("/admin/realms/buddy-test/clients", new { clientId, publicClient = isPublic, enabled = true, protocol = "openid-connect" });
+            using var created = await admin.PostAsJsonAsync($"/admin/realms/{fixture.RealmName}/clients", new { clientId, publicClient = isPublic, enabled = true, protocol = "openid-connect" });
             created.EnsureSuccessStatusCode();
         }
 
@@ -160,7 +160,7 @@ public sealed class McpClientCleanupTests(BuddyApiFixture fixture)
         using var admin = new HttpClient { BaseAddress = new Uri(fixture.KeycloakBaseUrl) };
         admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await AdminTokenAsync());
         var clientId = Guid.NewGuid().ToString();
-        using var created = await admin.PostAsJsonAsync("/admin/realms/buddy-test/clients", new
+        using var created = await admin.PostAsJsonAsync($"/admin/realms/{fixture.RealmName}/clients", new
         {
             clientId,
             publicClient = true,

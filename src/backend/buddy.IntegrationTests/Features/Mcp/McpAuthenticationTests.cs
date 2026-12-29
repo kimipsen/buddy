@@ -207,7 +207,7 @@ public sealed class McpAuthenticationTests(BuddyApiFixture fixture)
         var json = result.ReadAsJson<System.Text.Json.JsonElement>();
         Assert.EndsWith("/mcp", json.GetProperty("resource").GetString());
         Assert.Contains("buddy-mcp:read", json.GetProperty("scopes_supported").EnumerateArray().Select(e => e.GetString()));
-        Assert.Contains("/realms/buddy-test", json.GetProperty("authorization_servers")[0].GetString());
+        Assert.Contains($"/realms/{fixture.RealmName}", json.GetProperty("authorization_servers")[0].GetString());
     }
 
     [Fact]
