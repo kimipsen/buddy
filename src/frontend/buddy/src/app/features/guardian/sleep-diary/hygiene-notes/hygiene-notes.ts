@@ -26,9 +26,10 @@ export class HygieneNotes {
   protected readonly text = linkedSignal(() => this.notes());
   protected readonly changed = computed(() => this.text().trim() !== this.notes());
   protected readonly saving = createChildAction(this.childId);
-  private readonly savedFor = signal<string | null>(null);
+  // The children whose notes were saved here. A set, because saves for two children can overlap.
+  private readonly savedFor = signal<ReadonlySet<string>>(new Set());
   protected readonly justSaved = computed(
-    () => this.savedFor() === this.childId() && !this.changed(),
+    () => this.savedFor().has(this.childId()) && !this.changed(),
   );
 
   protected async save(): Promise<void> {
@@ -40,7 +41,7 @@ export class HygieneNotes {
       async () => {
         await this.sleepDiary.updateHygieneNotes(childId, notes);
         this.saved.emit({ childId, value: notes });
-        this.savedFor.set(childId);
+        this.savedFor.update((children) => new Set(children).add(childId));
       },
       'sleepDiary.hygiene.saveError',
     );

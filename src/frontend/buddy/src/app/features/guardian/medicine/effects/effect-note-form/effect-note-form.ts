@@ -191,10 +191,11 @@ export class EffectNoteForm {
   ]);
 
   protected readonly action = createChildAction<FormAction>(this.childId);
-  // `${childId}|${date}` of the last successful save, until the next edit.
-  private readonly savedKey = signal<string | null>(null);
+  // Per child, the date of the last successful save, until the next edit. Kept apart because saves
+  // for two children can overlap.
+  private readonly savedDates = signal<ReadonlyMap<string, string>>(new Map());
   protected readonly justSaved = computed(
-    () => this.savedKey() === `${this.childId()}|${this.date()}`,
+    () => this.savedDates().get(this.childId()) === this.date(),
   );
 
   protected setEffect(area: EffectArea, level: EffectLevel | null): void {
@@ -232,7 +233,7 @@ export class EffectNoteForm {
       async () => {
         const note = await this.medicines.logEffectNote(childId, date, request);
         this.saved.emit({ childId, value: note });
-        this.savedKey.set(`${childId}|${date}`);
+        this.savedDates.update((dates) => new Map(dates).set(childId, date));
       },
       'medicine.effects.form.saveError',
     );
@@ -254,7 +255,15 @@ export class EffectNoteForm {
 
   private patch(change: Partial<EffectDraft>): void {
     this.draft.update((draft) => ({ ...draft, ...change }));
-    this.savedKey.set(null);
+    this.forgetSaved();
     this.action.clearError();
+  }
+
+  private forgetSaved(): void {
+    this.savedDates.update((dates) => {
+      const next = new Map(dates);
+      next.delete(this.childId());
+      return next;
+    });
   }
 }

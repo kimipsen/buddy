@@ -535,6 +535,22 @@ describe('SleepEntryForm', () => {
       expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
     });
 
+    it('case 6: keeps Saved. for the child on screen when the other child’s save succeeds later', async () => {
+      const { compiled, switchTo, save, succeed } = await setupPerChild();
+
+      await save();
+      await switchTo('child-2');
+      await save();
+      await succeed('child-2');
+      expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
+
+      await succeed('child-1');
+      expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
+
+      await switchTo('child-1');
+      expect(compiled.querySelector('[role="status"]')?.textContent?.trim()).toBe('Saved.');
+    });
+
     it('case 5: clears the error after a successful save for the same child', async () => {
       const { compiled, switchTo, save, fail, succeed } = await setupPerChild();
 

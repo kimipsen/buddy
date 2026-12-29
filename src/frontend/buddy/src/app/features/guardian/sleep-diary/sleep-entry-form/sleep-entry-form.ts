@@ -123,10 +123,11 @@ export class SleepEntryForm {
 
   protected readonly intervalGroups = INTERVAL_GROUPS;
   protected readonly action = createChildAction<FormAction>(this.childId);
-  // `${childId}|${date}` of the last successful save, until the next edit.
-  private readonly savedKey = signal<string | null>(null);
+  // Per child, the date of the last successful save, until the next edit. Kept apart because saves
+  // for two children can overlap.
+  private readonly savedDates = signal<ReadonlyMap<string, string>>(new Map());
   protected readonly justSaved = computed(
-    () => this.savedKey() === `${this.childId()}|${this.date()}`,
+    () => this.savedDates().get(this.childId()) === this.date(),
   );
 
   protected setTime(field: SleepTimeField, value: string): void {
@@ -181,7 +182,7 @@ export class SleepEntryForm {
 
   protected useSuggestion(): void {
     this.totalEdited.set(false);
-    this.savedKey.set(null);
+    this.forgetSaved();
   }
 
   protected async save(): Promise<void> {
@@ -194,7 +195,7 @@ export class SleepEntryForm {
       async () => {
         const entry = await this.sleepDiary.logEntry(childId, date, request);
         this.saved.emit({ childId, value: entry });
-        this.savedKey.set(`${childId}|${date}`);
+        this.savedDates.update((dates) => new Map(dates).set(childId, date));
       },
       'sleepDiary.form.saveError',
     );
@@ -216,6 +217,14 @@ export class SleepEntryForm {
 
   private patch(change: Partial<SleepEntryDraft>): void {
     this.draft.update((draft) => ({ ...draft, ...change }));
-    this.savedKey.set(null);
+    this.forgetSaved();
+  }
+
+  private forgetSaved(): void {
+    this.savedDates.update((dates) => {
+      const next = new Map(dates);
+      next.delete(this.childId());
+      return next;
+    });
   }
 }

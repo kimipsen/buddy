@@ -685,6 +685,69 @@ describe('GuardianFirstThen', () => {
     });
   });
 
+  describe('the same board sent to both children', () => {
+    async function sameBoardTwice() {
+      const saves = { emil: deferred<FirstThenBoard>(), ida: deferred<FirstThenBoard>() };
+      const ctx = await setup({
+        children: twoChildren(),
+        views: { emil: view(none), ida: view(none) },
+        firstThen: {
+          setBoard: vi.fn((childId: string) => saves[childId as 'emil' | 'ida'].promise),
+        },
+      });
+      const { fixture, compiled } = ctx;
+      chip(compiled, 'Homework')!.click();
+      chip(compiled, 'iPad')!.click();
+      await settle(fixture);
+      button(compiled, 'Show to Emil')!.click();
+      await settle(fixture);
+      await switchTo(fixture, compiled, 1);
+      button(compiled, 'Show to Ida')!.click();
+      await settle(fixture);
+      expect(ctx.firstThen.setBoard).toHaveBeenCalledTimes(2);
+
+      const firstTitle = () =>
+        compiled.querySelector<HTMLInputElement>('#firstThenFirstTitle')!.value;
+      return { ...ctx, saves, firstTitle };
+    }
+
+    it('keeps the board in the form for a retry when the second save fails after the first succeeded', async () => {
+      const { fixture, compiled, saves, firstTitle } = await sameBoardTwice();
+
+      saves.emil.resolve(board());
+      await settle(fixture);
+      expect(firstTitle()).toBe('Homework');
+
+      saves.ida.reject(new HttpErrorResponse({ status: 500 }));
+      await settle(fixture);
+      expect(errorAlert(compiled)).not.toBeNull();
+      expect(firstTitle()).toBe('Homework');
+    });
+
+    it('keeps the board for the pending save when the guardian is back on the first child', async () => {
+      const { fixture, compiled, saves, firstTitle } = await sameBoardTwice();
+
+      await switchTo(fixture, compiled, 0);
+      saves.emil.resolve(board());
+      await settle(fixture);
+      expect(firstTitle()).toBe('Homework');
+
+      saves.ida.resolve(board());
+      await settle(fixture);
+      expect(firstTitle()).toBe('');
+    });
+
+    it('empties the form once both saves succeeded', async () => {
+      const { fixture, saves, firstTitle } = await sameBoardTwice();
+
+      saves.emil.resolve(board());
+      saves.ida.resolve(board());
+      await settle(fixture);
+
+      expect(firstTitle()).toBe('');
+    });
+  });
+
   it('clears the changed note when the next action succeeds', async () => {
     const act = vi
       .fn<FirstThenService['act']>()

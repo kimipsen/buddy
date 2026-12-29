@@ -113,6 +113,8 @@ export class GuardianFirstThen implements OnInit, OnDestroy {
     ReadonlyMap<string, { error: string | null; changed: boolean }>
   >(new Map());
   private readonly busyChildren = signal<ReadonlySet<string>>(new Set());
+  // The board being saved for each child, while its request runs.
+  private readonly savingDrafts = new Map<string, BoardDraft>();
   private readonly selectedOutcome = computed(() => {
     const childId = this.selectedChildId();
     return childId ? this.outcomes().get(childId) : undefined;
@@ -158,11 +160,18 @@ export class GuardianFirstThen implements OnInit, OnDestroy {
     }
 
     await this.run(childId, 'firstThen.guardian.saveError', async () => {
-      await this.firstThen.setBoard(childId, { revision: this.revision(), ...draft });
+      this.savingDrafts.set(childId, draft);
+      try {
+        await this.firstThen.setBoard(childId, { revision: this.revision(), ...draft });
+      } finally {
+        this.savingDrafts.delete(childId);
+      }
       // The form is shared by every child. After a switch it starts over only if it still holds the
-      // saved board, so that board isn't offered to the other child, but new typing is kept.
+      // saved board, so that board isn't offered to the other child, but new typing is kept. A board
+      // still being saved for another child also stays, so it isn't lost if that save fails.
       const form = this.form();
-      if (this.selectedChildId() === childId || form?.holds(draft)) {
+      const neededByOther = [...this.savingDrafts.values()].some((other) => form?.holds(other));
+      if (!neededByOther && (this.selectedChildId() === childId || form?.holds(draft))) {
         form?.reset();
       }
     });

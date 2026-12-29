@@ -223,6 +223,24 @@ describe('HygieneNotes', () => {
       expect(compiled.textContent).toContain(saveError);
     });
 
+    it('keeps Saved. for the child on screen when the other child’s save succeeds later', async () => {
+      const { fixture, compiled, switchTo, save, pending } = await setupPerChild();
+      const status = () => compiled.querySelector('[role="status"]')?.textContent?.trim();
+
+      await save();
+      await switchTo('child-2');
+      await save();
+      pending.get('child-2')!.resolve();
+      // The parent passes the saved notes back in.
+      fixture.componentRef.setInput('notes', 'No screens');
+      await settle(fixture);
+      expect(status()).toBe('Saved.');
+
+      pending.get('child-1')!.resolve();
+      await settle(fixture);
+      expect(status()).toBe('Saved.');
+    });
+
     it('case 4: keeps the first child’s Save disabled while it is pending, and the second child’s enabled', async () => {
       const { fixture, compiled, switchTo, save, pending } = await setupPerChild();
       const button = () => compiled.querySelector('button') as HTMLButtonElement;
