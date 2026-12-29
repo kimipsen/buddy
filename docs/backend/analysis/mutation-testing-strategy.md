@@ -226,6 +226,8 @@ Arithmetic: 12,900 × 104 s / 4 = 335,400 s = 5,590 min; 70 × 4.9 min = 343 min
 slice 2; slice 2 removes most of the 86 % that is container start, and its "after" table decides whether
 the default can come down). The shard mechanism is built for any count, and `MUTATION_BACKEND_SHARDS`
 overrides the default. Because these are local numbers, 8 stays the default until a CI batch table exists.
+The `t` and `s` inputs here were measured with `perTest` coverage analysis; "Coverage analysis: `off` with a
+test filter (#361)" below measures them again with it `off` and says whether this gate's outcome changes.
 
 ### Sizing rule for `--max-files`, and the defaults
 
@@ -239,6 +241,9 @@ for the start cost and the survivor re-check.
 - **Default `--max-files` = 35** (superseded by the "after" table below: 100 files, 8 shards, concurrency 4), below 80 as expected before slice 2 (80 files is about 640 mutants and
   more than 4 hours at these speeds, which never fits in the budget). After slice 2 `t` shrinks and the
   rule is applied again to its "after" numbers.
+- **Coverage analysis.** The `t` and `s` above were measured with `perTest`. Filtered batches now run with
+  coverage analysis `off` (see "Coverage analysis: `off` with a test filter (#361)" below), so the rule is
+  applied again to those numbers once they are filled in.
 - **Default concurrency** = `min(nproc, 4)`: 4 on the runner. Eight processes would need about 10.6 GB
   for the containers alone (4 took about 5.3 GB), and the measured speed-up from 2 to 4 is only 35 to
   26 s per mutant.
@@ -324,6 +329,55 @@ because Stryker may kill a test process before it deletes its realm, and Keycloa
 realm cycles. `pg_isready` also succeeds when all connections are taken, so the check also looks for refused
 connections in the log of the batch's Postgres.
 
+## Coverage analysis: `off` with a test filter (#361)
+
+**The rule.** A run with a non-empty `test-case-filter` runs with `coverage-analysis: off`.
+`scoped-config.mjs --test-filter` sets both keys, so the nightly batches and any filtered scoped run get
+it. A run without a filter, or with an empty one, keeps `perTest` from the checked-in config.
+
+**Why.** With `perTest`, Stryker first runs the whole suite once to record which tests cover each mutant,
+and that pass ignores the filter. In the 5.2.0 measurement above it took about 13 minutes of a
+41.6 minute run. With `off`, every mutant runs against the filtered tests and nothing else, so the
+filter also shortens the start of a batch.
+
+**What was measured.** In a filtered run with `perTest`, Stryker reported `NoCoverage` for mutants that a
+run with coverage analysis `off` killed (example: `ArchiveBabysitter`). We don't know why, and this doc
+doesn't claim a cause. It only means a `NoCoverage` count from a `perTest` run can't be taken as "no test
+reaches this code".
+
+**What the code does with that.**
+
+- Results from a `perTest` run keep their `NoCoverage` mutants apart as **not verified**
+  (`counts.notVerified` and `unverified[]` in `backend-mutation-results.json`). They are outside the score,
+  outside `survived` and `noCoverage`, and outside the open survivors. Runs with coverage analysis `off`
+  count `NoCoverage` as before, because every mutant was tested.
+- The score is (killed + timeout) / (killed + timeout + survived + no coverage). Not verified, compile
+  errors and ignored mutants are not in it.
+- `batch.mjs` reads the coverage mode each pass ran with. The survivor re-check treats a survivor that the
+  re-check lists as not verified as unsettled: it stays a survivor and is not credited as killed.
+- The fingerprint includes the coverage rules (`COVERAGE_RULES`), so the first nightly after the change
+  tests every file again.
+- The scoped workflow summary says that `NoCoverage` in a score from a filtered `perTest` run is not
+  verified.
+
+### Measurement (local, TBD)
+
+Every number in this section is `TBD` until the measurement bead (plan step 6) has run. The text is
+written so that only the numbers are missing.
+
+| What (concurrency 4, same files, same filter)  | `perTest`  | `off`      |
+| ---------------------------------------------- | ---------- | ---------- |
+| Start cost per batch `s`                       | TBD min    | TBD min    |
+| Per mutant, per slot `t`                       | TBD s      | TBD s      |
+| Mutants killed                                 | TBD        | TBD        |
+| Mutants survived                               | TBD        | TBD        |
+| `NoCoverage` (`perTest`: not verified)         | TBD        | TBD        |
+| One job over the whole backend (G2 arithmetic) | TBD nights | TBD nights |
+
+- With the `off` numbers, the sizing rule for `--max-files` and the G2 shard count are applied again. The
+  defaults (100 files, 8 shards, concurrency 4) change only if that arithmetic says so: TBD.
+- Mutants that `perTest` called `NoCoverage` and `off` killed or left alive: TBD of TBD.
+
 ## Nightly batch mode (issue #358)
 
 The nightly job used to mutate one small default scope, so most of the backend never got a mutation
@@ -358,7 +412,8 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
   the whole suite is a batch alone. Batches are spread over the shards by size in steps of 25 files.
 - **Test selection.** First pass: the first folder from the file's own up to its feature that has
   tests (the namespaces are read from the test sources), else the whole suite. This is passed as a
-  `test-case-filter` by `scoped-config.mjs --test-filter`.
+  `test-case-filter` by `scoped-config.mjs --test-filter`, which also sets `coverage-analysis: off` (see
+  "Coverage analysis: `off` with a test filter (#361)").
 - **Survivor re-check.** A first-pass survivor or uncovered mutant may only be killed by tests
   outside the narrow selection. Those mutants run again, on their own spans (`--mutate
 "<file>{a..b}"`, character offsets, verified on 5.2.0), against the feature's tests plus
@@ -374,8 +429,9 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
 - **Matrix.** `setup` computes the shard list; `backend` runs once per shard (`fail-fast` off), each
   with its own infrastructure, 230 minute budget and concurrency `min(nproc, 4)`; `backend-summary`
   adds the shards up and runs after failed shards too.
-- **Score.** (killed + timeout) / (killed + timeout + survived + no coverage); compile errors and
-  ignored mutants are not counted. `Timeout` counts as detected but proves little.
+- **Score.** (killed + timeout) / (killed + timeout + survived + no coverage); compile errors,
+  ignored mutants and not verified mutants (`NoCoverage` of a `perTest` run, see the coverage section above)
+  are not counted. `Timeout` counts as detected but proves little.
 
 **Status of the analysis.** Slices 1 to 8 are implemented. The numbers are local (a 16 CPU machine);
 a GitHub runner has 4 vCPU, so the first nightly job summaries will add the CI table, and until
