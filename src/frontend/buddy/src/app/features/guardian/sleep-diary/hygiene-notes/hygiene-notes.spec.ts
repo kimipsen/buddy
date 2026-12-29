@@ -148,4 +148,116 @@ describe('HygieneNotes', () => {
 
     expect(compiled.querySelector('[role="status"]')).toBeNull();
   });
+
+  describe('the save action per child', () => {
+    const saveError = 'Unable to save the notes.';
+
+    // One deferred updateHygieneNotes per child, so a test finishes each child's request on its own.
+    async function setupPerChild() {
+      const pending = new Map<string, { resolve: () => void; reject: (reason: unknown) => void }>();
+      const updateHygieneNotes = vi.fn<SleepDiaryService['updateHygieneNotes']>(
+        (childId) =>
+          new Promise<void>((resolve, reject) => {
+            pending.set(childId, { resolve, reject });
+          }),
+      );
+      const result = await setup({ updateHygieneNotes });
+
+      async function switchTo(childId: string) {
+        result.fixture.componentRef.setInput('childId', childId);
+        await settle(result.fixture);
+      }
+
+      async function save() {
+        result.textarea.value = 'No screens';
+        result.textarea.dispatchEvent(new Event('input'));
+        await settle(result.fixture);
+        result.save.click();
+        await settle(result.fixture);
+      }
+
+      async function fail(childId: string) {
+        pending.get(childId)!.reject(new Error('boom'));
+        await settle(result.fixture);
+      }
+
+      return { ...result, switchTo, save, fail, pending };
+    }
+
+    it('case 1: shows no error for the new child when the failure came before the switch', async () => {
+      const { compiled, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      await fail('child-1');
+      expect(compiled.textContent).toContain(saveError);
+
+      await switchTo('child-2');
+
+      expect(compiled.textContent).not.toContain(saveError);
+    });
+
+    it('case 2: shows no error for the new child when the first child’s save fails after the switch', async () => {
+      const { compiled, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      await switchTo('child-2');
+      await fail('child-1');
+
+      expect(compiled.textContent).not.toContain(saveError);
+    });
+
+    it('case 3: keeps the first child’s error off the second child’s page until the second fails, and shows it again on return', async () => {
+      const { compiled, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      await fail('child-1');
+      await switchTo('child-2');
+      expect(compiled.textContent).not.toContain(saveError);
+
+      await save();
+      expect(compiled.textContent).not.toContain(saveError);
+      await fail('child-2');
+      expect(compiled.textContent).toContain(saveError);
+
+      await switchTo('child-1');
+      expect(compiled.textContent).toContain(saveError);
+    });
+
+    it('keeps Saved. for the child on screen when the other child’s save succeeds later', async () => {
+      const { fixture, compiled, switchTo, save, pending } = await setupPerChild();
+      const status = () => compiled.querySelector('[role="status"]')?.textContent?.trim();
+
+      await save();
+      await switchTo('child-2');
+      await save();
+      pending.get('child-2')!.resolve();
+      // The parent passes the saved notes back in.
+      fixture.componentRef.setInput('notes', 'No screens');
+      await settle(fixture);
+      expect(status()).toBe('Saved.');
+
+      pending.get('child-1')!.resolve();
+      await settle(fixture);
+      expect(status()).toBe('Saved.');
+    });
+
+    it('case 4: keeps the first child’s Save disabled while it is pending, and the second child’s enabled', async () => {
+      const { fixture, compiled, switchTo, save, pending } = await setupPerChild();
+      const button = () => compiled.querySelector('button') as HTMLButtonElement;
+
+      await save();
+      expect(button().disabled).toBe(true);
+
+      await switchTo('child-2');
+      expect(button().disabled).toBe(false);
+
+      await switchTo('child-1');
+      expect(button().disabled).toBe(true);
+
+      pending.get('child-1')!.resolve();
+      await settle(fixture);
+
+      expect(button().disabled).toBe(false);
+    });
+  });
 });

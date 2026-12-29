@@ -487,42 +487,265 @@ describe('GuardianFirstThen', () => {
     expect(compiled.textContent).toContain('Could not');
   });
 
-  it('clears the action error when switching child', async () => {
+  const twoChildren = () => [child('emil', 'Emil'), child('ida', 'Ida')];
+  const twoBoards = () => ({ emil: view(board()), ida: view(board()) });
+
+  function setTitle(compiled: HTMLElement, value: string): void {
+    const input = compiled.querySelector<HTMLInputElement>('#firstThenFirstTitle')!;
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  }
+
+  const rejections: [string, () => unknown][] = [
+    ['the board-changed error', changedError],
+    [
+      'the concurrency-conflict error',
+      () => new HttpErrorResponse({ status: 409, error: { code: 'concurrency_conflict' } }),
+    ],
+    ['a generic failure', () => new HttpErrorResponse({ status: 500 })],
+  ];
+  const outcomeOf = (compiled: HTMLElement, reason: string) =>
+    reason === 'a generic failure' ? errorAlert(compiled) : statusNote(compiled);
+
+  for (const [reason, makeError] of rejections) {
+    it(`does not show ${reason} under the other child and shows it again on return`, async () => {
+      const { fixture, compiled } = await setup({
+        children: twoChildren(),
+        views: twoBoards(),
+        firstThen: {
+          act: vi.fn(async () => {
+            throw makeError();
+          }),
+        },
+      });
+      button(compiled, 'End board')!.click();
+      await settle(fixture);
+      expect(outcomeOf(compiled, reason)).not.toBeNull();
+
+      await switchTo(fixture, compiled, 1);
+      expect(errorAlert(compiled)).toBeNull();
+      expect(statusNote(compiled)).toBeNull();
+
+      await switchTo(fixture, compiled, 0);
+      expect(outcomeOf(compiled, reason)).not.toBeNull();
+    });
+
+    it(`reports ${reason} for a request that fails after the switch under its own child`, async () => {
+      const pending = deferred<FirstThenBoard>();
+      const { fixture, compiled } = await setup({
+        children: twoChildren(),
+        views: twoBoards(),
+        firstThen: { act: vi.fn(() => pending.promise) },
+      });
+      button(compiled, 'End board')!.click();
+      await settle(fixture);
+      await switchTo(fixture, compiled, 1);
+
+      pending.reject(makeError());
+      await settle(fixture);
+      expect(errorAlert(compiled)).toBeNull();
+      expect(statusNote(compiled)).toBeNull();
+
+      await switchTo(fixture, compiled, 0);
+      expect(outcomeOf(compiled, reason)).not.toBeNull();
+    });
+  }
+
+  it('shows nothing anywhere when a request succeeds after the switch', async () => {
+    const pending = deferred<FirstThenBoard>();
     const { fixture, compiled } = await setup({
-      children: [child('emil', 'Emil'), child('ida', 'Ida')],
-      views: { emil: view(board()), ida: view(none) },
+      children: twoChildren(),
+      views: twoBoards(),
+      firstThen: { act: vi.fn(() => pending.promise) },
+    });
+    button(compiled, 'End board')!.click();
+    await settle(fixture);
+    await switchTo(fixture, compiled, 1);
+
+    pending.resolve(board());
+    await settle(fixture);
+    expect(errorAlert(compiled)).toBeNull();
+    expect(statusNote(compiled)).toBeNull();
+
+    await switchTo(fixture, compiled, 0);
+    expect(errorAlert(compiled)).toBeNull();
+    expect(statusNote(compiled)).toBeNull();
+  });
+
+  it('shows a failure of the other child under that child only', async () => {
+    const { fixture, compiled } = await setup({
+      children: twoChildren(),
+      views: twoBoards(),
       firstThen: {
-        act: vi.fn(async () => {
-          throw new HttpErrorResponse({ status: 500 });
+        act: vi.fn(async (childId: string) => {
+          if (childId === 'ida') {
+            throw new HttpErrorResponse({ status: 500 });
+          }
+          return board();
         }),
       },
     });
+    await switchTo(fixture, compiled, 1);
     button(compiled, 'End board')!.click();
     await settle(fixture);
     expect(errorAlert(compiled)).not.toBeNull();
 
-    await switchTo(fixture, compiled, 1);
-
+    await switchTo(fixture, compiled, 0);
     expect(errorAlert(compiled)).toBeNull();
   });
 
-  it('clears the changed note when switching child', async () => {
-    const { fixture, compiled } = await setup({
-      children: [child('emil', 'Emil'), child('ida', 'Ida')],
-      views: { emil: view(board()), ida: view(none) },
+  it('keeps the busy state per child while an action runs', async () => {
+    const pending = deferred<FirstThenBoard>();
+    const { fixture, compiled, firstThen } = await setup({
+      children: twoChildren(),
+      views: twoBoards(),
       firstThen: {
-        act: vi.fn(async () => {
-          throw changedError();
-        }),
+        act: vi.fn(async (childId: string) => (childId === 'emil' ? pending.promise : board())),
       },
     });
-    button(compiled, 'End board')!.click();
+    button(compiled, 'Mark done')!.click();
     await settle(fixture);
-    expect(statusNote(compiled)).not.toBeNull();
+    expect(button(compiled, 'Mark done')!.disabled).toBe(true);
 
     await switchTo(fixture, compiled, 1);
+    expect(button(compiled, 'Mark done')!.disabled).toBe(false);
+    expect(button(compiled, 'End board')!.disabled).toBe(false);
+    button(compiled, 'End board')!.click();
+    await settle(fixture);
+    expect(firstThen.act).toHaveBeenCalledWith('ida', 'end', 3);
 
-    expect(statusNote(compiled)).toBeNull();
+    await switchTo(fixture, compiled, 0);
+    expect(button(compiled, 'Mark done')!.disabled).toBe(true);
+    expect(button(compiled, 'End board')!.disabled).toBe(true);
+    expect(button(compiled, 'Show to Emil')!.disabled).toBe(true);
+
+    pending.resolve(board());
+    await settle(fixture);
+    expect(button(compiled, 'Mark done')!.disabled).toBe(false);
+    expect(button(compiled, 'End board')!.disabled).toBe(false);
+  });
+
+  describe('two board saves in flight', () => {
+    async function twoSaves() {
+      const saves = { emil: deferred<FirstThenBoard>(), ida: deferred<FirstThenBoard>() };
+      const ctx = await setup({
+        children: twoChildren(),
+        views: { emil: view(none), ida: view(none) },
+        firstThen: {
+          setBoard: vi.fn((childId: string) => saves[childId as 'emil' | 'ida'].promise),
+        },
+      });
+      const { fixture, compiled } = ctx;
+      chip(compiled, 'Homework')!.click();
+      chip(compiled, 'iPad')!.click();
+      await settle(fixture);
+      button(compiled, 'Show to Emil')!.click();
+      await settle(fixture);
+
+      await switchTo(fixture, compiled, 1);
+      // The shared form still holds Emil's draft, and Ida's save button isn't held up by Emil's.
+      expect(button(compiled, 'Show to Ida')!.disabled).toBe(false);
+      setTitle(compiled, 'Reading');
+      await settle(fixture);
+      button(compiled, 'Show to Ida')!.click();
+      await settle(fixture);
+      expect(ctx.firstThen.setBoard).toHaveBeenCalledTimes(2);
+      expect(button(compiled, 'Show to Ida')!.disabled).toBe(true);
+      return { ...ctx, saves };
+    }
+
+    it('keeps typing and offers nothing to the other child when the first save finishes first', async () => {
+      const { fixture, compiled, saves } = await twoSaves();
+
+      saves.emil.resolve(board());
+      await settle(fixture);
+      expect(compiled.querySelector<HTMLInputElement>('#firstThenFirstTitle')!.value).toBe(
+        'Reading',
+      );
+      expect(button(compiled, 'Show to Ida')!.disabled).toBe(true);
+
+      saves.ida.resolve(board());
+      await settle(fixture);
+      expect(compiled.querySelector<HTMLInputElement>('#firstThenFirstTitle')!.value).toBe('');
+      expect(button(compiled, 'Show to Ida')!.disabled).toBe(true);
+    });
+
+    it('keeps typing and offers nothing to the other child when the second save finishes first', async () => {
+      const { fixture, compiled, saves } = await twoSaves();
+
+      saves.ida.resolve(board());
+      await settle(fixture);
+      expect(compiled.querySelector<HTMLInputElement>('#firstThenFirstTitle')!.value).toBe('');
+
+      setTitle(compiled, 'Later');
+      await settle(fixture);
+      saves.emil.resolve(board());
+      await settle(fixture);
+      expect(compiled.querySelector<HTMLInputElement>('#firstThenFirstTitle')!.value).toBe('Later');
+    });
+  });
+
+  describe('the same board sent to both children', () => {
+    async function sameBoardTwice() {
+      const saves = { emil: deferred<FirstThenBoard>(), ida: deferred<FirstThenBoard>() };
+      const ctx = await setup({
+        children: twoChildren(),
+        views: { emil: view(none), ida: view(none) },
+        firstThen: {
+          setBoard: vi.fn((childId: string) => saves[childId as 'emil' | 'ida'].promise),
+        },
+      });
+      const { fixture, compiled } = ctx;
+      chip(compiled, 'Homework')!.click();
+      chip(compiled, 'iPad')!.click();
+      await settle(fixture);
+      button(compiled, 'Show to Emil')!.click();
+      await settle(fixture);
+      await switchTo(fixture, compiled, 1);
+      button(compiled, 'Show to Ida')!.click();
+      await settle(fixture);
+      expect(ctx.firstThen.setBoard).toHaveBeenCalledTimes(2);
+
+      const firstTitle = () =>
+        compiled.querySelector<HTMLInputElement>('#firstThenFirstTitle')!.value;
+      return { ...ctx, saves, firstTitle };
+    }
+
+    it('keeps the board in the form for a retry when the second save fails after the first succeeded', async () => {
+      const { fixture, compiled, saves, firstTitle } = await sameBoardTwice();
+
+      saves.emil.resolve(board());
+      await settle(fixture);
+      expect(firstTitle()).toBe('Homework');
+
+      saves.ida.reject(new HttpErrorResponse({ status: 500 }));
+      await settle(fixture);
+      expect(errorAlert(compiled)).not.toBeNull();
+      expect(firstTitle()).toBe('Homework');
+    });
+
+    it('keeps the board for the pending save when the guardian is back on the first child', async () => {
+      const { fixture, compiled, saves, firstTitle } = await sameBoardTwice();
+
+      await switchTo(fixture, compiled, 0);
+      saves.emil.resolve(board());
+      await settle(fixture);
+      expect(firstTitle()).toBe('Homework');
+
+      saves.ida.resolve(board());
+      await settle(fixture);
+      expect(firstTitle()).toBe('');
+    });
+
+    it('empties the form once both saves succeeded', async () => {
+      const { fixture, saves, firstTitle } = await sameBoardTwice();
+
+      saves.emil.resolve(board());
+      saves.ida.resolve(board());
+      await settle(fixture);
+
+      expect(firstTitle()).toBe('');
+    });
   });
 
   it('clears the changed note when the next action succeeds', async () => {
