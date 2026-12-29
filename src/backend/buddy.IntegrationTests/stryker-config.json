@@ -7,7 +7,6 @@
     },
     "concurrency": 8,
     "mutation-level": "Standard",
-    "language-version": "Preview",
     "additional-timeout": 5000,
     "mutate": [
       "**/*.cs",
