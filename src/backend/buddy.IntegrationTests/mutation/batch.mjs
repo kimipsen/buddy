@@ -55,7 +55,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { classifyFiles, pruneProgress, readProgress, recordBatch, writeProgress } from './lib/progress.mjs';
 import { DEFAULT_MAX_FILES, assignShards, describeBatch, planAll } from './lib/plan.mjs';
-import { dropMissing, mergeRecheck, mergeResults, openSurvivors, readResults, reduceRecheck, reduceReport, unsettledSurvivors, writeResults } from './lib/results.mjs';
+import { dropMissing, keepSpanKills, mergeRecheck, mergeResults, openSurvivors, readResults, reduceRecheck, reduceReport, unsettledSurvivors, writeResults } from './lib/results.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SCOPED_CONFIG = resolve(here, '../../../../.claude/skills/mutation-fix-backend/scoped-config.mjs');
@@ -514,7 +514,7 @@ async function recheck({ batch, entries, report, desc, by, dir, strykerRun, file
     if (whole.discarded || whole.failure) return whole;
     coverage = whole.coverage;
     const wholeEntries = reduceRecheck(whole.report, files, stamp(), whole.coverage);
-    for (const p of unsettled) again[p] = wholeEntries[p];
+    for (const p of unsettled) again[p] = keepSpanKills(again[p], wholeEntries[p]);
     const still = unsettled.filter((p) => unsettledSurvivors(entries[p], again[p]).length).length;
     note = `${withSurvivors.length - unsettled.length} file(s) by spans, ${unsettled.length} whole (spans did not settle them)${still ? `, ${still} not settled at all` : ''}`;
   }

@@ -257,6 +257,22 @@ describe('the survivor re-check', () => {
     assert.equal(calls().filter((c) => c.patterns[0].startsWith('Features/D1/U/A.cs')).length, 3); // whole-file run too
   });
 
+  it('does not repeat a whole-suite re-check for a survivor it reports as not verified', async () => {
+    // code outside Features/ with tests of its own is re-checked against the whole suite (perTest)
+    for (const [dir, file, text] of [['buddy/Common', 'X.cs', 'class X {}'], ['buddy.IntegrationTests/Common', 'T.cs', fact('Common')]]) {
+      mkdirSync(join(tree.root, dir), { recursive: true });
+      writeFileSync(join(tree.root, dir, file), text);
+    }
+    await go([], { env: { STUB_SURVIVE: 'Common/X.cs', STUB_RECHECK_NOCOVERAGE: '1' } });
+    const x = calls().filter((c) => c.patterns[0].startsWith('Common/X.cs'));
+    assert.deepEqual(x.map((c) => c.coverage), ['off', 'perTest']);
+    const entry = results()['Common/X.cs'];
+    assert.equal(entry.counts.survived, 1);
+    assert.equal(entry.survivors[0].status, 'Survived');
+    const row = JSON.parse(readFileSync(join(tree.root, 'reports/batch-run.json'), 'utf8')).batches.find((b) => b.key.startsWith('Common'));
+    assert.equal(row.recheckInconclusive, 1);
+  });
+
   it('a first batch whose re-check hits the deadline exits non-zero and says to lower --max-files', async () => {
     const lines = [];
     const r = await go(['--max-minutes', '0.05', '--min-batch-minutes', '0.001'], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs', STUB_HANG_RECHECK: '1' }, log: (l) => lines.push(l) });

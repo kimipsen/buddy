@@ -205,7 +205,7 @@ jobs:
             if [ -f "$log" ]; then
               grep -E 'total mutants will be tested|The final mutation score is' "$log" | sed 's/^\[[^]]*\] //' || true
               echo
-              echo "NoCoverage in this score is not verified: in test-filtered runs with \`perTest\` coverage analysis, Stryker reported NoCoverage for mutants that a run with coverage analysis \`off\` killed (example: \`ArchiveBabysitter\`). Treat a NoCoverage mutant here as unchecked, not as proof that no test reaches it."
+              echo "NoCoverage in this score is not verified: this run uses \`perTest\` coverage analysis, with which Stryker has reported NoCoverage for mutants that a run with coverage analysis \`off\` killed (example: \`ArchiveBabysitter\`). Treat a NoCoverage mutant here as unchecked, not as proof that no test reaches it."
             else
               echo "No Stryker log was written."
             fi

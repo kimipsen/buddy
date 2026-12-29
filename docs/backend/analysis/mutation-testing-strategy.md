@@ -227,7 +227,7 @@ slice 2; slice 2 removes most of the 86 % that is container start, and its "afte
 the default can come down). The shard mechanism is built for any count, and `MUTATION_BACKEND_SHARDS`
 overrides the default. Because these are local numbers, 8 stays the default until a CI batch table exists.
 The `t` and `s` inputs here were measured with `perTest` coverage analysis; "Coverage analysis: `off` with a
-test filter (#361)" below measures them again with it `off` and says whether this gate's outcome changes.
+test filter (#361)" below measured them again with it `off`; this gate's outcome did not change.
 
 ### Sizing rule for `--max-files`, and the defaults
 
@@ -242,8 +242,8 @@ for the start cost and the survivor re-check.
   more than 4 hours at these speeds, which never fits in the budget). After slice 2 `t` shrinks and the
   rule is applied again to its "after" numbers.
 - **Coverage analysis.** The `t` and `s` above were measured with `perTest`. Filtered batches now run with
-  coverage analysis `off` (see "Coverage analysis: `off` with a test filter (#361)" below), so the rule is
-  applied again to those numbers once they are filled in.
+  coverage analysis `off` (see "Coverage analysis: `off` with a test filter (#361)" below), so the rule was
+  applied again to those numbers there. The default stays 100 files.
 - **Default concurrency** = `min(nproc, 4)`: 4 on the runner. Eight processes would need about 10.6 GB
   for the containers alone (4 took about 5.3 GB), and the measured speed-up from 2 to 4 is only 35 to
   26 s per mutant.
@@ -355,11 +355,11 @@ reaches this code".
 - The score is (killed + timeout) / (killed + timeout + survived + no coverage). Not verified, compile
   errors and ignored mutants are not in it.
 - `batch.mjs` reads the coverage mode each pass ran with. The survivor re-check treats a survivor that the
-  re-check lists as not verified as unsettled: it stays a survivor and is not credited as killed.
+  re-check lists as not verified as a survivor: it is not credited as killed, and the run is not repeated for it.
 - The fingerprint includes the coverage rules (`COVERAGE_RULES`), so the first nightly after the change
   tests every file again.
-- The scoped workflow summary says that `NoCoverage` in a score from a filtered `perTest` run is not
-  verified.
+- The scoped workflow summary says that `NoCoverage` in its score is not verified, because that run has no
+  test filter and so uses `perTest`.
 
 ### Measurement (local, 2026-12-29)
 

@@ -149,17 +149,41 @@ const sameMutant = (a, b) =>
   a.line === b.line && a.mutator === b.mutator && a.original === b.original && a.replacement === b.replacement;
 
 /**
- * The survivors a re-check entry says nothing about: neither killed nor surviving there. A mutant
- * the re-check lists as unverified (perTest NoCoverage) is not evidence either way, so it stays
- * unsettled.
+ * The survivors a re-check entry says nothing about, so a whole-file run may still find them. A
+ * mutant the re-check lists as unverified (perTest NoCoverage) was found: another perTest run would
+ * say the same, so it is not returned here, and mergeRecheck keeps it as a survivor.
  */
 export function unsettledSurvivors(entry, again) {
-  const reported = [...again.survivors, ...again.killed];
+  const reported = [...again.survivors, ...again.killed, ...(again.unverified ?? [])];
   return openSurvivors(entry).filter((s) => {
     const at = reported.findIndex((r) => sameMutant(r, s));
     if (at !== -1) reported.splice(at, 1);
     return at === -1;
   });
+}
+
+/**
+ * The re-check entry of a file that was run by spans and then whole: the whole-file view, except that
+ * a mutant the span run killed stays killed (a perTest run can report it as NoCoverage afterwards).
+ */
+export function keepSpanKills(span, whole) {
+  const next = { ...whole, survivors: [...whole.survivors], killed: [...whole.killed], unverified: [...(whole.unverified ?? [])] };
+  const seen = [...whole.killed];
+  for (const k of span.killed) {
+    const at = seen.findIndex((r) => sameMutant(r, k));
+    if (at !== -1) {
+      seen.splice(at, 1);
+      continue;
+    }
+    for (const list of [next.survivors, next.unverified]) {
+      const i = list.findIndex((r) => sameMutant(r, k));
+      if (i === -1) continue;
+      list.splice(i, 1);
+      break;
+    }
+    next.killed.push(k);
+  }
+  return next;
 }
 
 /**

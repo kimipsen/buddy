@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import {
-  dropMissing, emptyCounts, mergeRecheck, mergeResults, notVerifiedMutants, openSurvivors, originalSnippet, readResults, reduceRecheck,
+  dropMissing, emptyCounts, keepSpanKills, mergeRecheck, mergeResults, notVerifiedMutants, openSurvivors, originalSnippet, readResults, reduceRecheck,
   reduceReport, unsettledSurvivors, writeResults,
 } from './results.mjs';
 
@@ -155,10 +155,27 @@ describe('re-check with unverified mutants', () => {
     assert.deepEqual(merged.a.counts, entry.counts);
   });
 
-  test('it is still unsettled: unverified is no evidence either way', () => {
-    assert.deepEqual(unsettledSurvivors(entry, again({ unverified: [{ ...s, status: 'NoCoverage' }] })), [s]);
+  test('a whole-file run is not needed for it: only a mutant the re-check does not list is unsettled', () => {
+    assert.deepEqual(unsettledSurvivors(entry, again({ unverified: [{ ...s, status: 'NoCoverage' }] })), []);
+    assert.deepEqual(unsettledSurvivors(entry, again({})), [s]);
     assert.deepEqual(unsettledSurvivors(entry, again({ survivors: [s] })), []);
     assert.deepEqual(unsettledSurvivors(entry, again({ killed: [s] })), []);
+  });
+
+  test('a kill of the span run survives a whole-file run that reports it as unverified or surviving', () => {
+    const u = { ...s, status: 'NoCoverage' };
+    for (const whole of [again({ unverified: [u] }), again({ survivors: [s] }), again({}), again({ killed: [s] })]) {
+      const kept = keepSpanKills(again({ killed: [s] }), whole);
+      assert.deepEqual(kept.killed, [s]);
+      assert.equal(mergeRecheck({ a: entry }, { a: kept }, 'suite').a.counts.killed, 1);
+    }
+  });
+
+  test('one span kill does not credit an identical twin that still survives', () => {
+    const two = { ...entry, counts: { ...emptyCounts(), survived: 2 }, survivors: [s, { ...s }] };
+    const kept = keepSpanKills(again({ killed: [s] }), again({ killed: [s], survivors: [s] }));
+    const { counts } = mergeRecheck({ a: two }, { a: kept }, 'suite').a;
+    assert.deepEqual([counts.killed, counts.survived], [1, 1]);
   });
 
   test('a re-check without unverified[] (an off run) merges as before', () => {

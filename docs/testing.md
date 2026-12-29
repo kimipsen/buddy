@@ -219,8 +219,8 @@ which was 86 % of its time. Useful flags (all in the header of
 the files per batch (default 100), `--max-minutes N` the time budget,
 `--concurrency N` the test processes (default the lower of the CPU count and 4),
 `--shard I --shards N` runs one slice, `--rerun-changed` also queues files whose
-fingerprint changed, and `--reset` forgets the progress. A batch's tests are
-filtered, so it runs with coverage analysis `off` (see "Coverage analysis and
+fingerprint changed, and `--reset` forgets the progress. A batch with a test
+filter runs with coverage analysis `off` (see "Coverage analysis and
 `NoCoverage`" below). Progress is
 `.backend-mutation-progress` and `backend-mutation-results.json` in the current
 folder (git-ignored). `task test:mutation:backend:batch:scripts` runs the Node
@@ -369,8 +369,8 @@ pass over the backend takes several nights. A manual run can also pick
   more. Use 1 for the first two manual runs.
 - **Batches.** At most 100 files (`MAX_FILES` in the workflow, `--max-files`),
   a use case's folder stays whole, and each batch runs only the tests of its own
-  folder, its parent or its feature (the whole suite when it has none), with
-  coverage analysis `off`. Each job
+  folder, its parent or its feature with coverage analysis `off`,
+  or the whole suite with `perTest` when it has no tests of its own. Each job
   runs up to 4 test processes against one shared set of containers, started
   fresh for every batch. Files without mutants (interfaces, records) count as
   covered.
@@ -397,8 +397,8 @@ pass over the backend takes several nights. A manual run can also pick
   errors, ignored and not verified mutants are left out. `Timeout` counts as detected but
   proves little, so many of them are listed on their own.
 - **Coverage analysis and `NoCoverage`.** A run with a test filter uses
-  `coverage-analysis: off`, so every mutant runs against the filtered tests and
-  there is no whole-suite coverage pass first. Without a filter the config's
+  `coverage-analysis: off`, so every mutant runs against the filtered tests.
+  Without a filter the config's
   `perTest` stays. In a filtered `perTest` run Stryker reported `NoCoverage` for
   mutants that a run with `off` killed (example: `ArchiveBabysitter`), so the
   results keep the `NoCoverage` mutants of `perTest` runs apart as **not
