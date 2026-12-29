@@ -120,12 +120,4 @@ internal static class ChecklistTestHelpers
         await fixture.Host.Services.GetRequiredService<ITaskTemplateEventStore>().ReadAsync(new TaskTemplateId(templateId), CancellationToken.None);
 
     public static string ErrorCode(IScenarioResult response) => response.ReadAsJson<buddy.Common.ErrorEnvelope>().Code;
-
-    // "Today" as the calendars the tests create see it (CalendarTestHelpers.DefaultTimeZone).
-    public static DateOnly CalendarToday()
-    {
-        var zone = TimeZoneInfo.FindSystemTimeZoneById(Calendars.CalendarTestHelpers.DefaultTimeZone);
-
-        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).Date);
-    }
 }
