@@ -1,7 +1,7 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   AssignableMember,
@@ -9,7 +9,6 @@ import {
   CalendarsService,
   TaskCompletion,
 } from '../../../core/calendars.service';
-import { toIsoDateInTimeZone } from '../../../core/date-utils';
 import { CurrentUser, UsersService } from '../../../core/users.service';
 import { PER_ITEM_REQUEST_CONCURRENCY } from '../../../core/map-with-concurrency';
 import { TasksToday } from './tasks-today';
@@ -38,7 +37,18 @@ describe('TasksToday', () => {
     language: 'en',
   };
 
-  const today = toIsoDateInTimeZone(new Date(), currentUser.timeZoneId);
+  const today = '2026-03-10';
+
+  // Midday, so the times an hour or two from now that the tests use stay on the same day. On the
+  // real clock they cross midnight late in the evening, which splits a routine into two rows.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(`${today}T12:00:00Z`));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   function task(overrides: Partial<FlatOccurrence<CalendarOccurrence>> = {}): CalendarOccurrence {
     return nestOccurrence<CalendarOccurrence>({

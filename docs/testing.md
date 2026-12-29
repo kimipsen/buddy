@@ -310,31 +310,34 @@ needed.
 
 A full frontend run doesn't fit in one job, so the job works through the
 source files in batches with `scripts/mutation-batch.sh` on all runner vCPUs,
-for up to 230 minutes. Then it stops and caches its progress
-(`reports/stryker-incremental.json` and `.mutation-batch-progress`), and the
-next run carries on from there. A first pass over every file takes a few
+for up to 230 minutes. Then it stops and uploads its progress
+(`reports/stryker-incremental.json` and `.mutation-batch-progress`) as the
+`stryker-progress` artifact, and the next run carries on from there
+(`scripts/mutation-restore-progress.sh`). It isn't kept in the Actions cache,
+because the image builds fill that to its 10 GB limit and the progress was
+evicted between nights. A first pass over every file takes a few
 nights. After that, a night only re-runs the files whose source or specs
-changed. With no cache (first run, or evicted after 7 days unused), the run
+changed. With no artifact (first run, or expired after 30 days), the run
 starts from the committed `stryker-incremental.json` and goes through every
 file again.
 
-The cache restore replaces the committed report, so the workflow first keeps a
+The progress restore replaces the committed report, so the workflow first keeps a
 copy and passes it to the batch script as `--baseline`. A file whose hash in
 `reports/mutation-fingerprints.json` (see below) matches its current source and
-specs, while the cached progress has an older hash or none, takes its results
+specs, while the saved progress has an older hash or none, takes its results
 from the committed report and counts as covered. That way survivors fixed and
 committed with `/mutation-fix` disappear the next night, instead of the
-pre-fix results in the cache being reported again until the batches reach the
+pre-fix results in the saved progress being reported again until the batches reach the
 file.
 
 With the command test runner, Stryker stores the whole test output of every
 mutant run as its `statusReason`, which pushed the report past GitHub's 100 MB
 file limit. When the batch script exits, `scripts/mutation-slim-report.mjs`
-keeps only the last 1000 characters of each reason, so both the cached and the
+keeps only the last 1000 characters of each reason, so both the saved and the
 committed report stay small. It also drops report entries for files that were
 deleted or fall outside the `mutate` globs in `stryker.conf.json`, which
 Stryker never re-tests and which would otherwise stay in the score for good.
-The workflow runs it once more before saving the cache. When the time budget
+The workflow runs it once more before saving the progress. When the time budget
 stops a batch mid-run, the script puts back the report from before that batch,
 so a half-run batch adds no findings and is re-run next time (it runs Stryker
 directly, not through `npx`, so `timeout` waits for Stryker to finish writing).
@@ -396,7 +399,7 @@ the line, the mutator, and the original and replacement code.
   and the change may already have fixed them, so its mutants stay out of the
   score and the checklist until a later night re-runs it.
 - **Untested files.** A file without any results, for example because the
-  progress cache was lost and the run didn't get to it, says nothing about its
+  saved progress was lost and the run didn't get to it, says nothing about its
   mutants. `scripts/mutation-batch.sh --untested` lists these files. They still
   count for the grouping, and an open issue that lists one is neither rewritten
   nor closed until every file it lists has results again (`mutation-issue.mjs
