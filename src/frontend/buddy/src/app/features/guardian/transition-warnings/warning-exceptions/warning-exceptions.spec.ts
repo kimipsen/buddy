@@ -54,13 +54,22 @@ const FOOTBALL: ItemWarningOverrideDetail = {
 describe('WarningExceptions', () => {
   afterEach(() => vi.useRealTimers());
 
-  async function setup(overrides: ItemWarningOverrideDetail[] = []) {
+  async function setup(
+    overrides: ItemWarningOverrideDetail[] = [],
+    apiOverrides: Partial<
+      Record<'setOverride' | 'clearOverride', (...args: never[]) => unknown>
+    > = {},
+  ) {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 9, 13, 9, 0));
     const updated = { childId: 'c1', overrides: [] } as unknown as ChildTransitionWarnings;
     const api = {
       setOverride: vi.fn(async () => updated),
       clearOverride: vi.fn(async () => undefined),
+      ...apiOverrides,
+    } as {
+      setOverride: ReturnType<typeof vi.fn>;
+      clearOverride: ReturnType<typeof vi.fn>;
     };
     const calendars = {
       listOccurrencesInRange: vi.fn(async () => [
@@ -204,5 +213,146 @@ describe('WarningExceptions', () => {
 
     expect(api.clearOverride).toHaveBeenCalledWith('c1', 'football');
     expect(removed).toHaveBeenCalledWith('football');
+  });
+
+  describe('the save and remove actions per child', () => {
+    const genericError = 'Couldn’t save the exception. Try again.';
+    const tooMany = 'at most 100 exceptions';
+
+    // One deferred setOverride / clearOverride per child, so a test finishes each child's request alone.
+    async function setupPerChild(overrides: ItemWarningOverrideDetail[] = []) {
+      const pending = new Map<string, { resolve: () => void; reject: (reason: unknown) => void }>();
+      const deferred = (childId: string) =>
+        new Promise<never>((resolve, reject) => {
+          pending.set(childId, { resolve: resolve as () => void, reject });
+        });
+      const result = await setup(overrides, {
+        setOverride: (childId: string) => deferred(childId),
+        clearOverride: (childId: string) => deferred(childId),
+      });
+      const { fixture, element } = result;
+
+      async function switchTo(childId: string) {
+        fixture.componentRef.setInput('childId', childId);
+        await settle(fixture);
+      }
+
+      async function save() {
+        if (!element.querySelector('select')) {
+          button(element, 'Add exception').click();
+          await settle(fixture);
+        }
+        const select = element.querySelector('select') as HTMLSelectElement;
+        select.value = 'swim';
+        select.dispatchEvent(new Event('change'));
+        await settle(fixture);
+        button(element, 'Save exception').click();
+        await settle(fixture);
+      }
+
+      async function fail(childId: string, code?: string) {
+        pending
+          .get(childId)!
+          .reject(
+            code ? new HttpErrorResponse({ status: 409, error: { code } }) : new Error('boom'),
+          );
+        await settle(fixture);
+      }
+
+      return { ...result, switchTo, save, fail, pending };
+    }
+
+    it('shows no error for the new child when the failure came before the switch', async () => {
+      const { element, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      await fail('c1');
+      expect(element.textContent).toContain(genericError);
+
+      await switchTo('c2');
+
+      expect(element.textContent).not.toContain(genericError);
+    });
+
+    it('shows no error for the new child when the first child’s save fails after the switch', async () => {
+      const { element, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      await switchTo('c2');
+      await fail('c1', 'too_many_warning_overrides');
+
+      expect(element.textContent).not.toContain(tooMany);
+      expect(element.textContent).not.toContain(genericError);
+    });
+
+    it('keeps the first child’s error off the second child’s page until the second fails, and shows it again on return', async () => {
+      const { element, switchTo, save, fail } = await setupPerChild();
+
+      await save();
+      await fail('c1', 'too_many_warning_overrides');
+      await switchTo('c2');
+      expect(element.textContent).not.toContain(tooMany);
+
+      await save();
+      await fail('c2');
+      expect(element.textContent).toContain(genericError);
+      expect(element.textContent).not.toContain(tooMany);
+
+      await switchTo('c1');
+      expect(element.textContent).toContain(tooMany);
+    });
+
+    it('keeps the second child’s Save enabled while the first child’s save is pending', async () => {
+      const { element, switchTo, save } = await setupPerChild();
+
+      await save();
+      expect(button(element, 'Save exception').disabled).toBe(true);
+
+      await switchTo('c2');
+      expect(button(element, 'Save exception').disabled).toBe(false);
+    });
+
+    it('leaves the second child’s open form and emits nothing when the first child’s save succeeds late', async () => {
+      const { fixture, element, switchTo, save, pending, saved } = await setupPerChild();
+
+      await save();
+      await switchTo('c2');
+      pending.get('c1')!.resolve();
+      await settle(fixture);
+
+      expect(element.querySelector('select')).not.toBeNull();
+      expect(saved).not.toHaveBeenCalled();
+    });
+
+    it('shows no remove error for the new child when the first child’s remove fails after the switch', async () => {
+      const { fixture, element, switchTo, fail } = await setupPerChild([FOOTBALL]);
+
+      (
+        element.querySelector(
+          '[aria-label="Remove the exception for Football"]',
+        ) as HTMLButtonElement
+      ).click();
+      await settle(fixture);
+      await switchTo('c2');
+      await fail('c1');
+
+      expect(element.textContent).not.toContain(genericError);
+    });
+
+    it('does not emit removed when the first child’s remove succeeds after the switch', async () => {
+      const { fixture, element, switchTo, pending, removed } = await setupPerChild([FOOTBALL]);
+
+      (
+        element.querySelector(
+          '[aria-label="Remove the exception for Football"]',
+        ) as HTMLButtonElement
+      ).click();
+      await settle(fixture);
+      await switchTo('c2');
+      pending.get('c1')!.resolve();
+      await settle(fixture);
+
+      expect(removed).not.toHaveBeenCalled();
+    });
   });
 });

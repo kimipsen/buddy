@@ -12,6 +12,7 @@ import {
   TOO_MANY_WARNING_OVERRIDES,
   TransitionWarningsService,
 } from '../../../../core/transition-warnings.service';
+import { createChildAction } from '../../../../shared/action-state/child-action';
 import { Toggle } from '../../../../shared/toggle/toggle';
 import { LeadChips } from '../lead-chips/lead-chips';
 import { Icon } from '../../../../shared/icon/icon';
@@ -50,8 +51,14 @@ export class WarningExceptions {
   protected readonly itemId = signal('');
   protected readonly never = signal(false);
   protected readonly leadMinutes = signal<number[]>([10]);
-  protected readonly busy = signal(false);
-  protected readonly error = signal<string | null>(null);
+  // Save ('add') and remove (the override's item id) keep their state per child, so a request that
+  // finishes after the page switched child reports under its own child.
+  private readonly action = createChildAction<string>(this.childId);
+  protected readonly busy = this.action.busy;
+  protected readonly error = computed(() => {
+    const state = this.action.state();
+    return state.status === 'error' ? state.message : null;
+  });
 
   // Only asked for once "Add exception" opens.
   private readonly upcoming = resource({
@@ -84,12 +91,12 @@ export class WarningExceptions {
     this.itemId.set('');
     this.never.set(false);
     this.leadMinutes.set([10]);
-    this.error.set(null);
+    this.action.clearError();
   }
 
   protected cancel(): void {
     this.adding.set(false);
-    this.error.set(null);
+    this.action.clearError();
   }
 
   protected async save(): Promise<void> {
@@ -97,38 +104,41 @@ export class WarningExceptions {
       return;
     }
 
-    this.busy.set(true);
-    this.error.set(null);
-    try {
-      const settings = await this.api.setOverride(
-        this.childId(),
-        this.itemId(),
-        this.never() ? [] : this.leadMinutes(),
-      );
-      this.adding.set(false);
-      this.saved.emit(settings);
-    } catch (error) {
-      this.error.set(
+    const childId = this.childId();
+    const itemId = this.itemId();
+    const leadMinutes = this.never() ? [] : this.leadMinutes();
+
+    await this.action.run(
+      'add',
+      async () => {
+        const settings = await this.api.setOverride(childId, itemId, leadMinutes);
+
+        if (this.childId() === childId) {
+          this.adding.set(false);
+          this.saved.emit(settings);
+        }
+      },
+      (error) =>
         errorCode(error) === TOO_MANY_WARNING_OVERRIDES
           ? 'transitionWarnings.exceptions.tooMany'
           : 'transitionWarnings.exceptions.error',
-      );
-    } finally {
-      this.busy.set(false);
-    }
+    );
   }
 
   protected async remove(override: ItemWarningOverrideDetail): Promise<void> {
-    this.busy.set(true);
-    this.error.set(null);
-    try {
-      await this.api.clearOverride(this.childId(), override.itemId);
-      this.removed.emit(override.itemId);
-    } catch {
-      this.error.set('transitionWarnings.exceptions.error');
-    } finally {
-      this.busy.set(false);
-    }
+    const childId = this.childId();
+
+    await this.action.run(
+      override.itemId,
+      async () => {
+        await this.api.clearOverride(childId, override.itemId);
+
+        if (this.childId() === childId) {
+          this.removed.emit(override.itemId);
+        }
+      },
+      'transitionWarnings.exceptions.error',
+    );
   }
 
   // Events, and tasks assigned to this child, once per item (a routine by its own title).
