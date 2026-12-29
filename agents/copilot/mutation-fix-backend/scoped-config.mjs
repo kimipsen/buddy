@@ -16,7 +16,8 @@
 // It is optional; without it the config is what it always was. The nightly batch CLI (mutation/batch.mjs) uses it.
 // A non-empty --test-filter also sets "coverage-analysis" to "off": with perTest, Stryker reported
 // NoCoverage, and so never tested, mutants that the filtered tests do kill (#361). Without the flag,
-// or with an empty filter, "coverage-analysis" stays "perTest" as in the checked-in config.
+// or with an empty filter, "coverage-analysis" stays "perTest" as in the checked-in config,
+// because testing every mutant against the whole suite takes far too long.
 // There is no --output flag: Stryker.NET 5.2.0 rejects "output-path" in the config file ("allowed keys ..."),
 // so where reports go can only be set on the Stryker command line (`-O <dir>`), which batch.mjs does.
 // Paths are relative to src/backend/buddy (the project under test), e.g.
@@ -53,8 +54,6 @@ const reporters = new Set((cfg.reporters ?? []).map((r) => r.toLowerCase()));
 cfg.reporters = [...(cfg.reporters ?? []), ...(reporters.has('json') ? [] : ['Json'])];
 if (concurrency) cfg.concurrency = Number(concurrency);
 if (testFilter !== undefined) cfg['test-case-filter'] = testFilter;
-// perTest coverage wrongly reports NoCoverage (#361); an empty filter keeps the config's own mode, because
-// testing every mutant against the whole suite takes far too long.
 if (testFilter) cfg['coverage-analysis'] = 'off';
 
 writeFileSync(out, `${JSON.stringify(base, null, 2)}\n`);
