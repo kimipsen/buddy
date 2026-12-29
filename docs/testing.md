@@ -415,8 +415,10 @@ pass over the backend takes several nights. A manual run can also pick
   [strategy doc](backend/analysis/mutation-testing-strategy.md) (gates G1 and
   G2, 100 files, 8 shards) rests on local measurements. They stay the basis until
   the first nightly runs have added a CI table to the job summaries. The
-  `perTest` and `off` timings are in the coverage analysis section there; the
-  numbers are TBD until they are measured. The first nightly after the
+  `perTest` and `off` timings are in the coverage analysis section there: the same
+  34 files took 8.5 minutes with `perTest` (98 mutants `NoCoverage`, 54 tested) and
+  19.4 minutes with `off` (152 tested, all killed), and the sizing rule still gives
+  at least 100 files per batch, so the defaults stay. The first nightly after the
   coverage change tests every file again, because the fingerprint includes the
   coverage rules.
 
