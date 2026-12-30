@@ -7,6 +7,7 @@ import { iconText } from '../../../../core/pictograms';
 import { type PickerLabel } from '../../../../core/picker-query';
 import { SearchPicker } from '../../../../core/picker';
 import { Icon } from '../../../../shared/icon/icon';
+import { Backdrop } from '../../../../shared/backdrop/backdrop';
 
 // The list's height (max-h-56) and narrowest width, in px; see dropdownPosition.
 const LIST_SIZE: DropdownSize = { maxHeight: 224, minWidth: 256 };
@@ -32,7 +33,7 @@ function formatDuration(totalMinutes: number): string {
 // nested, sizeable subtask collection worth surfacing before picking it.
 @Component({
   selector: 'app-task-picker',
-  imports: [Icon, TranslatePipe],
+  imports: [Backdrop, Icon, TranslatePipe],
   templateUrl: './task-picker.html',
 })
 export class TaskPicker extends SearchPicker<TaskTemplate> {

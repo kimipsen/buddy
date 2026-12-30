@@ -130,7 +130,7 @@ describe('IconPicker', () => {
     expect(host.querySelector('input[name="stepIcon"]')).not.toBeNull();
   });
 
-  it('closes on Escape, returning focus to the button, and on a backdrop click', async () => {
+  it('closes on Escape, returning focus to the button', async () => {
     const { fixture, host, trigger } = await setup();
     trigger().click();
     fixture.detectChanges();
@@ -140,13 +140,20 @@ describe('IconPicker', () => {
 
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(trigger());
+  });
 
+  it('closes on a click on the pointer-only backdrop, without taking the focus back', async () => {
+    const { fixture, host, trigger } = await setup();
     trigger().click();
     fixture.detectChanges();
-    host.querySelector<HTMLElement>('div.fixed')!.click();
+
+    const backdrop = host.querySelector<HTMLElement>('app-backdrop')!;
+    expect(backdrop.getAttribute('aria-hidden')).toBe('true');
+    backdrop.click();
     fixture.detectChanges();
 
     expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).not.toBe(trigger());
   });
 
   it('closes when the button is pressed again', async () => {

@@ -22,7 +22,7 @@
   <div class="fixed inset-0 z-40 flex items-center justify-center px-4">
     <!-- Pointer-only dismiss target behind the panel, so clicks inside the panel never reach it;
          keyboard users close with Escape (see onEscape). -->
-    <div class="absolute inset-0 bg-slate-950/50" aria-hidden="true" (click)="closeConfirm()"></div>
+    <app-backdrop class="absolute inset-0 bg-slate-950/50" (dismissed)="closeConfirm()" />
 
     <div
       #panel

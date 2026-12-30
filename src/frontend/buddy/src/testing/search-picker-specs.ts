@@ -172,7 +172,7 @@ export function describeSearchPicker(create: CreatePicker): void {
       input(harness).blur();
 
       (harness.fixture.nativeElement as HTMLElement)
-        .querySelector<HTMLElement>('div.fixed')!
+        .querySelector<HTMLElement>('app-backdrop')!
         .click();
       detect(harness);
 

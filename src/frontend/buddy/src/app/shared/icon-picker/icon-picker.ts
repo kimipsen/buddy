@@ -21,6 +21,7 @@ import {
   PictogramSlug,
 } from '../../core/pictograms';
 import { Icon } from '../icon/icon';
+import { Backdrop } from '../backdrop/backdrop';
 
 interface PictogramOption {
   readonly slug: PictogramSlug;
@@ -39,7 +40,7 @@ let nextId = 0;
  */
 @Component({
   selector: 'app-icon-picker',
-  imports: [Icon, TranslatePipe],
+  imports: [Backdrop, Icon, TranslatePipe],
   templateUrl: './icon-picker.html',
   host: { class: 'relative inline-flex items-center gap-1', '(keydown.escape)': 'close(true)' },
 })

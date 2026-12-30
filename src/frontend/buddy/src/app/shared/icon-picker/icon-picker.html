@@ -37,7 +37,7 @@
   <span>{{ 'pictograms.picker.open' | translate }}</span>
 </button>
 @if (open()) {
-  <div class="fixed inset-0 z-30" aria-hidden="true" (click)="close(false)"></div>
+  <app-backdrop class="fixed inset-0 z-30" (dismissed)="close(false)" />
   <div
     [id]="panelId"
     role="dialog"

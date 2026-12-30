@@ -14,12 +14,13 @@ import { RouterLink, RouterLinkActive } from '@angular/router';
 import { FeaturesService } from '../../../../core/features.service';
 import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { visibleNavGroups } from '../nav-items';
+import { Backdrop } from '../../../../shared/backdrop/backdrop';
 
 // The guardian's page menu: every page, grouped by what it is for (nav-items.ts). Account items
 // (theme, settings, help, sign out) are in the profile menu next to it.
 @Component({
   selector: 'app-nav-menu',
-  imports: [RouterLink, RouterLinkActive, TranslatePipe],
+  imports: [Backdrop, RouterLink, RouterLinkActive, TranslatePipe],
   templateUrl: './nav-menu.html',
 })
 export class NavMenu {

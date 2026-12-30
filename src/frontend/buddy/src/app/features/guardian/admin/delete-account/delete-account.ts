@@ -13,10 +13,11 @@ import { AuthService } from '../../../../core/auth.service';
 import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { AccountDeletionPreview, UsersService } from '../../../../core/users.service';
 import { createAction } from '../../../../shared/action-state/action-state';
+import { Backdrop } from '../../../../shared/backdrop/backdrop';
 
 @Component({
   selector: 'app-delete-account',
-  imports: [TranslatePipe],
+  imports: [Backdrop, TranslatePipe],
   templateUrl: './delete-account.html',
 })
 export class DeleteAccount {

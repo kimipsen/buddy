@@ -16,10 +16,11 @@ import { RuntimeConfigService } from '../../../../core/runtime-config.service';
 import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { THEME_MODES, ThemeMode } from '../../../../core/theme';
 import { ThemeService } from '../../../../core/theme.service';
+import { Backdrop } from '../../../../shared/backdrop/backdrop';
 
 @Component({
   selector: 'app-profile-menu',
-  imports: [RouterLink, TranslatePipe],
+  imports: [Backdrop, RouterLink, TranslatePipe],
   templateUrl: './profile-menu.html',
 })
 export class ProfileMenu {
