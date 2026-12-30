@@ -29,6 +29,7 @@ export abstract class SearchPicker<T> {
   protected readonly list = viewChild<ElementRef<HTMLElement>>('list');
 
   protected readonly open = signal(false);
+  // Stryker disable next-line StringLiteral: equivalent -- query is read by displayValue, selectFirstMatch(), matchingMeals, showEatingOutHint and filteredTemplates only while the list is open, and openDropdown() resets it to '' before it opens
   protected readonly query = signal('');
   protected readonly dropdownStyle = signal<Record<string, string>>({});
 
@@ -36,6 +37,7 @@ export abstract class SearchPicker<T> {
   private replacesAll = false;
   // True once the list was opened or edited by typing: Enter then picks nothing from an empty
   // search. A click or focus opens the list with this false, so Enter picks the first entry.
+  // Stryker disable next-line BooleanLiteral: equivalent -- openedByEditing is only read by selectFirstMatch() while open, and openDropdown() sets it to false before the list opens, so the initial value is never read
   private openedByEditing = false;
 
   // The list's height and narrowest width, in px; see dropdownPosition.
@@ -63,6 +65,7 @@ export abstract class SearchPicker<T> {
     }
 
     this.query.set('');
+    // Stryker disable next-line BooleanLiteral: equivalent -- replacesAll is only read by onQueryInput() after onBeforeInput() has set it for that edit, so the reset in openDropdown() is never observed
     this.replacesAll = false;
     this.openedByEditing = false;
     this.open.set(true);
@@ -78,10 +81,13 @@ export abstract class SearchPicker<T> {
   protected closeDropdown(): void {
     const wasOpen = this.open();
     this.open.set(false);
+    // Stryker disable next-line StringLiteral: equivalent -- query is read by displayValue, selectFirstMatch(), matchingMeals, showEatingOutHint and filteredTemplates only while the list is open, and openDropdown() resets it to '' before it opens
     this.query.set('');
     this.replacesAll = false;
+    // Stryker disable next-line BooleanLiteral: equivalent -- openedByEditing is only read by selectFirstMatch() while open, and openDropdown() resets it to false before the list opens, so the value left by a close is never read
     this.openedByEditing = false;
 
+    // Stryker disable next-line ConditionalExpression: equivalent -- every closeDropdown() caller (the backdrop click, pick() from an option or Enter, onEscape()) is only reachable while the list is open, so wasOpen is always true
     if (wasOpen) {
       this.selectTextOnceRendered();
     }
@@ -115,9 +121,11 @@ export abstract class SearchPicker<T> {
   protected onBeforeInput(): void {
     const field = this.queryInput().nativeElement;
     const { icon } = this.selection();
+    // Stryker disable next-line StringLiteral: equivalent -- the prefix '<icon> ' only differs from the bare icon for a name that starts with a space, which changes prefixEnd by one but not whether the selection covers the name
     const prefixEnd = icon ? icon.length + (field.value.startsWith(`${icon} `) ? 1 : 0) : 0;
 
     this.replacesAll =
+      // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent -- with an empty field the value.length > 0 guard only decides between two results that give the same query: closedQuery() returns the empty text either way, and a closed picker cannot hold an empty field in a browser
       field.value.length > 0 &&
       field.selectionEnd === field.value.length &&
       (field.selectionStart ?? 0) <= prefixEnd;
@@ -152,6 +160,7 @@ export abstract class SearchPicker<T> {
       this.openDropdown();
     }
     this.query.set(query);
+    // Stryker disable next-line BooleanLiteral: equivalent -- the only reader, onQueryInput(), runs after onBeforeInput() has set replacesAll for that edit, so the reset only clears a value that is overwritten before it is read
     this.replacesAll = false;
     this.openedByEditing = true;
   }

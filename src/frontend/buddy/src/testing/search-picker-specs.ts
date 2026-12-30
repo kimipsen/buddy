@@ -299,6 +299,21 @@ export function describeSearchPicker(create: CreatePicker): void {
       }
     });
 
+    // The search text is not visible once the list is closed (the field shows the label), so only
+    // the signal itself shows that closing drops it. Reading it keeps a stale query from being
+    // the first thing a later reader of it would see.
+    it('drops the search text when the list closes', async () => {
+      const harness = await create(library, 'pancakes');
+      const picker = harness.fixture.componentInstance as { query: () => string };
+      focusField(harness);
+      type(harness, 'pan');
+      expect(picker.query()).toBe('pan');
+
+      press(harness, 'Escape');
+
+      expect(picker.query()).toBe('');
+    });
+
     it('puts the caret at the start when the edit was inside the removed icon', async () => {
       const harness = await closedWithFocus(create, [apple, chef], 'chef');
       const field = input(harness);
