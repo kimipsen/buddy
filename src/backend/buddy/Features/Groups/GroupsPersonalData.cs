@@ -101,9 +101,11 @@ public sealed class GroupsPersonalDataEraser(
 
         await using (var session = store.QuerySession())
         {
+            // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
             invites = await session.Query<GroupInviteDocument>()
                 .Where(d => d.InvitedEmail != Erased.Text && (d.InvitedBy == userId || (email != null && d.InvitedEmail == email)))
                 .ToListAsync(cancellationToken);
+            // Stryker restore all
         }
 
         foreach (var byGroup in invites.GroupBy(i => i.GroupId))
@@ -136,6 +138,7 @@ public sealed class GroupsPersonalDataEraser(
     {
         await using var session = store.LightweightSession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         foreach (var invite in await session.Query<GroupInviteDocument>().Where(which).ToListAsync(cancellationToken))
         {
             session.Store(invite with
@@ -144,6 +147,7 @@ public sealed class GroupsPersonalDataEraser(
                 GroupName = eraseGroupName ? Erased.Text : invite.GroupName,
             });
         }
+        // Stryker restore all
 
         await session.SaveChangesAsync(cancellationToken);
     }

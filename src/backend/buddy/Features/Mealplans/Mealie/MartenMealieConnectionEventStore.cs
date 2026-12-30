@@ -66,11 +66,13 @@ public sealed class MartenMealieConnectionEventStore(IMealplansStore store) : IM
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var ids = await session.Query<MealieConnectionIndexDocument>()
             .Where(d => d.ChildId == childId.Value)
             .OrderBy(d => d.Id)
             .Select(d => d.Id)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
 
         return [.. ids.Select(id => new MealieConnectionId(id))];
     }

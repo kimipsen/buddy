@@ -77,9 +77,11 @@ public sealed class MartenCalendarItemEventStore(ICalendarsStore store) : ICalen
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var docs = await session.Query<CalendarItemIndexDocument>()
             .Where(d => d.CalendarId == calendarId.Value && !d.IsDeleted)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
 
         return [.. docs.Select(d => new CalendarItemId(d.Id))];
     }

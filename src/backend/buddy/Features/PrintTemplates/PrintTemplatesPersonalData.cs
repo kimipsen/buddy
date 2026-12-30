@@ -17,9 +17,11 @@ public sealed class PrintTemplatesPersonalDataEraser(IPrintTemplatesStore store)
 
         await using (var session = store.QuerySession())
         {
+            // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
             owned = await session.Query<PrintTemplateIndexDocument>()
                 .Where(d => d.OwnerUserId == guardian.UserId.Value)
                 .ToListAsync(cancellationToken);
+            // Stryker restore all
         }
 
         foreach (var template in owned)

@@ -63,7 +63,9 @@ public sealed class GuardiansPersonalDataEraser(
 
         await using (var session = store.QuerySession())
         {
+            // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
             documents = await session.Query<GuardianInviteDocument>().Where(belongsToSubject).ToListAsync(cancellationToken);
+            // Stryker restore all
         }
 
         foreach (var document in documents.Where(d => d.InvitedEmail != Erased.Text))

@@ -79,9 +79,11 @@ public sealed class MartenMealEventStore(IMealplansStore store) : IMealEventStor
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var docs = await session.Query<MealIndexDocument>()
             .Where(d => d.ChildId == childId.Value)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
 
         return [.. docs.Select(d => new MealId(d.Id))];
     }

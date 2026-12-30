@@ -170,12 +170,14 @@ public sealed class MealplansPersonalDataEraser(
 
         await using (var session = store.QuerySession())
         {
+            // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
             connectionDocs = await session.Query<MealieConnectionIndexDocument>().Where(d => d.ChildId == anchor).ToListAsync(cancellationToken);
             mealDocs = await session.Query<MealIndexDocument>().Where(d => d.ChildId == anchor).ToListAsync(cancellationToken);
             planDocs = await session.Query<MealPlanIndexDocument>().Where(d => d.ChildId == anchor).ToListAsync(cancellationToken);
             credentialDocs = await session.Query<AiCredentialIndexDocument>().Where(d => d.ChildId == anchor).ToListAsync(cancellationToken);
             sessionDocs = await session.Query<AiSessionIndexDocument>().Where(d => d.ChildId == anchor).ToListAsync(cancellationToken);
             sharedDocs = await session.Query<GroupSharedMealPlanDocument>().Where(d => d.AnchorChildId == anchor).ToListAsync(cancellationToken);
+            // Stryker restore all
         }
 
         foreach (var doc in mealDocs)
@@ -218,35 +220,47 @@ public sealed class MealplansPersonalDataEraser(
 
         await using var session = store.LightweightSession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         foreach (var doc in await session.Query<MealIndexDocument>().Where(d => d.ChildId == anchor).ToListAsync(cancellationToken))
         {
             session.Store(doc with { ChildId = heir.Value });
         }
+        // Stryker restore all
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         foreach (var doc in await session.Query<MealPlanIndexDocument>().Where(d => d.ChildId == anchor).ToListAsync(cancellationToken))
         {
             session.Store(doc with { ChildId = heir.Value });
         }
+        // Stryker restore all
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         foreach (var doc in await session.Query<AiCredentialIndexDocument>().Where(d => d.ChildId == anchor).ToListAsync(cancellationToken))
         {
             session.Store(doc with { ChildId = heir.Value });
         }
+        // Stryker restore all
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         foreach (var doc in await session.Query<AiSessionIndexDocument>().Where(d => d.ChildId == anchor).ToListAsync(cancellationToken))
         {
             session.Store(doc with { ChildId = heir.Value });
         }
+        // Stryker restore all
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         foreach (var doc in await session.Query<MealieConnectionIndexDocument>().Where(d => d.ChildId == anchor).ToListAsync(cancellationToken))
         {
             session.Store(doc with { ChildId = heir.Value });
         }
+        // Stryker restore all
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         foreach (var doc in await session.Query<GroupSharedMealPlanDocument>().Where(d => d.AnchorChildId == anchor).ToListAsync(cancellationToken))
         {
             session.Store(doc with { AnchorChildId = heir.Value });
         }
+        // Stryker restore all
 
         await session.SaveChangesAsync(cancellationToken);
     }
@@ -256,9 +270,11 @@ public sealed class MealplansPersonalDataEraser(
         var childIds = children.Select(c => c.Value).ToArray();
 
         await using var session = store.QuerySession();
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<AiSessionIndexDocument>()
             .Where(d => childIds.Contains(d.ChildId))
             .Select(d => d.Id)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 }

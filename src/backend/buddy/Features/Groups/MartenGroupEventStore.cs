@@ -68,10 +68,12 @@ public sealed class MartenGroupEventStore(IGroupsStore store) : IGroupEventStore
             switch (@event)
             {
                 case GroupMemberRoleGranted granted:
+                    // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
                     var name = await session.Query<GroupMembershipDocument>()
                         .Where(d => d.GroupId == groupId.Value)
                         .Select(d => d.GroupName)
                         .FirstAsync(cancellationToken);
+                    // Stryker restore all
 
                     session.Store(new GroupMembershipDocument(
                         GroupMembershipDocument.BuildId(groupId.Value, granted.MemberId.Value),
@@ -86,9 +88,11 @@ public sealed class MartenGroupEventStore(IGroupsStore store) : IGroupEventStore
                     break;
 
                 case GroupDeleted:
+                    // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
                     var members = await session.Query<GroupMembershipDocument>()
                         .Where(d => d.GroupId == groupId.Value)
                         .ToListAsync(cancellationToken);
+                    // Stryker restore all
 
                     foreach (var member in members)
                     {
@@ -97,10 +101,12 @@ public sealed class MartenGroupEventStore(IGroupsStore store) : IGroupEventStore
                     break;
 
                 case GroupInviteCreated created:
+                    // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
                     var groupName = await session.Query<GroupMembershipDocument>()
                         .Where(d => d.GroupId == groupId.Value)
                         .Select(d => d.GroupName)
                         .FirstAsync(cancellationToken);
+                    // Stryker restore all
 
                     session.Store(new GroupInviteDocument(
                         created.InviteId,
@@ -140,18 +146,22 @@ public sealed class MartenGroupEventStore(IGroupsStore store) : IGroupEventStore
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GroupMembershipDocument>()
             .Where(d => d.UserId == userId.Value)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<IReadOnlyCollection<GroupInviteDocument>> ListPendingInvitesAsync(GroupId groupId, CancellationToken cancellationToken)
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GroupInviteDocument>()
             .Where(d => d.GroupId == groupId.Value && d.Status == GroupInviteStatus.Pending)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<GroupInviteDocument?> FindInviteAsync(Guid inviteId, CancellationToken cancellationToken)
@@ -165,9 +175,11 @@ public sealed class MartenGroupEventStore(IGroupsStore store) : IGroupEventStore
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GroupInviteDocument>()
             .Where(d => d.GroupId == groupId.Value && d.InvitedEmail == normalizedEmail && d.Status == GroupInviteStatus.Pending)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<GroupInviteDocument?> FindInviteByTokenAsync(string token, CancellationToken cancellationToken)
@@ -175,8 +187,10 @@ public sealed class MartenGroupEventStore(IGroupsStore store) : IGroupEventStore
         await using var session = store.QuerySession();
         var tokenHash = GroupInviteToken.Hash(token);
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GroupInviteDocument>()
             .Where(d => d.TokenHash == tokenHash)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
     }
 }

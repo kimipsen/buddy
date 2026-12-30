@@ -78,9 +78,11 @@ public sealed class MartenFlashCardSetEventStore(IFlashCardsStore store, IBuiltI
         var ownerIds = owners.Select(o => o.Value).ToArray();
 
         await using var session = store.QuerySession();
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var documents = await session.Query<FlashCardSetIndexDocument>()
             .Where(d => ownerIds.Contains(d.OwnerId))
             .ToListAsync(cancellationToken);
+        // Stryker restore all
 
         return [.. documents.Select(d => new FlashCardSetId(d.Id))];
     }

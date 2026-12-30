@@ -14,7 +14,9 @@ public sealed class MartenXmlRepository(IDataProtectionStore store) : IXmlReposi
     public IReadOnlyCollection<XElement> GetAllElements()
     {
         using var session = store.QuerySession();
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var documents = session.Query<DataProtectionKeyDocument>().ToListAsync().GetAwaiter().GetResult();
+        // Stryker restore all
         return [.. documents.Select(d => XElement.Parse(d.Xml))];
     }
 
