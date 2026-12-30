@@ -222,11 +222,10 @@ the files per batch (default 100), `--max-minutes N` the time budget,
 fingerprint changed, and `--reset` forgets the progress.
 Before the first batch (and before any `run-stryker.sh` run) the instrumented-assembly
 check runs the whole suite once on the instrumented assembly with no mutant
-active, and stops the run if a test fails (about 15 minutes, then skipped until a
-source or build file changes); see "The instrumented-assembly check" in the
-strategy doc. A batch with a test
-filter runs with coverage analysis `off` (see "Coverage analysis and
-`NoCoverage`" below). Progress is
+active, and stops the run if a test fails (15 to 25 minutes, then skipped until a
+source or build file changes); see "Marten queries and Stryker" below.
+A batch with a test filter runs with coverage analysis `off` (see "Coverage
+analysis" below). Progress is
 `.backend-mutation-progress` and `backend-mutation-results.json` in the current
 folder (git-ignored). `task test:mutation:backend:batch:scripts` runs the Node
 tests of these scripts without Docker.
@@ -404,31 +403,40 @@ pass over the backend takes several nights. A manual run can also pick
   (killed + timeout) / (killed + timeout + survived + no coverage); compile
   errors, ignored and not verified mutants are left out. `Timeout` counts as detected but
   proves little, so many of them are listed on their own.
-- **Coverage analysis and `NoCoverage`.** A run with a test filter uses
-  `coverage-analysis: off`, so every mutant runs against the filtered tests.
-  Without a filter the config's
-  `perTest` stays. In a filtered `perTest` run Stryker reported `NoCoverage` for
-  mutants that a run with `off` killed (example: `ArchiveBabysitter`), so the
-  results keep the `NoCoverage` mutants of `perTest` runs apart as **not
-  verified**: they are shown in their own column and table, and are not in the
-  score or the open survivors. Read a not verified mutant as unchecked, not as
-  proof that no test reaches the code. The
-  [strategy doc](backend/analysis/mutation-testing-strategy.md#coverage-analysis-off-with-a-test-filter-361)
-  has the measurement.
+- **Coverage analysis.** A run with a test filter uses `coverage-analysis: off`,
+  so every mutant runs against the filtered tests. Without a filter the config's
+  `perTest` stays. The results keep the `NoCoverage` mutants of `perTest` runs
+  apart as **not verified**: they are shown in their own column and table, and
+  are not in the score or the open survivors. Read a not verified mutant as
+  unchecked, not as proof that no test reaches the code. The
+  [strategy doc](backend/analysis/mutation-testing-strategy.md#coverage-analysis-off-with-a-test-filter-361-366)
+  has the reasoning and says what was dropped.
+- **Marten queries and Stryker.** Stryker rewrites comparisons inside the lambda
+  of a Marten query into something Marten cannot translate, the query throws,
+  the test fails and the mutant counts as killed. Every new Marten query
+  (`.Query<`, `QueryAllRawEvents`, `DeleteWhere`, and a call of a helper that
+  takes an `Expression<Func<..>>` with a lambda) needs the pair
+  `// Stryker disable all : <reason>` before and `// Stryker restore all` after
+  its statement. `node mutation/check-marten-queries.mjs` (seconds, also in the
+  backend tests workflow) finds a missing one it knows the pattern of;
+  `mutation/check-instrumented.sh` runs the whole suite on the instrumented
+  assembly with no mutant active and finds any query that breaks (3,496 tests,
+  23 minutes when last measured, skipped while the stamp matches). Before
+  #366 those false kills inflated every backend score; see the strategy doc,
+  "Marten queries and Stryker (#366)".
 - **Rollout order.** Start two manual runs with `scope` `backend` and
   `backend_shards` 1, check the job summary, then run with the default shard
   count, and only then set `MUTATION_SCOPE` to `backend` or `both` for the
   nightly run.
 - **Numbers.** The sizing in the
   [strategy doc](backend/analysis/mutation-testing-strategy.md) (gates G1 and
-  G2, 100 files, 8 shards) rests on local measurements. They stay the basis until
-  the first nightly runs have added a CI table to the job summaries. The
-  `perTest` and `off` timings are in the coverage analysis section there: the same
-  34 files took 8.5 minutes with `perTest` (98 mutants `NoCoverage`, 54 tested) and
-  19.4 minutes with `off` (152 tested, all killed), and the sizing rule still gives
-  at least 100 files per batch, so the defaults stay. The first nightly after the
-  coverage change tests every file again, because the fingerprint includes the
-  coverage rules.
+  G2, 100 files, 8 shards) rests on local measurements made before #366. They
+  stay the basis until the first nightly runs have added a CI table to the job
+  summaries. After #366 the same calendar and babysitter scopes were measured
+  again: `ArchiveBabysitter` 4 mutants, 4 killed; the two calendar event files 2
+  mutants, 2 survived (in `TODO.md`). The first nightly after the change tests
+  every file again, because the fingerprint includes the coverage rules
+  (`off-with-filter-v2`).
 
 A full frontend run doesn't fit in one job, so the job works through the
 source files in batches with `scripts/mutation-batch.sh` on all runner vCPUs,

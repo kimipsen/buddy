@@ -226,8 +226,11 @@ Arithmetic: 12,900 × 104 s / 4 = 335,400 s = 5,590 min; 70 × 4.9 min = 343 min
 slice 2; slice 2 removes most of the 86 % that is container start, and its "after" table decides whether
 the default can come down). The shard mechanism is built for any count, and `MUTATION_BACKEND_SHARDS`
 overrides the default. Because these are local numbers, 8 stays the default until a CI batch table exists.
-The `t` and `s` inputs here were measured with `perTest` coverage analysis; "Coverage analysis: `off` with a
-test filter (#361)" below measured them again with it `off`; this gate's outcome did not change.
+The `t` and `s` inputs here were measured with `perTest` coverage analysis, on a build in which Stryker's
+mutant switch broke the Marten queries ("Marten queries and Stryker (#366)" below), so some of the kills
+that set `t` were failing tests, not killed behaviour. The outcome (more than 3 nights, 8 shards) rests on
+the mutant count and the 4 minute start cost, which the Marten comments do not change; it is not
+re-measured after the fix.
 
 ### Sizing rule for `--max-files`, and the defaults
 
@@ -241,9 +244,10 @@ for the start cost and the survivor re-check.
 - **Default `--max-files` = 35** (superseded by the "after" table below: 100 files, 8 shards, concurrency 4), below 80 as expected before slice 2 (80 files is about 640 mutants and
   more than 4 hours at these speeds, which never fits in the budget). After slice 2 `t` shrinks and the
   rule is applied again to its "after" numbers.
-- **Coverage analysis.** The `t` and `s` above were measured with `perTest`. Filtered batches now run with
-  coverage analysis `off` (see "Coverage analysis: `off` with a test filter (#361)" below), so the rule was
-  applied again to those numbers there. The default stays 100 files.
+- **Coverage analysis.** The `t` and `s` above were measured with `perTest`, on the build with the broken
+  Marten queries. Filtered batches now run with coverage analysis `off` (see "Coverage analysis: `off` with
+  a test filter (#361, #366)" below). The default stays 100 files; the first nightly job summaries after
+  #366 are the next data.
 - **Default concurrency** = `min(nproc, 4)`: 4 on the runner. Eight processes would need about 10.6 GB
   for the containers alone (4 took about 5.3 GB), and the measured speed-up from 2 to 4 is only 35 to
   26 s per mutant.
@@ -329,82 +333,135 @@ because Stryker may kill a test process before it deletes its realm, and Keycloa
 realm cycles. `pg_isready` also succeeds when all connections are taken, so the check also looks for refused
 connections in the log of the batch's Postgres.
 
-## Coverage analysis: `off` with a test filter (#361)
+## Coverage analysis: `off` with a test filter (#361, #366)
 
 **The rule.** A run with a non-empty `test-case-filter` runs with `coverage-analysis: off`.
 `scoped-config.mjs --test-filter` sets both keys, so the nightly batches and any filtered scoped run get
 it. A run without a filter, or with an empty one, keeps `perTest` from the checked-in config.
 
-**Why.** With `perTest`, Stryker records which tests cover each mutant and then tests a mutant only
-against those. In a filtered run that record was wrong for many mutants (next paragraph), so they were
-reported `NoCoverage` and never tested. With `off`, every mutant runs against the filtered tests, so each
-one gets a real result. The unfiltered whole-suite coverage pass of the 5.2.0 measurement above (about 13
-minutes of a 41.6 minute run) is not the reason: in the filtered measurement below it took 31 seconds.
+**Why.** With `off`, every mutant runs against the filtered tests, so each mutant gets a result from exactly
+the tests the filter names. That is the reason, and the only one: the filter is the scope the caller chose,
+and no coverage record can narrow it further. Whether `perTest` would give the same results in a filtered
+run is not known (see below).
 
-**What was measured.** In a filtered run with `perTest`, Stryker reported `NoCoverage` for mutants that a
-run with coverage analysis `off` killed (example: `ArchiveBabysitter`). We don't know why, and this doc
-doesn't claim a cause. It only means a `NoCoverage` count from a `perTest` run can't be taken as "no test
-reaches this code".
+**What an earlier version of this section claimed, and why it was dropped (#366).** #361 measured a filtered
+`perTest` run against an `off` run (34 files, 64 tests) and concluded that `perTest` reports `NoCoverage`
+for mutants that `off` kills (example: `ArchiveBabysitter`), with timings for both. Both runs were made on
+a build in which every Marten query Stryker mutated returned a 500 (the next sections). Stryker's mutant
+switch had broken the queries, so many "kills" were tests failing on the broken queries, and the
+`NoCoverage` counts, the 8.5 against 19.4 minutes and the G2 and sizing arithmetic built on them were
+measured on that build. They are removed here. The decision stays; its numbers are not carried over.
 
-**What the code does with that.**
+**What the code does with `NoCoverage`** (`results.mjs`, unchanged by #366).
 
 - Results from a `perTest` run keep their `NoCoverage` mutants apart as **not verified**
   (`counts.notVerified` and `unverified[]` in `backend-mutation-results.json`). They are outside the score,
   outside `survived` and `noCoverage`, and outside the open survivors. Runs with coverage analysis `off`
-  count `NoCoverage` as before, because every mutant was tested.
+  count `NoCoverage` as before, because every mutant was tested. This is a cautious reading, not a
+  finding: after #366 it is not known whether a filtered `perTest` run still reports `NoCoverage` for
+  mutants that `off` kills (the repeat was not measured, see below).
 - The score is (killed + timeout) / (killed + timeout + survived + no coverage). Not verified, compile
   errors and ignored mutants are not in it.
 - `batch.mjs` reads the coverage mode each pass ran with. The survivor re-check treats a survivor that the
   re-check lists as not verified as a survivor: it is not credited as killed, and the run is not repeated for it.
-- The fingerprint includes the coverage rules (`COVERAGE_RULES`), so the first nightly after the change
-  tests every file again.
+- The fingerprint includes the coverage rules (`COVERAGE_RULES`). It was bumped to `off-with-filter-v2`
+  in #366, so results recorded before it read as stale, and the first nightly run after the merge tests
+  every file again.
 - The scoped workflow summary says that `NoCoverage` in its score is not verified, because that run has no
   test filter and so uses `perTest`.
 
-### Measurement (local, 2026-12-29)
+**The false scores reach every backend result recorded before #366.** While a Marten query was mutated,
+the tests that use it failed, and a failing test kills the mutant. Every backend mutation result written by
+the nightly batches or by a scoped run before the fix may therefore hold false kills, high scores and
+missing survivors in code that reads or writes through Marten. That is why `COVERAGE_RULES` was bumped:
+the old progress and results are not reused.
 
-Two runs of the same scope, one with `coverage-analysis: perTest` and one with `off`, both with the
-same `test-case-filter`, the same files and the shared containers from `infra.sh up`.
+### Measurements after the fix (local, 2026-12-30, #366)
 
-- **Scope.** 34 files: all 33 files of `Features/Babysitters` (it includes `ArchiveBabysitter`) and
-  `Features/Calendars/CreateItem` (the largest test class, 627 lines). Filter:
-  `FullyQualifiedName~buddy.IntegrationTests.Features.Babysitters.|FullyQualifiedName~buddy.IntegrationTests.Features.Calendars.CreateItem.`,
-  64 tests.
-- **Setup.** Stryker.NET 5.2.0, concurrency 2 (the shared development machine allows no more; an
-  earlier table here used 4), Intel Core i7-11800H with 16 logical CPUs and 15.5 GiB, Docker 29.8.1,
-  commit `61210c41`. Scratch config, progress and reports files outside the repository.
+Stryker.NET 5.2.0, concurrency 1 (another worker's Stryker was running, so the wall times are not
+comparable with any earlier table; only the counts are), `coverage-analysis: off` with a filter, shared
+containers from `infra.sh up`, every Marten query inside a disable/restore pair.
 
-| What (concurrency 2, same files, same filter)       | `perTest`  | `off`      |
-| --------------------------------------------------- | ---------- | ---------- |
-| Wall time of the run                                | 8.5 min    | 19.4 min   |
-| Start cost per batch `s` (to the first mutant test) | 4.0 min    | 4.0 min    |
-| Mutants tested                                      | 54         | 152        |
-| Per mutant, per slot `t`                            | 10.1 s     | 12.2 s     |
-| Mutants killed                                      | 53         | 152        |
-| Mutants survived                                    | 1          | 0          |
-| `NoCoverage` (`perTest`: not verified)              | 98         | 0          |
-| One job over the whole backend (G2 arithmetic)      | 5.9 nights | 6.9 nights |
+| What                                                   | Scope and filter                                                                   | Result                                                                 |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Instrumented-assembly check on the final code          | whole suite, no mutant active                                                      | 3,496 passed, 0 failed, 3 skipped, 14,975 mutants created, 23 min 22 s |
+| Calendar types                                         | `CalendarEvents.cs`, `CalendarItemEvents.cs`; `Features.Calendars.CreateCalendar.` | 2 tested, 0 killed, 2 survived (6 min 11 s)                            |
+| `ArchiveBabysitter` handler (the four mutants of #361) | `ArchiveBabysitter.Handler.cs`; `Babysitters.\|Calendars.CreateItem.`              | 4 tested, 4 killed, 0 survived, 0 timeout                              |
 
-`Timeout` was 0 in both runs. The 58 compile errors and 178 ignored mutants are the same in both. The
-`perTest` row for `t` rests on 54 mutants only, so it is not comparable with `off`; `off` tested every
-mutant.
+- **Calendar survivors.** Both are a `String` mutation of the message of the `ArgumentException` thrown
+  for an unknown event payload (`CalendarEvents.cs:27`, id 2254; `CalendarItemEvents.cs:32`, id 2271). No
+  test reads that message. They are listed in `TODO.md` and not fixed here.
+- **`ArchiveBabysitter` killers** (from `killedBy` in the report): lines 19, 33 and 36 (ids 1101, 1105, 1107) by `AddBabysitterTests.An_archived_babysitters_name_can_be_reused`, line 20 (id 1102) by
+  `ArchiveBabysitterTests.A_child_account_is_forbidden`. Three of the four are killed by an AddBabysitter
+  test, not an ArchiveBabysitter one.
+- **Not measured:** the same babysitter scope with `coverage-analysis: perTest`, to see whether
+  `NoCoverage` still appears. It was optional and not attempted. The `perTest` against `off` timings and
+  the G2 and sizing arithmetic are therefore not re-measured: the sizing above (`t`, `s`, 100 files, 8
+  shards) stands on the "before" and "after" tables, and the first nightly job summaries are the next
+  data. The Marten shielding does not change the number of mutants that are tested, only which ones are
+  ignored (the shielded queries' mutants show as `Ignored`).
 
-- **Start cost.** With a filter, `perTest` did not pay a whole-suite coverage pass here: capturing
-  coverage took 31 seconds, and the two start costs are the same. The earlier 13 minutes were measured
-  without a filter. The reason to use `off` is not a shorter start but the next point.
-- **`NoCoverage` under `perTest`.** 98 mutants were reported `NoCoverage` and the one survivor were all
-  `Killed` by the `off` run (99 of 99). The four `ArchiveBabysitter` handler mutants (lines 19, 20, 33
-  and 36) are `NoCoverage` under `perTest` and `Killed` under `off`. All 152 tested mutants of the
-  `off` run were killed.
-- **G2 with the `off` numbers.** `nights = (12,900 x 12.2 s / 2 + 70 x 4.0 min) / 230 min` =
-  (1,311 + 280) / 230 = 6.9 nights for one job at concurrency 2. That is more than 3 nights, so the
-  shard count stays **8** (about 0.9 night per shard at concurrency 2; at concurrency 4 the earlier
-  estimate of 0.6 night stays the better guess, but it was not measured with `off`).
-- **Sizing rule with the `off` numbers.** `files_fit = floor(0.6 x 230 x 60 x c / (t x 8.0))` = 8,280 x 2 /
-  (12.2 x 8.0) = 169.7, so 165 files, which is at least `DEFAULT_MAX_FILES` = 100. The rule does not ask
-  for a change: the default stays **100 files** (about 800 mutants, about 81 minutes plus the start cost
-  at concurrency 2). The measured mutants per file here were 4.5 (152 over 34 files), below the 8.0 the
-  rule assumes, so the sizing is on the safe side.
+## Marten queries and Stryker (#366)
+
+**The problem.** Stryker.NET rewrites an expression such as `x.Id == id` into
+`MutantControl.IsActive(n) ? x.Id != id : x.Id == id`. Inside a lambda that Marten has to translate into
+SQL (an `Expression<Func<..>>` handed to `.Query<T>()`, `.Where(`, `DeleteWhere`, `QueryAllRawEvents`) that is
+not translatable, so Marten throws. The endpoint answered 500 (or a handler swallowed the exception, as
+`DeleteAccountAsync` did: `ErasureIncomplete`), the test failed, and the mutant counted as **Killed** by a
+test that did not check the mutated behaviour. Stryker's initial test run uses the unmodified assembly, so
+nothing failed before the mutants ran. Results looked good and were false.
+
+**The rule.** Wrap every Marten query, and every call of a helper that takes an `Expression<Func<..>>` and is
+given a lambda at the call site, in a pair of comments:
+
+```csharp
+// Stryker disable all : Marten translates this expression tree to SQL; a mutant breaks the query, not the logic
+var links = await session.Query<GuardianLink>().Where(l => l.GuardianId == id).ToListAsync(ct);
+// Stryker restore all
+```
+
+The pair covers the statement between them. A `restore all` that is the last thing before a `}` closes the
+range, and it does not leak into the next member (checked on `MartenGuardianLinkEventStore.cs`, see the
+spike). A new Marten query without the pair is a bug in the test harness, not in the product, and is found
+in three places, cheapest first:
+
+1. `node src/backend/buddy.IntegrationTests/mutation/check-marten-queries.mjs`, the static scan. It runs in
+   seconds, in the backend tests workflow on every pull request and at the start of the mutation workflow,
+   and reports each `.Query<`, `QueryAllRawEvents`, `DeleteWhere` and `Expression<Func` use, and each call of
+   a method that declares an `Expression<Func<..>>` parameter with a lambda, that no pair covers. It is a
+   fast aid: it knows these patterns and no others.
+2. `mutation/check-instrumented.sh`, the dynamic check (next section). It finds a query the scan does not
+   know, because a broken query fails a test.
+3. A kill count that looks too good. Run the check.
+
+**What it costs.** The scan is seconds. The check runs the whole suite once on the instrumented assembly:
+13 min 18 s when it was first run (concurrency 2, shared containers) and 23 min 22 s on the final code at
+concurrency 1 beside another worker's Stryker; plan for 15 to 25 minutes, and the build and the containers
+on top. It is skipped when the sources have not changed (the stamp, below).
+
+**Limits.**
+
+- **Completeness equals the suite's coverage of Marten paths.** The check proves that every query the
+  tests run works on the instrumented assembly. A query no test runs can still be broken by Stryker and
+  nobody sees it; the scan is the only guard there, and it only knows its patterns.
+- **When the check fails, no progress artifact is saved.** The nightly job stops before any shard runs, so
+  no `backend-mutation-progress-*` artifact is written for that night. The next night restores the newest
+  earlier artifact (the last good one), and the artifact retention limit (30 days) may expire it if the check
+  keeps failing, in which case the shards start over.
+- **`FLAKY:` policy.** A test that fails once and passes on its re-run is printed as `FLAKY: <name>` and does
+  not fail the check. A flaky test on the instrumented assembly is not a broken query, but read the line:
+  a query that fails only sometimes (a race) would look the same.
+- **The stamp is local only.** `StrykerOutput/.instrumented-check-ok` stays on the machine. In CI it is not
+  stored under `reports/` and not uploaded, so each run checks afresh, and a developer's stamp never
+  vouches for another checkout.
+- **What the stamp does not cover.** It hashes the sources, the project and props files, the tool manifest
+  and `global.json`. It excludes the .NET SDK patch version and the Marten and Npgsql versions beyond what
+  `Directory.Packages.props` pins, so a runner with another patch version can differ without a new check.
+- **The first run after the merge is a full re-test.** `COVERAGE_RULES` changed, so every fingerprint
+  changed, and no stamp exists yet: the first nightly run (or `batch.mjs`) runs the check and then every
+  file again.
+- **The check's time does not count against `--max-minutes`.** `batch.mjs` starts that clock after the
+  check; the CI job `backend-instrumented-check` has its own 120 minute timeout.
 
 ## Findings of the instrumented-assembly spike (#366)
 
@@ -616,7 +673,7 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
 - **Test selection.** First pass: the first folder from the file's own up to its feature that has
   tests (the namespaces are read from the test sources), else the whole suite. This is passed as a
   `test-case-filter` by `scoped-config.mjs --test-filter`, which also sets `coverage-analysis: off` (see
-  "Coverage analysis: `off` with a test filter (#361)").
+  "Coverage analysis: `off` with a test filter (#361, #366)").
 - **Survivor re-check.** A first-pass survivor or uncovered mutant may only be killed by tests
   outside the narrow selection. Those mutants run again, on their own spans (`--mutate
 "<file>{a..b}"`, character offsets, verified on 5.2.0), against the feature's tests plus
@@ -633,8 +690,8 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
   with its own infrastructure, 230 minute budget and concurrency `min(nproc, 4)`; `backend-summary`
   adds the shards up and runs after failed shards too.
 - **Score.** (killed + timeout) / (killed + timeout + survived + no coverage); compile errors,
-  ignored mutants and not verified mutants (`NoCoverage` of a `perTest` run, see the coverage section above)
-  are not counted. `Timeout` counts as detected but proves little.
+  ignored mutants and not verified mutants (`NoCoverage` of a `perTest` run, kept apart as a cautious
+  reading, see the coverage section above) are not counted. `Timeout` counts as detected but proves little.
 
 **Status of the analysis.** Slices 1 to 8 are implemented. The numbers are local (a 16 CPU machine);
 a GitHub runner has 4 vCPU, so the first nightly job summaries will add the CI table, and until
