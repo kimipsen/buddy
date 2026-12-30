@@ -32,10 +32,12 @@ public sealed class GuardiansPersonalDataEraser(
         }
 
         var email = guardian.Email is null ? null : GuardianInviteDocument.NormalizeEmail(guardian.Email);
+        // Stryker disable all : the lambda becomes the expression tree Marten translates in EraseInvitesAsync; a mutant switch in it makes it unqueryable (#366)
         await EraseInvitesAsync(
             guardian.UserId,
             d => d.InvitedBy == guardian.UserId.Value || (email != null && d.InvitedEmail == email),
             cancellationToken);
+        // Stryker restore all
     }
 
     public async Task EraseChildAsync(ErasureSubject child, UserId? heir, CancellationToken cancellationToken)
@@ -45,7 +47,9 @@ public sealed class GuardiansPersonalDataEraser(
             await RevokeLinkAsync(link, cancellationToken);
         }
 
+        // Stryker disable all : the lambda becomes the expression tree Marten translates in EraseInvitesAsync; a mutant switch in it makes it unqueryable (#366)
         await EraseInvitesAsync(child.UserId, d => d.ChildId == child.UserId.Value, cancellationToken);
+        // Stryker restore all
     }
 
     private Task RevokeLinkAsync(GuardianLinkDocument link, CancellationToken cancellationToken)

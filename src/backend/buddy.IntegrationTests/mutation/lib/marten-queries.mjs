@@ -10,6 +10,11 @@
 //   review  a parameter of type `Expression<Func<`, mostly a FluentValidation rule or a query helper;
 //           a human decides, so it is listed but does not fail the scan. `ALLOW_LIST` names the files
 //           where it is known to be fine.
+//   error   also: a call, anywhere, of a method that declares such a parameter (a query helper, found by
+//           name in the files outside `ALLOW_LIST`), when the call passes a lambda. The lambda is written
+//           at the call site, so that is where Stryker rewrites it, not in the helper's query. Found by
+//           the instrumented-assembly check (S4): the erasure helpers `EraseInvitesAsync(..., d => ...)`
+//           and `RewriteInvitesAsync(d => ..., ...)` were unprotected at their call sites.
 //
 // Rules (settled by the instrumented-assembly spike, docs/backend/analysis/mutation-testing-strategy.md):
 //   - A statement is protected when `// Stryker disable all` precedes it with no `// Stryker restore all`
@@ -102,14 +107,37 @@ function statementStart(code, i) {
   return start;
 }
 
+/** Last line (0-based) of the statement that contains line `i`: the first line from `i` that ends one. */
+function statementEnd(code, i) {
+  for (let j = i; j < code.length; j++) if (endsStatement(code[j])) return j;
+  return code.length - 1;
+}
+
 /**
- * Scan one file's text. Returns
+ * Names of the methods a file declares with an `Expression<Func<` parameter (query helpers that take the
+ * predicate from their caller). Read from the declaration statement: the identifier before its first `(`.
+ */
+export function expressionMethods(text) {
+  const code = codeLines(text.split(/\r?\n/));
+  const names = new Set();
+  code.forEach((c, i) => {
+    if (!/\bExpression<\s*Func</.test(c)) return;
+    const declaration = code.slice(statementStart(code, i), i + 1).join(' ');
+    const name = /(\w+)\s*(?:<[^<>()]*>)?\s*\(/.exec(declaration)?.[1];
+    if (name) names.add(name);
+  });
+  return names;
+}
+
+/**
+ * Scan one file's text. `options.calls` names the methods whose lambda arguments are expression trees
+ * (`expressionMethods` of the other files): a call of one that passes a lambda is an `error` hit. Returns
  *   hits       every statement that matches a pattern: {line, head, kind, protected} (line is 1-based, the
  *              first line of the statement)
  *   fileWide   {line, reason} when a header `disable all` is never restored, else null
  *   problems   {line, message}: a `disable all` never restored, a `restore all` with nothing to restore
  */
-export function scanSource(text) {
+export function scanSource(text, { calls = [] } = {}) {
   const lines = text.split(/\r?\n/);
   const code = codeLines(lines);
   const disabledAt = new Array(lines.length).fill(false);
@@ -143,13 +171,22 @@ export function scanSource(text) {
     else problems.push({ line: open.line, message: '`// Stryker disable all` is never closed by a `// Stryker restore all`' });
   }
 
+  const patterns = [...PATTERNS];
+  for (const name of calls) patterns.push({ kind: 'error', re: new RegExp(`\\b${name}\\s*\\(`), lambda: true });
+
   const byStart = new Map();
   code.forEach((c, i) => {
-    for (const { kind, re } of PATTERNS) {
+    for (const { kind, re, lambda } of patterns) {
       if (!re.test(c)) continue;
       const start = statementStart(code, i);
+      // a call of a query helper only matters when it passes a lambda (the declaration has none)
+      if (lambda) {
+        const text = code.slice(start, statementEnd(code, i) + 1);
+        if (!text.some((l) => l.includes('=>')) || text.some((l) => /\bExpression<\s*Func</.test(l))) continue; // no lambda, or the declaration itself
+      }
       let covered = true;
-      for (let k = start; k <= i; k++) covered &&= disabledAt[k];
+      const end = lambda ? statementEnd(code, i) : i;
+      for (let k = start; k <= end; k++) covered &&= disabledAt[k];
       const prev = byStart.get(start);
       if (prev) {
         if (kind === 'error') prev.kind = 'error';
@@ -178,9 +215,13 @@ function head(line) {
  */
 export function scanTree(sourceRoot, { allow = ALLOW_LIST } = {}) {
   const result = { files: 0, errors: [], reviews: [], allowed: [], fileWide: [], problems: [] };
-  for (const path of listMutableFiles(sourceRoot)) {
+  const paths = listMutableFiles(sourceRoot);
+  const texts = new Map(paths.map((path) => [path, readFileSync(join(sourceRoot, path), 'utf8')]));
+  const calls = new Set();
+  for (const [path, text] of texts) if (!Object.hasOwn(allow, path)) for (const name of expressionMethods(text)) calls.add(name);
+  for (const path of paths) {
     result.files++;
-    const scan = scanSource(readFileSync(join(sourceRoot, path), 'utf8'));
+    const scan = scanSource(texts.get(path), { calls });
     if (scan.fileWide) result.fileWide.push({ path, ...scan.fileWide });
     for (const p of scan.problems) result.problems.push({ path, ...p });
     for (const hit of scan.hits) {

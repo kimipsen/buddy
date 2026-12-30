@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
-import { ALLOW_LIST, failed, formatReport, scanSource, scanTree } from './marten-queries.mjs';
+import { ALLOW_LIST, expressionMethods, failed, formatReport, scanSource, scanTree } from './marten-queries.mjs';
 import { makeTree } from './tree.testutil.mjs';
 
 const trees = [];
@@ -223,6 +223,63 @@ class A {
   });
 });
 
+describe('calls of a query helper that takes an expression tree (found by the instrumented-assembly check)', () => {
+  const HELPER = `class Eraser {
+    private async Task EraseInvitesAsync(
+        UserId erasedBy,
+        System.Linq.Expressions.Expression<Func<InviteDocument, bool>> belongsToSubject,
+        CancellationToken ct)
+    {
+        // Stryker disable all : the query
+        var docs = await session.Query<InviteDocument>().Where(belongsToSubject).ToListAsync(ct);
+        // Stryker restore all
+    }
+}`;
+
+  test('expressionMethods reads the method name of a multi-line declaration and of a generic one', () => {
+    assert.deepEqual([...expressionMethods(HELPER)], ['EraseInvitesAsync']);
+    assert.deepEqual([...expressionMethods('class A { static void ValidDateRange<T>(\n this IRuleBuilder<T> b,\n Expression<Func<T, DateOnly>> from) {} }')], ['ValidDateRange']);
+    assert.deepEqual([...expressionMethods('class A { void M(Func<D, bool> p) {} }')], []);
+    assert.deepEqual([...expressionMethods('// void M(Expression<Func<D, bool>> p)\nclass A {}')], []);
+  });
+
+  const call = (body) => `class A { async Task Erase() {\n${body}\n} }`;
+
+  test('a call that passes a lambda is an error when it is not protected', () => {
+    const hits = scanSource(call('  await EraseInvitesAsync(child.UserId, d => d.ChildId == child.UserId.Value, ct);'), { calls: ['EraseInvitesAsync'] }).hits;
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].kind, 'error');
+    assert.equal(hits[0].protected, false);
+    assert.equal(hits[0].line, 2);
+  });
+
+  test('a call with the lambda on a later line is one statement, from its first line', () => {
+    const body = '  await EraseInvitesAsync(\n    guardian.UserId,\n    d => d.InvitedBy == guardian.UserId.Value,\n    ct);';
+    const hits = scanSource(call(body), { calls: ['EraseInvitesAsync'] }).hits;
+    assert.deepEqual(hits.map((h) => [h.line, h.protected]), [[2, false]]);
+  });
+
+  test('a pair around the whole call protects it; a pair that starts after its first line does not', () => {
+    const whole = scanSource(call('  // Stryker disable all : the lambda\n  await EraseInvitesAsync(\n    id,\n    d => d.A == 1,\n    ct);\n  // Stryker restore all'), { calls: ['EraseInvitesAsync'] });
+    assert.deepEqual(whole.hits.map((h) => h.protected), [true]);
+    const late = scanSource(call('  await EraseInvitesAsync(\n    id,\n  // Stryker disable all : late\n    d => d.A == 1,\n    ct);\n  // Stryker restore all'), { calls: ['EraseInvitesAsync'] });
+    assert.deepEqual(late.hits.map((h) => h.protected), [false]);
+  });
+
+  test('a call without a lambda, a call of another method and the declaration are not hits', () => {
+    const calls = ['EraseInvitesAsync'];
+    assert.deepEqual(scanSource(call('  await EraseInvitesAsync(id, predicate, ct);'), { calls }).hits, []);
+    assert.deepEqual(scanSource(call('  await OtherAsync(id, d => d.A == 1, ct);'), { calls }).hits, []);
+    assert.deepEqual(scanSource(call('  await EraseInvitesAsyncMore(id, d => d.A == 1, ct);'), { calls }).hits, []);
+    assert.deepEqual(scanSource(call('  // await EraseInvitesAsync(id, d => d.A == 1, ct);\n  var s = "EraseInvitesAsync(d => 1)";'), { calls }).hits, []);
+    assert.equal(scanSource(HELPER, { calls }).hits.filter((h) => h.kind === 'error' && !h.protected).length, 0);
+  });
+
+  test('without `calls` nothing changes', () => {
+    assert.deepEqual(scanSource(call('  await EraseInvitesAsync(id, d => d.A == 1, ct);')).hits, []);
+  });
+});
+
 describe('scanTree', () => {
   const unprotectedQuery = 'class A { void M() {\n  var a = session.Query<Doc>();\n} }\n';
   const expression = 'class A { void M(Expression<Func<D, bool>> p) {} }\n';
@@ -266,6 +323,28 @@ describe('scanTree', () => {
     assert.deepEqual(r.allowed.map((a) => a.path), ['Common/Validation/DateRangeRules.cs', 'Features/SleepDiaries/ShiftSleepEntryDates/ShiftSleepEntryDatesCommand.cs']);
     assert.deepEqual(r.reviews.map((a) => a.path), ['Features/B/Other.cs']);
     assert.equal(failed(r), false);
+  });
+
+  test('a call of a helper declared in another file is found by name, and protecting it clears it', () => {
+    const helper = 'class Eraser {\n  Task EraseInvitesAsync(Expression<Func<D, bool>> which, CancellationToken ct) => Task.CompletedTask;\n}\n';
+    const bare = 'class Caller { async Task M() {\n  await eraser.EraseInvitesAsync(d => d.ChildId == id, ct);\n} }\n';
+    const wrapped = 'class Caller { async Task M() {\n  // Stryker disable all : why\n  await eraser.EraseInvitesAsync(d => d.ChildId == id, ct);\n  // Stryker restore all\n} }\n';
+    const t = makeTree({ 'Features/A/Eraser.cs': helper, 'Features/B/Caller.cs': bare });
+    trees.push(t);
+    const r = scanTree(t.root);
+    assert.deepEqual(r.errors, [{ path: 'Features/B/Caller.cs', line: 2, head: 'await eraser.EraseInvitesAsync(d => d.ChildId == id, ct);' }]);
+    assert.equal(failed(r), true);
+    t.write('Features/B/Caller.cs', wrapped);
+    assert.equal(failed(scanTree(t.root)), false);
+  });
+
+  test('a method of an allow-listed file is not a query helper: its callers are not hits', () => {
+    const t = makeTree({
+      'Common/Validation/DateRangeRules.cs': 'class R { static void ValidDateRange<T>(Expression<Func<T, DateOnly>> from) {} }\n',
+      'Features/B/Validator.cs': 'class V { V() {\n  ValidDateRange<C>(c => c.From);\n} }\n',
+    });
+    trees.push(t);
+    assert.deepEqual(scanTree(t.root).errors, []);
   });
 
   test('the allow-list does not excuse a `.Query<` in an allow-listed file', () => {

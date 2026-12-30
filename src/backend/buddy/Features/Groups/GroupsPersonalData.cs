@@ -87,7 +87,9 @@ public sealed class GroupsPersonalDataEraser(
         }
 
         await store.MaskStreamAsync<GroupSnapshot>(groupId.Value, cancellationToken);
+        // Stryker disable all : the lambda becomes the expression tree Marten translates in RewriteInvitesAsync; a mutant switch in it makes it unqueryable (#366)
         await RewriteInvitesAsync(d => d.GroupId == groupId.Value, eraseGroupName: true, cancellationToken);
+        // Stryker restore all
 
         await groups.AppendAsync(groupId, [new GroupDeleted(groupId, erasedBy, time.GetUtcNow())], cancellationToken);
     }
@@ -128,7 +130,9 @@ public sealed class GroupsPersonalDataEraser(
         }
 
         var ids = invites.Select(i => i.Id).ToArray();
+        // Stryker disable all : the lambda becomes the expression tree Marten translates in RewriteInvitesAsync; a mutant switch in it makes it unqueryable (#366)
         await RewriteInvitesAsync(d => ids.Contains(d.Id), eraseGroupName: false, cancellationToken);
+        // Stryker restore all
     }
 
     private async Task RewriteInvitesAsync(
