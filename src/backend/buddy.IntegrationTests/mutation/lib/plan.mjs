@@ -3,7 +3,7 @@ import { compare, featureOf, groupBy, listMutableFiles, unitOf } from './files.m
 import { createFingerprinter, readStrykerVersion } from './fingerprint.mjs';
 import { buildFilter, recheckSelection, scanTests, selectTests } from './tests.mjs';
 
-export const DEFAULT_MAX_FILES = 100;
+export const DEFAULT_MAX_FILES = 50;
 /** Batch sizes are rounded up to a multiple of this when shards are balanced. */
 export const WEIGHT_STEP = 25;
 

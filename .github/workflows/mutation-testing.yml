@@ -245,10 +245,11 @@ jobs:
     env:
       SHARD: ${{ matrix.shard }}
       SHARDS: ${{ needs.setup.outputs.shard_count }}
-      # Files per batch, from the sizing rule of gate G2 (strategy doc, "Sizing rule for --max-files"):
-      # a batch of this size takes about an hour with the shared containers, well inside the budget.
-      # Raise it when the first CI batch table shows batches finishing far below it.
-      MAX_FILES: 100
+      # Files per batch. 100 came from the sizing rule (strategy doc, "Sizing rule for --max-files"), but
+      # on a GitHub runner a batch of 97 files didn't finish in 147 minutes; a batch that never fits in
+      # the budget would start over every night. Changing it moves batches between shards, and the files
+      # that move are tested once more.
+      MAX_FILES: 50
       # ran once in backend-instrumented-check
       STRYKER_SKIP_INSTRUMENTED_CHECK: '1'
     steps:

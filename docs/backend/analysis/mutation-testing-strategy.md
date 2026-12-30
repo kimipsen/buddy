@@ -245,8 +245,14 @@ for the start cost and the survivor re-check.
   rule is applied again to its "after" numbers.
 - **Coverage analysis.** The `t` and `s` above were measured with `perTest`, on the build with the broken
   Marten queries. Filtered batches now run with coverage analysis `off` (see "Coverage analysis: `off` with
-  a test filter (#361, #366)" below). The default stays 100 files; the first nightly job summaries after
-  #366 are the next data.
+  a test filter (#361, #366)" below). The default stayed 100 files until the first
+  run on GitHub.
+- **After the first run on GitHub (2026-12-30): 50 files.** With 8 shards and 100 files, all small batches
+  finished, but none of the eight feature batches of more than 75 files did before the time ran out: `Features/Mealplans/Mealie` (97 files, 623
+  mutants) was still running after 147 minutes, and `Features/FlashCards` (86 files) has 1,166 mutants. A
+  batch that never fits would start over every night. With 50 files there are 78 batches instead of 63.
+  A folder is still never split, so `Features/Mealplans/AiAssistant` (79 files) and
+  `Features/Mealplans/Mealie` (62 files) stay larger.
 - **Default concurrency** = `min(nproc, 4)`: 4 on the runner. Eight processes would need about 10.6 GB
   for the containers alone (4 took about 5.3 GB), and the measured speed-up from 2 to 4 is only 35 to
   26 s per mutant.
@@ -668,7 +674,7 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
   generated files and without the committed Wolverine code in `Internal/Generated`: 1,612 files and
   about 8.0 testable mutants each.
 - **Batches.** The use-case folders of a feature are joined in sorted order up to `--max-files`
-  (default 100, about 800 mutants, about 55 minutes at 16 s per mutant per slot and concurrency 4). A
+  (default 50). A
   folder is never split, a folder over the cap is a batch alone, and a file whose tests fall back to
   the whole suite is a batch alone. Batches are spread over the shards by size in steps of 25 files.
 - **Test selection.** First pass: the first folder from the file's own up to its feature that has
@@ -696,7 +702,7 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
 
 **Status of the analysis.** Slices 1 to 8 are implemented. The numbers are local (a 16 CPU machine);
 a GitHub runner has 4 vCPU, so the first nightly job summaries will add the CI table, and until
-then they drive G1, G2 and the defaults (8 shards, 100 files, concurrency 4). The nightly run
+then they drive G1, G2 and the defaults (8 shards, concurrency 4; the 50 files come from the first run on GitHub). The nightly run
 covers both suites unless `MUTATION_SCOPE` says otherwise. Local use:
 `task test:mutation:backend:batch` (see [testing](../../testing.md#backend-mutation-testing)).
 

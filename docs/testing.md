@@ -373,11 +373,11 @@ pass over the backend takes several nights. A manual run can also pick
   repository variable, else 8. Eight is conservative: the local numbers say
   4.6 nights for one job, so a shard needs about 0.6 night, and a 4 vCPU runner
   is slower than the development machine. Lower it once the table below shows
-  shards finishing early. Changing the number moves batches between shards, and
-  adding or removing source files can too; the files that move are tested once
+  shards finishing early. Changing the number (or `MAX_FILES`) moves batches
+  between shards, and adding or removing source files can too; the files that move are tested once
   more.
-- **Batches.** At most 100 files (`MAX_FILES` in the workflow, `--max-files`),
-  a use case's folder stays whole, and each batch runs only the tests of its own
+- **Batches.** At most 50 files (`MAX_FILES` in the workflow, `--max-files`),
+  a use case's folder stays whole even when it has more, and each batch runs only the tests of its own
   folder, its parent or its feature with coverage analysis `off`,
   or the whole suite with `perTest` when it has no tests of its own. Each job
   runs up to 4 test processes against one shared set of containers, started
@@ -428,9 +428,9 @@ pass over the backend takes several nights. A manual run can also pick
   "Marten queries and Stryker (#366)".
 - **Numbers.** The sizing in the
   [strategy doc](backend/analysis/mutation-testing-strategy.md) (gates G1 and
-  G2, 100 files, 8 shards) rests on local measurements made before #366. They
-  stay the basis until the first nightly runs have added a CI table to the job
-  summaries. After #366 the same calendar and babysitter scopes were measured
+  G2, 8 shards) rests on local measurements made before #366. The batch size
+  went from 100 to 50 files after the first run on GitHub (2026-12-30): with 100,
+  none of the batches of more than 75 files finished. After #366 the same calendar and babysitter scopes were measured
   again: `ArchiveBabysitter` 4 mutants, 4 killed; the two calendar event files 2
   mutants, 2 survived (in `TODO.md`). The first nightly after the change tests
   every file again, because the fingerprint includes the coverage rules
