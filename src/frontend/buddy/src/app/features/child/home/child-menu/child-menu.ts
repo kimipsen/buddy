@@ -17,10 +17,11 @@ import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { THEME_MODES, ThemeMode } from '../../../../core/theme';
 import { ThemeService } from '../../../../core/theme.service';
 import { UsersService } from '../../../../core/users.service';
+import { Backdrop } from '../../../../shared/backdrop/backdrop';
 
 @Component({
   selector: 'app-child-menu',
-  imports: [RouterLink, TranslatePipe],
+  imports: [Backdrop, RouterLink, TranslatePipe],
   templateUrl: './child-menu.html',
 })
 export class ChildMenu {

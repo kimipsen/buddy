@@ -29,6 +29,7 @@ import {
   sleepoverOf,
 } from '../night-people';
 import { keepTabInside } from '../../../../shared/focus-trap/focus-trap';
+import { Backdrop } from '../../../../shared/backdrop/backdrop';
 
 // The <select> value for "nothing planned this night" (a cleared night).
 export const CLEARED_CHOICE = 'cleared';
@@ -39,7 +40,7 @@ export const CLEARED_CHOICE = 'cleared';
 // (docs/backend/analysis/night-duty.md, Question 5). The parent owns saving.
 @Component({
   selector: 'app-night-edit-dialog',
-  imports: [FormsModule, TranslatePipe],
+  imports: [Backdrop, FormsModule, TranslatePipe],
   templateUrl: './night-edit-dialog.html',
 })
 export class NightEditDialog implements OnInit {

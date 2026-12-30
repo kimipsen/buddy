@@ -26,7 +26,7 @@
 
   @if (open()) {
     <!-- Pointer-only dismiss target; keyboard users close with Escape (see onEscape). -->
-    <div class="fixed inset-0 z-10" aria-hidden="true" (click)="dismiss()"></div>
+    <app-backdrop class="fixed inset-0 z-10" (dismissed)="dismiss()" />
 
     <div
       #panel

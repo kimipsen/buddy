@@ -1,3 +1,4 @@
+import { compareCodeUnits } from './array-utils';
 import { addDaysIso, parseIsoDate, startOfWeekIso } from './date-utils';
 import { toMinutes } from './feelings';
 import type { FeelingCheckIn, FeelingTag, FeelingZone } from './feelings.service';
@@ -158,7 +159,7 @@ export function overviewWeeks(
       n.date,
       n.regimen
         .map((m) => `${m.name} ${m.dosage}`)
-        .sort()
+        .sort(compareCodeUnits)
         .join('|'),
     ]) ?? [],
   );

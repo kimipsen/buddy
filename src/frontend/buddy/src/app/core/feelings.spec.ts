@@ -14,6 +14,12 @@ import {
 } from './feelings';
 
 describe('promptState', () => {
+  it('picks the latest prompt time before now even when the times are given unsorted', () => {
+    expect(promptState(['15:00', '07:30', '12:00'], [], toMinutes('13:00'))).toEqual({
+      open: '12:00',
+    });
+  });
+
   const prompts = ['07:30', '15:00', '19:30'];
 
   it('has no prompt open before the first prompt time', () => {

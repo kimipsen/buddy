@@ -18,6 +18,7 @@ import { TranslatePipe } from '../../../../core/i18n/translate.pipe';
 import { MarkdownEditor } from '../../../../shared/markdown-editor/markdown-editor';
 import { Toggle } from '../../../../shared/toggle/toggle';
 import { keepTabInside } from '../../../../shared/focus-trap/focus-trap';
+import { Backdrop } from '../../../../shared/backdrop/backdrop';
 
 export const MAX_TITLE_LENGTH = 100;
 export const MAX_BODY_LENGTH = 4000;
@@ -35,7 +36,7 @@ export interface RuleEditorResult {
 // (house-rules-publishing.md). The parent owns saving; this only collects the input and reports it.
 @Component({
   selector: 'app-rule-editor',
-  imports: [MarkdownEditor, Toggle, TranslatePipe],
+  imports: [Backdrop, MarkdownEditor, Toggle, TranslatePipe],
   templateUrl: './rule-editor.html',
 })
 export class RuleEditor implements OnInit {

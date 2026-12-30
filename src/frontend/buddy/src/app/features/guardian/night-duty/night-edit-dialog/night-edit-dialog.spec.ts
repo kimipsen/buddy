@@ -198,6 +198,24 @@ describe('NightEditDialog', () => {
     expect(closed).toHaveBeenCalledTimes(2);
   });
 
+  it('closes on a click on the pointer-only backdrop, which is hidden from assistive tech', async () => {
+    const { compiled, closed } = await setup(fromSchedule);
+    const backdrop = compiled.querySelector<HTMLElement>('app-backdrop')!;
+
+    expect(backdrop.getAttribute('aria-hidden')).toBe('true');
+    backdrop.click();
+
+    expect(closed).toHaveBeenCalledOnce();
+  });
+
+  it('ignores a backdrop click while busy', async () => {
+    const { compiled, closed } = await setup(fromSchedule, { busy: true });
+
+    compiled.querySelector<HTMLElement>('app-backdrop')!.click();
+
+    expect(closed).not.toHaveBeenCalled();
+  });
+
   it('shows the parent error and blocks while busy', async () => {
     const { compiled, save, closed } = await setup(fromSchedule, {
       busy: true,

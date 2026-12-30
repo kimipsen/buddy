@@ -1,3 +1,4 @@
+import { compareCodeUnits } from './array-utils';
 import type { FeelingCheckIn, FeelingTag, FeelingZone } from './feelings.service';
 
 // The four zones, each always drawn with a face, its colour and a word, so colour is never the only
@@ -165,7 +166,7 @@ export function promptState(
   minutesNow: number,
 ): PromptState {
   const current = [...promptTimes]
-    .sort()
+    .sort(compareCodeUnits)
     .filter((time) => toMinutes(time) <= minutesNow)
     .at(-1);
 

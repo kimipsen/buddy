@@ -8,13 +8,14 @@ import { iconText } from '../../../../core/pictograms';
 import { type PickerLabel } from '../../../../core/picker-query';
 import { SearchPicker } from '../../../../core/picker';
 import { Icon } from '../../../../shared/icon/icon';
+import { Backdrop } from '../../../../shared/backdrop/backdrop';
 
 // The list's height (max-h-56) and narrowest width, in px; see dropdownPosition.
 const LIST_SIZE: DropdownSize = { maxHeight: 224, minWidth: 192 };
 
 @Component({
   selector: 'app-meal-picker',
-  imports: [Icon, NgTemplateOutlet, TranslatePipe],
+  imports: [Backdrop, Icon, NgTemplateOutlet, TranslatePipe],
   templateUrl: './meal-picker.html',
 })
 export class MealPicker extends SearchPicker<Meal> {

@@ -296,6 +296,20 @@ describe('RuleEditor', () => {
     expect(saveButton(busy.compiled).textContent?.trim()).toBe('Saving…');
   });
 
+  it('closes on a click on the pointer-only backdrop, but not while saving', async () => {
+    const { compiled, closed } = await setup();
+    const backdrop = compiled.querySelector<HTMLElement>('app-backdrop')!;
+
+    expect(backdrop.getAttribute('aria-hidden')).toBe('true');
+    backdrop.click();
+    expect(closed).toHaveBeenCalledOnce();
+
+    TestBed.resetTestingModule();
+    const busy = await setup(null, { saving: true });
+    busy.compiled.querySelector<HTMLElement>('app-backdrop')!.click();
+    expect(busy.closed).not.toHaveBeenCalled();
+  });
+
   it('shows the error it is given', async () => {
     const { compiled } = await setup(RULE, { error: 'houseRules.saveError' });
 

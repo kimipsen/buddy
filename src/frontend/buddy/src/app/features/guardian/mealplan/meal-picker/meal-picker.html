@@ -30,7 +30,7 @@
 
   @if (open()) {
     <!-- Pointer-only dismiss target; keyboard users close with Escape (see onEscape). -->
-    <div class="fixed inset-0 z-10" aria-hidden="true" (click)="closeDropdown()"></div>
+    <app-backdrop class="fixed inset-0 z-10" (dismissed)="closeDropdown()" />
 
     <ul
       #list
