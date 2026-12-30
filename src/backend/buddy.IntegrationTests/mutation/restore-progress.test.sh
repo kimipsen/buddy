@@ -46,6 +46,7 @@ check() { # check <name> <condition result>
   if [[ "$2" -ne 0 ]]; then echo "FAIL: $1"; failures=$((failures + 1)); else echo "ok:   $1"; fi
 }
 
+# Always runs as shard 2 of 8: the workflow job sets SHARD and SHARDS to its own numbers, so don't read those.
 # run_case <name> <expected exit> <artifacts json> [download dir contents: progress|results|both|none] [env...]
 run_case() {
   local name="$1" expected="$2" arts="$3" content="${4:-both}"
@@ -60,7 +61,7 @@ run_case() {
     cd "$d/work" || exit 99
     env "$@" PATH="$root/bin:$PATH" STUB_DIR="$d" STUB_ARTIFACTS="$d/artifacts.json" STUB_DOWNLOAD="$d/download" \
       GITHUB_REPOSITORY=owner/repo GITHUB_REPOSITORY_ID=$REPO_ID GITHUB_REF_NAME=feature DEFAULT_BRANCH=master \
-      bash "$script" "${SHARD:-2}" "${SHARDS:-8}" > "$d/out" 2>&1
+      bash "$script" 2 8 > "$d/out" 2>&1
   )
   local actual=$?
   CASE_DIR="$d"
