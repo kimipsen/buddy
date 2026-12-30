@@ -336,7 +336,7 @@ from **Actions → Mutation testing → Run workflow**, where a `scope` input pi
 Scheduled runs can't take inputs, so they read the `MUTATION_SCOPE` repository
 variable (**Settings → Secrets and variables → Actions → Variables**) and fall
 back to `both` when it is unset. Set it to `frontend` or `backend` to run only
-that suite at night. The frontend job and the backend shards run side by side,
+that suite at night. The frontend and backend shards run side by side,
 each on its own runner.
 
 The backend job runs Stryker.NET on .NET 11 through
