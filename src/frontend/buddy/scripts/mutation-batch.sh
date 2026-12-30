@@ -24,6 +24,7 @@
 # Usage:
 #   scripts/mutation-batch.sh [--batch-size N] [--concurrency N] [--max-minutes N]
 #                             [--rerun-changed] [--baseline FILE]
+#                             [--shard N --shards M]
 #                             [--status] [--reset] [--dry-run]
 #   scripts/mutation-batch.sh --record FILE...
 #   scripts/mutation-batch.sh --stale
@@ -54,6 +55,18 @@
 #                     in the report. Nothing is known about their mutants, which is
 #                     not the same as having no survivors.
 #
+#   --shard N --shards M
+#                     Test only shard N of M: the files still to test are divided
+#                     over M jobs by source size (scripts/mutation-shards.mjs), the
+#                     same way in every job, and this job takes the N-th share. Both
+#                     options or neither, 1 <= N <= M; allowed with a run and
+#                     --dry-run, not with --reset, --record, --status, --stale or
+#                     --untested. A shard run writes .mutation-batch-tested (the
+#                     `path fingerprint` of each file it tested, plus the adopted and
+#                     skipped files it owns) and .mutation-batch-status (one line:
+#                     share, tested, untested, adopted, stopped=budget|done|failed).
+#                     A dry run with --shard writes neither, nor the report.
+#
 # Env vars (overridden by flags): BATCH_SIZE, CONCURRENCY
 set -euo pipefail
 
@@ -68,6 +81,10 @@ INCREMENTAL_FILE="reports/stryker-incremental.json"
 FINGERPRINT_FILE="reports/mutation-fingerprints.json"
 BASELINE_FILE=""
 MODE="run"
+SHARD=""
+SHARDS=""
+TESTED_FILE=".mutation-batch-tested"
+STATUS_FILE=".mutation-batch-status"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -89,6 +106,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --baseline)
       BASELINE_FILE="$2"
+      shift 2
+      ;;
+    --shard)
+      SHARD="$2"
+      shift 2
+      ;;
+    --shards)
+      SHARDS="$2"
       shift 2
       ;;
     --status)
@@ -135,6 +160,25 @@ fi
 if [[ -n "$MAX_MINUTES" ]] && { ! [[ "$MAX_MINUTES" =~ ^[0-9]+$ ]] || [[ "$MAX_MINUTES" -lt 1 ]]; }; then
   echo "--max-minutes must be a positive integer (got '$MAX_MINUTES')" >&2
   exit 1
+fi
+
+if [[ -n "$SHARD" || -n "$SHARDS" ]]; then
+  if [[ -z "$SHARD" || -z "$SHARDS" ]]; then
+    echo "--shard and --shards must be given together" >&2
+    exit 1
+  fi
+  if ! [[ "$SHARDS" =~ ^[0-9]+$ ]] || [[ "$SHARDS" -lt 1 ]]; then
+    echo "--shards must be a positive integer (got '$SHARDS')" >&2
+    exit 1
+  fi
+  if ! [[ "$SHARD" =~ ^[0-9]+$ ]] || [[ "$SHARD" -lt 1 || "$SHARD" -gt "$SHARDS" ]]; then
+    echo "--shard must be an integer from 1 to $SHARDS (got '$SHARD')" >&2
+    exit 1
+  fi
+  if [[ "$MODE" != "run" && "$MODE" != "dry-run" ]]; then
+    echo "--shard/--shards can't be combined with --$MODE" >&2
+    exit 1
+  fi
 fi
 
 if [[ "$MODE" == "reset" ]]; then
@@ -261,8 +305,11 @@ clean_and_unchanged() {
 # Takes results from $BASELINE_FILE for the files it holds at their current
 # fingerprint (per $FINGERPRINT_FILE) while the progress file has another
 # fingerprint or none for them, and records those files as covered. Prints
-# the files it took (in a subshell; the caller reloads the progress).
+# the files it took (in a subshell; the caller reloads the progress). With
+# the argument `nowrite` it only reports what it would take: no report write,
+# no progress or fingerprint recording.
 adopt_baseline() {
+  local nowrite="${1:-}"
   [[ -f "$BASELINE_FILE" && -f "$FINGERPRINT_FILE" ]] || return 0
   local f current pairs=()
   for f in "${all_files[@]}"; do
@@ -273,7 +320,7 @@ adopt_baseline() {
   local adopted=()
   mapfile -t adopted < <(node -e '
     const fs = require("node:fs");
-    const [baselinePath, reportPath, fingerprintPath, ...pairs] = process.argv.slice(1);
+    const [noWrite, baselinePath, reportPath, fingerprintPath, ...pairs] = process.argv.slice(1);
     const baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
     const recorded = JSON.parse(fs.readFileSync(fingerprintPath, "utf8"));
     const report = fs.existsSync(reportPath)
@@ -288,11 +335,12 @@ adopt_baseline() {
         adopted.push(file);
       }
     }
-    if (adopted.length > 0) fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
+    if (adopted.length > 0 && noWrite !== "nowrite")
+      fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
     for (const file of adopted) console.log(file);
-  ' "$BASELINE_FILE" "$INCREMENTAL_FILE" "$FINGERPRINT_FILE" "${pairs[@]}")
+  ' "${nowrite:-write}" "$BASELINE_FILE" "$INCREMENTAL_FILE" "$FINGERPRINT_FILE" "${pairs[@]}")
   [[ "${#adopted[@]}" -gt 0 ]] || return 0
-  record_progress "${adopted[@]}"
+  [[ "$nowrite" == "nowrite" ]] || record_progress "${adopted[@]}"
   printf '%s\n' "${adopted[@]}"
 }
 
@@ -341,10 +389,17 @@ untested_files() {
   ' "$INCREMENTAL_FILE" "${pending[@]}"
 }
 
+# This shard's files, set by divide_remaining; compute_remaining filters by
+# them from then on.
+declare -A shard_files=()
+shard_divided=0
+
 compute_remaining() {
   remaining=()
   local f
   for f in "${all_files[@]}"; do
+    # Once the files are divided, only this shard's own files count.
+    [[ "$shard_divided" -eq 0 || -n "${shard_files[$f]:-}" ]] || continue
     if [[ -z "${done_hash[$f]:-}" ]]; then
       remaining+=("$f")
     elif [[ "$RERUN_CHANGED" -eq 1 && "${done_hash[$f]}" != "$(fingerprint "$f")" ]]; then
@@ -392,7 +447,65 @@ forget_results() {
   ' "$INCREMENTAL_FILE" "$@"
 }
 
+# Shard mode helpers.
+
+# Keeps only this shard's share of `remaining` (the division is the same in
+# every job, see scripts/mutation-shards.mjs) and makes the share the new
+# `total`, so the messages count the shard's own files.
+divide_remaining() {
+  local f mine=()
+  if [[ "${#remaining[@]}" -gt 0 ]]; then
+    # Not `mapfile < <(...)` directly: that hides a failure, and a failed division
+    # would then look like a shard with nothing to test.
+    local text
+    text="$(
+      for f in "${remaining[@]}"; do printf '%s\t%s\n' "$f" "$(stat -c %s "$f")"; done |
+        node scripts/mutation-shards.mjs --shard "$SHARD" --shards "$SHARDS"
+    )"
+    [[ -z "$text" ]] || mapfile -t mine <<< "$text"
+  fi
+  shard_files=()
+  for f in "${mine[@]}"; do shard_files["$f"]=1; done
+  shard_divided=1
+  total="${#mine[@]}"
+  compute_remaining
+  share="$total"
+}
+
+# Appends `path fingerprint` lines for the given files to the tested list.
+append_tested() {
+  local f
+  for f in "$@"; do echo "$f $(fingerprint "$f")" >> "$TESTED_FILE"; done
+}
+
+# Of the files in the list (the same in every job, in all_files order), the
+# ones this job owns: file i (0-based) belongs to job (i mod M) + 1. Prints
+# them.
+owned_of() {
+  local i=0 f
+  for f in "$@"; do
+    if [[ $(( i % SHARDS + 1 )) -eq "$SHARD" ]]; then echo "$f"; fi
+    i=$(( i + 1 ))
+  done
+}
+
+share=0
+tested_count=0
+owned_extra=0
+stopped="failed"
+
+# One line, written by the EXIT trap of a shard run: how big this job's share
+# was, how much of it this job's batches finished and why it stopped.
+write_status() {
+  echo "share=$share tested=$tested_count untested=$(( share - tested_count )) adopted=$owned_extra stopped=$stopped" > "$STATUS_FILE"
+}
+
 load_progress
+
+if [[ "$MODE" == "run" && -n "$SHARD" ]]; then
+  : > "$TESTED_FILE"
+  : > "$STATUS_FILE"
+fi
 
 if [[ "$MODE" == "stale" ]]; then
   stale_files
@@ -404,6 +517,8 @@ if [[ "$MODE" == "untested" ]]; then
   exit 0
 fi
 
+adopted=()
+skipped=()
 if [[ "$MODE" == "run" && -n "$BASELINE_FILE" ]]; then
   # Run in a subshell, so reload the progress it recorded.
   mapfile -t adopted < <(adopt_baseline)
@@ -411,6 +526,15 @@ if [[ "$MODE" == "run" && -n "$BASELINE_FILE" ]]; then
   if [[ "${#adopted[@]}" -gt 0 ]]; then
     echo "Took ${#adopted[@]} file(s) from $BASELINE_FILE, whose results there are current:"
     printf '  %s\n' "${adopted[@]}"
+  fi
+elif [[ "$MODE" == "dry-run" && -n "$SHARD" && -n "$BASELINE_FILE" ]]; then
+  # A shard dry run has to show the real division, so it adopts too, but
+  # writes nothing.
+  mapfile -t adopted < <(adopt_baseline nowrite)
+  if [[ "${#adopted[@]}" -gt 0 ]]; then
+    echo "Would take ${#adopted[@]} file(s) from $BASELINE_FILE, whose results there are current:"
+    printf '  %s\n' "${adopted[@]}"
+    for f in "${adopted[@]}"; do done_hash["$f"]="$(fingerprint "$f")"; done
   fi
 fi
 
@@ -448,9 +572,18 @@ if [[ "${#skipped[@]}" -gt 0 ]]; then
   compute_remaining
 fi
 
+if [[ -n "$SHARD" ]]; then
+  divide_remaining
+  echo "Shard $SHARD/$SHARDS: $total file(s) to test."
+fi
+
 if [[ "$MODE" == "dry-run" ]]; then
   if [[ "${#remaining[@]}" -eq 0 ]]; then
-    echo "All $total files have been covered."
+    if [[ -n "$SHARD" ]]; then
+      echo "Shard $SHARD/$SHARDS has nothing to test."
+    else
+      echo "All $total files have been covered."
+    fi
     exit 0
   fi
   next_batch
@@ -466,13 +599,34 @@ if [[ "$MODE" == "dry-run" ]]; then
 fi
 
 # Keeps the report small enough to commit and upload, however the run ends.
-trap 'node scripts/mutation-slim-report.mjs "$INCREMENTAL_FILE"' EXIT
+# A shard run first writes its status line.
+if [[ -n "$SHARD" ]]; then
+  trap 'write_status; node scripts/mutation-slim-report.mjs "$INCREMENTAL_FILE"' EXIT
+  mapfile -t owned_adopted < <(owned_of "${adopted[@]}")
+  mapfile -t owned_skipped < <(owned_of "${skipped[@]}")
+  [[ "${#owned_adopted[@]}" -eq 0 || -z "${owned_adopted[0]}" ]] && owned_adopted=()
+  [[ "${#owned_skipped[@]}" -eq 0 || -z "${owned_skipped[0]}" ]] && owned_skipped=()
+  owned_extra=$(( ${#owned_adopted[@]} + ${#owned_skipped[@]} ))
+  [[ "${#owned_adopted[@]}" -eq 0 ]] || append_tested "${owned_adopted[@]}"
+  [[ "${#owned_skipped[@]}" -eq 0 ]] || append_tested "${owned_skipped[@]}"
+else
+  trap 'node scripts/mutation-slim-report.mjs "$INCREMENTAL_FILE"' EXIT
+fi
 
 deadline=""
 [[ -n "$MAX_MINUTES" ]] && deadline=$(( $(date +%s) + MAX_MINUTES * 60 ))
 
 while true; do
   if [[ "${#remaining[@]}" -eq 0 ]]; then
+    stopped="done"
+    if [[ -n "$SHARD" ]]; then
+      if [[ "$total" -eq 0 ]]; then
+        echo "Shard $SHARD/$SHARDS has nothing to test."
+      else
+        echo "All $total files of shard $SHARD/$SHARDS have been covered."
+      fi
+      exit 0
+    fi
     echo "All $total files have been covered."
     echo "reports/stryker-incremental.json now holds a full baseline — commit it to reuse across the team/CI."
     exit 0
@@ -511,6 +665,7 @@ while true; do
       else
         rm -f "$INCREMENTAL_FILE"
       fi
+      stopped="budget"
       echo "Time budget of $MAX_MINUTES minutes used up mid-batch; it will be re-run next time."
       echo "Stopped at $done_count/$total files covered."
       exit 0
@@ -522,15 +677,21 @@ while true; do
   fi
 
   record_progress "${batch[@]}"
+  if [[ -n "$SHARD" ]]; then
+    append_tested "${batch[@]}"
+    tested_count=$(( tested_count + ${#batch[@]} ))
+  fi
   load_progress
   compute_remaining
   echo "Done: $done_count/$total files covered."
 
   if [[ -z "$deadline" ]]; then
+    [[ "${#remaining[@]}" -eq 0 ]] && stopped="done" || stopped="budget"
     echo "Re-run this script to continue."
     exit 0
   fi
   if [[ "$(date +%s)" -ge "$deadline" ]]; then
+    [[ "${#remaining[@]}" -eq 0 ]] && stopped="done" || stopped="budget"
     echo "Time budget of $MAX_MINUTES minutes used up; re-run to continue."
     exit 0
   fi

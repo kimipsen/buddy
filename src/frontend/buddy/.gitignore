@@ -44,6 +44,9 @@ __screenshots__/
 /reports/stryker-incremental.json.pre-batch
 .stryker-tmp/
 .mutation-batch-progress
+.mutation-batch-tested
+.mutation-batch-status
+.mutation-batch-lineage
 
 # Playwright
 /playwright-report/
