@@ -11,14 +11,14 @@ on:
         description: Which mutation suites to run
         type: choice
         options: [frontend, backend, both]
-        default: frontend
+        default: both
       backend_mode:
         description: Backend scope only. batch works through the whole backend in batches with saved progress (what the nightly run does); scoped runs once over backend_files
         type: choice
         options: [batch, scoped]
         default: batch
       backend_shards:
-        description: Backend batch mode only. Number of parallel shards (jobs); empty uses the MUTATION_BACKEND_SHARDS variable, else 8. Use 1 for the first two manual runs
+        description: Backend batch mode only. Number of parallel shards (jobs); empty uses the MUTATION_BACKEND_SHARDS variable, else 8
         type: string
         default: ''
       backend_files:
@@ -42,7 +42,7 @@ concurrency:
 jobs:
   # What runs is decided here, because a scheduled run can't take inputs:
   #  - scope (frontend, backend or both): the MUTATION_SCOPE repository variable (Settings ->
-  #    Secrets and variables -> Actions -> Variables). Unset means frontend only.
+  #    Secrets and variables -> Actions -> Variables). Unset means both.
   #  - backend mode: a scheduled run is always `batch`. A manual run picks `batch` or `scoped`.
   #  - shards: the number of parallel backend jobs, from MUTATION_BACKEND_SHARDS (default 8, the
   #    only place the default is written; docs/backend/analysis/mutation-testing-strategy.md, gate G2).
@@ -65,7 +65,7 @@ jobs:
     steps:
       - id: scope
         env:
-          SCOPE: ${{ inputs.scope || vars.MUTATION_SCOPE || 'frontend' }}
+          SCOPE: ${{ inputs.scope || vars.MUTATION_SCOPE || 'both' }}
         run: |
           case "$SCOPE" in
             frontend|backend|both) ;;
