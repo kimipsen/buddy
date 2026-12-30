@@ -1,4 +1,5 @@
 import {
+  compareCodeUnits,
   compareNames,
   firstAndLast,
   sortByFullName,
@@ -83,5 +84,18 @@ describe('swapped', () => {
       new RangeError('swapped index out of range: 0, 2 (length 2)'),
     );
     expect(() => swapped(['a', 'b'], -1, 1)).toThrow(RangeError);
+  });
+});
+
+describe('compareCodeUnits', () => {
+  it('returns -1, 1 or 0 by code-unit order', () => {
+    expect(compareCodeUnits('a', 'b')).toBe(-1);
+    expect(compareCodeUnits('b', 'a')).toBe(1);
+    expect(compareCodeUnits('a', 'a')).toBe(0);
+  });
+
+  it('is not locale-aware: uppercase sorts before lowercase', () => {
+    expect(compareCodeUnits('B', 'a')).toBe(-1);
+    expect('B'.localeCompare('a')).toBeGreaterThan(0);
   });
 });

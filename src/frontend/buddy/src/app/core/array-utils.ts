@@ -27,6 +27,14 @@ export function compareNames(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
+// Plain code-unit ordering (what the default `.sort()` does), spelled out as a compare function.
+// Not locale-aware: for machine strings such as "HH:mm" times and joined medicine names, not for
+// names a person reads (use compareNames for those).
+export function compareCodeUnits(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
 // A copy of people sorted by full name ("given family"), locale-aware like sortByName.
 export function sortByFullName<T extends { givenName: string; familyName: string }>(
   people: readonly T[],
