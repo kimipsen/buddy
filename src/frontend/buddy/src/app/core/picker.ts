@@ -81,7 +81,7 @@ export abstract class SearchPicker<T> {
   protected closeDropdown(): void {
     const wasOpen = this.open();
     this.open.set(false);
-    // Stryker disable next-line StringLiteral: equivalent -- query is read by displayValue, selectFirstMatch(), matchingMeals, showEatingOutHint and filteredTemplates only while the list is open, and openDropdown() resets it to '' before it opens
+    // Stryker disable next-line StringLiteral,CallExpression: equivalent -- query is read by displayValue, selectFirstMatch(), matchingMeals, showEatingOutHint and filteredTemplates only while the list is open, and openDropdown() resets it to '' before it opens
     this.query.set('');
     this.replacesAll = false;
     // Stryker disable next-line BooleanLiteral: equivalent -- openedByEditing is only read by selectFirstMatch() while open, and openDropdown() resets it to false before the list opens, so the value left by a close is never read
@@ -121,14 +121,14 @@ export abstract class SearchPicker<T> {
   protected onBeforeInput(): void {
     const field = this.queryInput().nativeElement;
     const { icon } = this.selection();
-    // Stryker disable next-line StringLiteral: equivalent -- the prefix '<icon> ' only differs from the bare icon for a name that starts with a space, which changes prefixEnd by one but not whether the selection covers the name
+    // Stryker disable next-line StringLiteral: equivalent -- replacesAll only matters for a closed picker, whose field shows '<icon> <name>', so the field always starts with the icon and a space
     const prefixEnd = icon ? icon.length + (field.value.startsWith(`${icon} `) ? 1 : 0) : 0;
 
     this.replacesAll =
-      // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent -- with an empty field the value.length > 0 guard only decides between two results that give the same query: closedQuery() returns the empty text either way, and a closed picker cannot hold an empty field in a browser
-      field.value.length > 0 &&
       field.selectionEnd === field.value.length &&
-      (field.selectionStart ?? 0) <= prefixEnd;
+      (field.selectionStart ?? 0) <= prefixEnd &&
+      // Stryker disable next-line ConditionalExpression,EqualityOperator: equivalent -- a closed field is only empty when nothing is selected, and without a name closedQuery() ignores replacesAll; an open list doesn't use it at all
+      field.value.length > 0;
   }
 
   // Escape from the input or from an option inside the list. If focus is on an option it is about
