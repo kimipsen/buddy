@@ -331,11 +331,13 @@ on staged C# files, and Prettier plus `tsc` on staged load-test files. See `.dev
 
 The mutation workflow runs every night at 02:00 UTC and can also be started
 from **Actions → Mutation testing → Run workflow**, where a `scope` input picks
-`frontend` (default), `backend` or `both`.
+`frontend`, `backend` or `both` (default).
 
 Scheduled runs can't take inputs, so they read the `MUTATION_SCOPE` repository
 variable (**Settings → Secrets and variables → Actions → Variables**) and fall
-back to `frontend` when it is unset.
+back to `both` when it is unset. Set it to `frontend` or `backend` to run only
+that suite at night. The frontend and backend shards run side by side,
+each on its own runner.
 
 The backend job runs Stryker.NET on .NET 11 through
 `src/backend/buddy.IntegrationTests/run-stryker.sh`. A whole-project backend
@@ -373,7 +375,7 @@ pass over the backend takes several nights. A manual run can also pick
   is slower than the development machine. Lower it once the table below shows
   shards finishing early. Changing the number moves batches between shards, and
   adding or removing source files can too; the files that move are tested once
-  more. Use 1 for the first two manual runs.
+  more.
 - **Batches.** At most 100 files (`MAX_FILES` in the workflow, `--max-files`),
   a use case's folder stays whole, and each batch runs only the tests of its own
   folder, its parent or its feature with coverage analysis `off`,
@@ -424,10 +426,6 @@ pass over the backend takes several nights. A manual run can also pick
   23 minutes when last measured, skipped while the stamp matches). Before
   #366 those false kills inflated every backend score; see the strategy doc,
   "Marten queries and Stryker (#366)".
-- **Rollout order.** Start two manual runs with `scope` `backend` and
-  `backend_shards` 1, check the job summary, then run with the default shard
-  count, and only then set `MUTATION_SCOPE` to `backend` or `both` for the
-  nightly run.
 - **Numbers.** The sizing in the
   [strategy doc](backend/analysis/mutation-testing-strategy.md) (gates G1 and
   G2, 100 files, 8 shards) rests on local measurements made before #366. They

@@ -105,10 +105,9 @@ cost multiplies by mutant count, so:
 - Don't run a full, unscoped run in CI on every PR — it's a deliberately slow,
   thorough check, not a fast feedback loop. It's wired as an opt-in workflow
   (`.github/workflows/mutation-testing.yml`: `workflow_dispatch` with a `scope` input, or nightly
-  when the `MUTATION_SCOPE` repository variable is `backend`/`both`), not a required PR check.
-  The manual backend run and the scheduled backend run both mutate the small default
-  (`CreateChild`), about 40 minutes. Don't widen the default: an unscoped run can't finish in one
-  job.
+  unless the `MUTATION_SCOPE` repository variable is `frontend`), not a required PR check. Both work
+  through the backend in batches (see "Nightly batch mode" below); a manual `scoped` run mutates the small
+  default (`CreateChild`), about 40 minutes.
 - Prefer scoping the `mutate` config (see above) to the feature slice you're actively hardening
   tests for while iterating.
 - A mutation score threshold (`--break-at`) isn't configured yet — the suite doesn't have enough
@@ -697,9 +696,9 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
 
 **Status of the analysis.** Slices 1 to 8 are implemented. The numbers are local (a 16 CPU machine);
 a GitHub runner has 4 vCPU, so the first nightly job summaries will add the CI table, and until
-then they drive G1, G2 and the defaults (8 shards, 100 files, concurrency 4). Rollout: two manual
-`backend` runs with 1 shard, then the default shard count, then `MUTATION_SCOPE=backend`. Local
-use: `task test:mutation:backend:batch` (see [testing](../../testing.md#backend-mutation-testing)).
+then they drive G1, G2 and the defaults (8 shards, 100 files, concurrency 4). The nightly run
+covers both suites unless `MUTATION_SCOPE` says otherwise. Local use:
+`task test:mutation:backend:batch` (see [testing](../../testing.md#backend-mutation-testing)).
 
 ## Running on .NET 11
 
