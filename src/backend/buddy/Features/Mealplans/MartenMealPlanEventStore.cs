@@ -129,9 +129,11 @@ public sealed class MartenMealPlanEventStore(IMealplansStore store) : IMealPlanE
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var doc = await session.Query<MealPlanIndexDocument>()
             .Where(d => d.ChildId == childId.Value)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
 
         return doc is null ? null : new MealPlanId(doc.Id);
     }
@@ -140,9 +142,11 @@ public sealed class MartenMealPlanEventStore(IMealplansStore store) : IMealPlanE
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GroupSharedMealPlanDocument>()
             .Where(d => d.GroupId == groupId.Value)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
     }
 
     // Id is the MealPlanId itself, so re-sharing with a different group is a plain upsert

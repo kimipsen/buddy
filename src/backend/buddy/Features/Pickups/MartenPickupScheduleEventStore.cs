@@ -66,9 +66,11 @@ public sealed class MartenPickupScheduleEventStore(IPickupsStore store) : IPicku
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var doc = await session.Query<PickupScheduleIndexDocument>()
             .Where(d => d.ChildId == childId.Value)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
 
         return doc is null ? null : new PickupScheduleId(doc.Id);
     }

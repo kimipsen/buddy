@@ -28,10 +28,12 @@ public sealed class GroupsPersonalDataExporter(IGroupsStore store, IGroupEventSt
         var caller = subject.UserId.Value;
 
         await using var session = store.QuerySession();
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var invites = await session.Query<GroupInviteDocument>()
             .Where(d => d.InvitedBy == caller || (email != null && d.InvitedEmail == email))
             .OrderBy(d => d.CreatedAt)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
 
         return new GroupsExport(memberships, [.. invites.Select(ExportedGroupInvite.From)]);
     }

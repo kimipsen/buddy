@@ -112,10 +112,12 @@ public sealed class MealplansPersonalDataExporter(
 
         await using (var session = store.QuerySession())
         {
+            // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
             documents = await session.Query<AiSessionIndexDocument>()
                 .Where(d => anchors.Contains(d.ChildId))
                 .OrderBy(d => d.StartedAt)
                 .ToListAsync(cancellationToken);
+            // Stryker restore all
         }
 
         List<ExportedAiSession> exported = [];

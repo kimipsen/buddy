@@ -104,8 +104,99 @@ jobs:
             echo "Backend: \`$MODE\` mode, $count shard(s)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  backend:
+  # The instrumented-assembly check (#366), once per run instead of once per shard: the whole integration
+  # suite on the Stryker-instrumented assembly with no mutant active. A Marten query that Stryker's mutant
+  # switch breaks fails nothing in Stryker's own initial run and only shows up later as false "Killed"
+  # mutants, so a failing check stops every shard (they all need this job) and no progress or results
+  # artifact is written. The nightly "Restore mutation progress" step takes the newest artifact of earlier
+  # runs, so the last good progress is still found next time, and the shards' `if-no-files-found: error`
+  # is never reached because their steps never run. The check's stamp stays on the runner (it is not
+  # stored under reports/), so each run checks afresh. Cheap steps come first so they fail fast.
+  backend-instrumented-check:
     needs: setup
+    if: needs.setup.outputs.scope != 'frontend'
+    runs-on: ubuntu-latest
+    # The check takes about 13 minutes plus the build and the containers; 120 leaves a wide margin.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/frontend/buddy/.nvmrc
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore src/backend/backend.slnx
+
+      - name: Restore local tools
+        working-directory: src/backend
+        run: dotnet tool restore
+
+      # Same shared containers and concurrency rule as a shard; the check reads INFRA_ENV_FILE.
+      - name: Start shared test infrastructure
+        run: |
+          cores="$(nproc)"
+          concurrency=$(( cores < 4 ? cores : 4 ))
+          echo "INFRA_ENV_FILE=$RUNNER_TEMP/buddy-mutation-infra.env" >> "$GITHUB_ENV"
+          bash src/backend/buddy.IntegrationTests/mutation/infra.sh up --concurrency "$concurrency" --env-file "$RUNNER_TEMP/buddy-mutation-infra.env"
+
+      # Seconds: the static scan for Marten queries Stryker could mutate, then the scripts and
+      # libraries that belong to the check.
+      - name: Scan for unshielded Marten queries
+        run: node src/backend/buddy.IntegrationTests/mutation/check-marten-queries.mjs
+
+      - name: Test the check's scripts
+        run: |
+          bash src/backend/buddy.IntegrationTests/mutation/check-instrumented.test.sh
+          bash src/backend/buddy.IntegrationTests/run-stryker.test.sh
+          node --test "src/backend/buddy.IntegrationTests/mutation/lib/*.test.mjs"
+
+      - name: Run the suite on the instrumented assembly
+        run: bash src/backend/buddy.IntegrationTests/mutation/check-instrumented.sh
+
+      # Idempotent, so it is safe after a failed start too.
+      - name: Stop shared test infrastructure
+        if: always()
+        run: bash src/backend/buddy.IntegrationTests/mutation/infra.sh down --env-file "${INFRA_ENV_FILE:-$RUNNER_TEMP/buddy-mutation-infra.env}"
+
+      - name: Upload check logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-instrumented-check-logs
+          path: |
+            src/backend/buddy.IntegrationTests/StrykerOutput/instrumented-check*.log
+            src/backend/buddy.IntegrationTests/StrykerOutput/instrumented-check*.txt
+          if-no-files-found: ignore
+
+      # Never fails, so it cannot hide the real failure.
+      - name: Write summary
+        if: failure()
+        run: |
+          failures=src/backend/buddy.IntegrationTests/StrykerOutput/instrumented-check-failures.txt
+          {
+            echo "### Instrumented assembly check failed"
+            echo
+            echo "No backend shard ran. A test failed on the Stryker-instrumented assembly with no mutant active; see docs/backend/analysis/mutation-testing-strategy.md, \"Marten queries\"."
+            echo
+            if [ -s "$failures" ]; then
+              echo "Failing tests:"
+              echo
+              sed 's/^/- `/; s/$/`/' "$failures"
+            else
+              echo "No failing test names were written; see the \`backend-instrumented-check-logs\` artifact."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          exit 0
+
+  backend:
+    needs: [setup, backend-instrumented-check]
     if: needs.setup.outputs.scope != 'frontend'
     name: backend (shard ${{ matrix.shard }} of ${{ needs.setup.outputs.shard_count }})
     runs-on: ubuntu-latest
@@ -125,6 +216,8 @@ jobs:
       # a batch of this size takes about an hour with the shared containers, well inside the budget.
       # Raise it when the first CI batch table shows batches finishing far below it.
       MAX_FILES: 100
+      # ran once in backend-instrumented-check
+      STRYKER_SKIP_INSTRUMENTED_CHECK: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -205,7 +298,7 @@ jobs:
             if [ -f "$log" ]; then
               grep -E 'total mutants will be tested|The final mutation score is' "$log" | sed 's/^\[[^]]*\] //' || true
               echo
-              echo "NoCoverage in this score is not verified: this run uses \`perTest\` coverage analysis, with which Stryker has reported NoCoverage for mutants that a run with coverage analysis \`off\` killed (example: \`ArchiveBabysitter\`). Treat a NoCoverage mutant here as unchecked, not as proof that no test reaches it."
+              echo "This run uses \`perTest\` coverage analysis. The instrumented assembly was checked once, with no mutant active, in the \`backend-instrumented-check\` job, so a Marten query that Stryker's mutant switch broke would have failed the run before it started."
             else
               echo "No Stryker log was written."
             fi

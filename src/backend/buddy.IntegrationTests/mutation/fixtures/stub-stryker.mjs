@@ -25,7 +25,7 @@ const cfg = JSON.parse(readFileSync(cfgFile, 'utf8'))['stryker-config'];
 const patterns = cfg.mutate.filter((m) => !m.startsWith('!'));
 const filter = cfg['test-case-filter'] ?? '';
 const env = process.env;
-if (env.STUB_LOG) appendFileSync(env.STUB_LOG, `${JSON.stringify({ patterns, filter, coverage: cfg['coverage-analysis'] })}\n`);
+if (env.STUB_LOG) appendFileSync(env.STUB_LOG, `${JSON.stringify({ patterns, filter, coverage: cfg['coverage-analysis'], skipCheck: env.STRYKER_SKIP_INSTRUMENTED_CHECK })}\n`);
 
 const touches = (prefix) => prefix && patterns.some((p) => p.startsWith(prefix));
 if (touches(env.STUB_FAIL)) {

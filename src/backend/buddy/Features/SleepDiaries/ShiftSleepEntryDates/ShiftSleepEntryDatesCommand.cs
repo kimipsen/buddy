@@ -37,7 +37,9 @@ public sealed class ShiftSleepEntryDatesCommand : JasperFxAsyncCommand<ShiftSlee
         IReadOnlyList<Guid> ids;
         await using (var session = store.QuerySession())
         {
+            // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
             ids = await session.Query<SleepDiarySnapshot>().Select(s => s.Id).ToListAsync();
+            // Stryker restore all
         }
 
         var now = host.Services.GetRequiredService<TimeProvider>().GetUtcNow();

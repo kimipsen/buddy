@@ -70,19 +70,23 @@ public sealed class MartenFeelingsShareTokenEventStore(IFeelingsStore store) : I
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<FeelingsShareTokenDocument>()
             .Where(d => d.TokenHash == tokenHash)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<IReadOnlyCollection<FeelingsShareTokenDocument>> ListForChildAsync(UserId childId, CancellationToken cancellationToken)
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var documents = await session.Query<FeelingsShareTokenDocument>()
             .Where(d => d.ChildId == childId.Value)
             .OrderByDescending(d => d.CreatedAt)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
 
         return documents;
     }

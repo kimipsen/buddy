@@ -135,6 +135,17 @@ describe('classifyFiles', () => {
     assert.deepEqual(r.due, [f(A, '1')]);
   });
 
+  test('an old artifact with v1 fingerprints is discarded without error: everything is stale, nothing is covered', () => {
+    const files = [f(A, 'v2-a'), f(B, 'v2-b')];
+    const progress = parseProgress(`${A} v1-a\n${B} v1-b\n`);
+    const results = { [A]: { fingerprint: 'v1-a' }, [B]: { fingerprint: 'v1-b' } };
+    const r = classifyFiles(files, progress, { results, rerunChanged: true });
+    assert.deepEqual(r.stale, files);
+    assert.deepEqual(r.covered, []);
+    assert.deepEqual(r.due, files);
+    assert.deepEqual(classifyFiles(files, progress, { results }).due, []); // reported, not queued, without --rerun-changed
+  });
+
   test('a file with progress but no results entry counts as covered', () => {
     assert.deepEqual(classifyFiles([f(A, '1')], new Map([[A, '1']]), { results: {} }).covered, [f(A, '1')]);
   });

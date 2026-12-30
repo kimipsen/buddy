@@ -46,7 +46,9 @@ public sealed class VisitSummariesPersonalDataEraser(
             await store.DeleteStreamAsync<VisitSummarySnapshot>(document.Id, cancellationToken, session =>
             {
                 session.Delete(document);
+                // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
                 session.DeleteWhere<VisitSummaryShareLinkDocument>(d => d.SummaryId == document.Id);
+                // Stryker restore all
             });
         }
     }

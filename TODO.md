@@ -6,6 +6,16 @@
 
 ## Open
 
+### Backend mutation survivors after #366 (2026-12-30)
+
+Measured with `coverage-analysis: off` and the filter `FullyQualifiedName~buddy.IntegrationTests.Features.Calendars.CreateCalendar.`,
+scope `CalendarEvents.cs` and `CalendarItemEvents.cs`: 2 mutants tested, 2 survived. Not fixed (out of scope of #366).
+
+- [ ] `Features/Calendars/Types/CalendarEvents.cs:27`, String mutation (id 2254): the message of the
+      `ArgumentException` for an unknown event payload becomes `$""`. No test checks that message.
+- [ ] `Features/Calendars/Types/CalendarItemEvents.cs:32`, String mutation (id 2271): the same for an unknown
+      calendar item event payload.
+
 ### Calendar create page: regenerate the screenshots (2026-12-26)
 
 Issue #274. `guardian-calendar-new` is in `screenshots/pages.ts`, but the devcontainer stack was not

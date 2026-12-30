@@ -74,38 +74,46 @@ public sealed class MartenGuardianLinkEventStore(IUsersStore store) : IGuardianL
         // frontend, via ListMyChildren -- pick the first child in this list as a single "family"
         // scope. Without an explicit order, Postgres gives no row-order guarantee at all, so that
         // pick could silently change between two calls with no data changed in between.
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GuardianLinkDocument>()
             .Where(d => d.GuardianId == guardianId.Value && !d.IsRevoked)
             .OrderBy(d => d.CreatedAt)
             .ThenBy(d => d.ChildId)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<IReadOnlyCollection<GuardianLinkDocument>> ListRevokedForGuardianAsync(UserId guardianId, CancellationToken cancellationToken)
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GuardianLinkDocument>()
             .Where(d => d.GuardianId == guardianId.Value && d.IsRevoked)
             .OrderBy(d => d.CreatedAt)
             .ThenBy(d => d.ChildId)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<IReadOnlyCollection<GuardianLinkDocument>> ListForChildAsync(UserId childId, CancellationToken cancellationToken)
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GuardianLinkDocument>()
             .Where(d => d.ChildId == childId.Value && !d.IsRevoked)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<bool> IsChildAsync(UserId userId, CancellationToken cancellationToken)
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GuardianLinkDocument>().AnyAsync(d => d.ChildId == userId.Value, cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<IReadOnlyCollection<UserId>> FilterChildrenAsync(IReadOnlyCollection<UserId> userIds, CancellationToken cancellationToken)
@@ -118,11 +126,13 @@ public sealed class MartenGuardianLinkEventStore(IUsersStore store) : IGuardianL
         await using var session = store.QuerySession();
         var ids = userIds.Select(id => id.Value).ToArray();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var childIds = await session.Query<GuardianLinkDocument>()
             .Where(d => ids.Contains(d.ChildId) && !d.IsRevoked)
             .Select(d => d.ChildId)
             .Distinct()
             .ToListAsync(cancellationToken);
+        // Stryker restore all
 
         return [.. childIds.Select(id => new UserId(id))];
     }
@@ -172,10 +182,12 @@ public sealed class MartenGuardianLinkEventStore(IUsersStore store) : IGuardianL
 
     private static async Task UpdateDocumentAsync(IDocumentSession session, GuardianLinkId id, Func<GuardianLinkDocument, GuardianLinkDocument> update, CancellationToken cancellationToken)
     {
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var document = await session.Query<GuardianLinkDocument>()
             .Where(d => d.GuardianLinkId == id.Value)
             .FirstOrDefaultAsync(cancellationToken)
             ?? throw new InvalidOperationException($"No GuardianLinkDocument found for guardian link '{id.Value}'.");
+        // Stryker restore all
 
         session.Store(update(document));
     }

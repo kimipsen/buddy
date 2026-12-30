@@ -28,10 +28,12 @@ public sealed class MartenVisitSummaryEventStore(IVisitSummariesStore store) : I
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var ids = await session.Query<VisitSummaryIndexDocument>()
             .Where(d => d.ChildId == childId.Value)
             .Select(d => d.Id)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
         var snapshots = await session.LoadManyAsync<VisitSummarySnapshot>(cancellationToken, ids);
 
         return [.. snapshots.Select(s => s.VisitSummary)];
@@ -74,18 +76,22 @@ public sealed class MartenVisitSummaryEventStore(IVisitSummariesStore store) : I
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<VisitSummaryIndexDocument>()
             .Where(d => d.ChildId == childId.Value)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<VisitSummaryShareLinkDocument?> FindLinkByHashAsync(string tokenHash, CancellationToken cancellationToken)
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<VisitSummaryShareLinkDocument>()
             .Where(d => d.TokenHash == tokenHash)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
     }
 
     // The lookup documents follow the stream in the same transaction as the append.
@@ -118,9 +124,11 @@ public sealed class MartenVisitSummaryEventStore(IVisitSummariesStore store) : I
                     session.Store(summary with { IsDeleted = true });
                 }
 
+                // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
                 var links = await session.Query<VisitSummaryShareLinkDocument>()
                     .Where(d => d.SummaryId == id.Value)
                     .ToListAsync(cancellationToken);
+                // Stryker restore all
 
                 foreach (var live in links.Where(l => !l.IsRevoked))
                 {

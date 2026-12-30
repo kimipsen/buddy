@@ -66,9 +66,11 @@ public sealed class MartenAiCredentialEventStore(IMealplansStore store) : IAiCre
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var doc = await session.Query<AiCredentialIndexDocument>()
             .Where(d => d.ChildId == childId.Value)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
 
         return doc is null ? null : new AiCredentialId(doc.Id);
     }

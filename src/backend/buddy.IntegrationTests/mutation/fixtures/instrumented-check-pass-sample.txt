@@ -1,0 +1,11 @@
+Test run for /repo/src/backend/buddy.IntegrationTests/bin/Debug/net11.0/buddy.IntegrationTests.dll (.NETCoreApp,Version=v11.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:02.63]     buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.Every_call_Buddy_makes_works_against_a_real_Mealie [SKIP]
+[xUnit.net 00:00:02.64]     buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.The_live_check_refuses_an_admin_token_and_a_bad_token [SKIP]
+[xUnit.net 00:00:02.64]     buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.With_private_networks_off_the_container_on_localhost_is_unreachable [SKIP]
+  Skipped buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.Every_call_Buddy_makes_works_against_a_real_Mealie [1 ms]
+  Skipped buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.The_live_check_refuses_an_admin_token_and_a_bad_token [1 ms]
+  Skipped buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.With_private_networks_off_the_container_on_localhost_is_unreachable [1 ms]
+Results File: /tmp/optP.trx
+
+Passed!  - Failed:     0, Passed:  3496, Skipped:     3, Total:  3499, Duration: 13 m 20 s - buddy.IntegrationTests.dll (net11.0)
