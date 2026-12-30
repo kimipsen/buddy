@@ -14,7 +14,8 @@ import { compare } from './files.mjs';
 import { listTestFiles } from './tests.mjs';
 
 /** The rules a result was produced under. Part of every fingerprint. */
-export const COVERAGE_RULES = 'off-with-filter-v1';
+// v2: results recorded after the Marten queries were protected from Stryker (#366).
+export const COVERAGE_RULES = 'off-with-filter-v2';
 
 const sha1 = (...parts) => {
   const h = createHash('sha1');
