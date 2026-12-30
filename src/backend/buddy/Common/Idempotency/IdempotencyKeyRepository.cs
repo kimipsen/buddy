@@ -111,6 +111,7 @@ public sealed class IdempotencyKeyRepository(IIdempotencyStore store, IDataProte
         {
             await using var session = store.LightweightSession();
 
+            // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
             var staleIds = await session.Query<IdempotencyRecord>()
                 .Where(r =>
                     (r.Response != null && r.CreatedAt < completedCutoff) ||
@@ -118,6 +119,7 @@ public sealed class IdempotencyKeyRepository(IIdempotencyStore store, IDataProte
                 .Select(r => r.Id)
                 .Take(1000)
                 .ToListAsync(cancellationToken);
+            // Stryker restore all
 
             if (staleIds.Count == 0)
             {

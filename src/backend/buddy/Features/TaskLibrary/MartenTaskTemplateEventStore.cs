@@ -66,9 +66,11 @@ public sealed class MartenTaskTemplateEventStore(ITaskLibraryStore store) : ITas
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var docs = await session.Query<TaskTemplateIndexDocument>()
             .Where(d => d.ChildId == childId.Value)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
 
         return [.. docs.Select(d => new TaskTemplateId(d.Id))];
     }
@@ -77,9 +79,11 @@ public sealed class MartenTaskTemplateEventStore(ITaskLibraryStore store) : ITas
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var doc = await session.Query<TaskTemplateIndexDocument>()
             .Where(d => d.Id == id.Value)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
 
         return doc is null ? null : new UserId(doc.ChildId);
     }

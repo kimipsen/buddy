@@ -85,7 +85,9 @@ public sealed class SetTaskCompletionTests(BuddyApiFixture fixture)
     {
         var (_, token, _) = await fixture.CreateAuthenticatedUserAsync();
         var calendarId = await CalendarTestHelpers.CreateCalendarAsync(fixture, token, "Personal");
-        var futureDue = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1);
+        // Tomorrow on the calendar's own (Europe/Copenhagen) date; the UTC date is still "today" there for
+        // the first hour or two after local midnight and would not be a future occurrence.
+        var futureDue = CalendarTestHelpers.CalendarToday().AddDays(1);
         var task = await CalendarTestHelpers.CreateTaskAsync(
             fixture, token, calendarId, dueDate: futureDue,
             recurrence: new RecurrenceRuleRequest(RecurrenceFrequency.Daily, 1, null));

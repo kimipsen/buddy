@@ -25,9 +25,18 @@
 // Environment: BATCH_STRYKER_RUNNER replaces run-stryker.sh (the tests use a stub),
 //              BATCH_INFRA_CHECK / BATCH_INFRA_UP replace `infra.sh check` / `infra.sh up` (shell command
 //              lines, used only with --infra; the tests use stubs),
+//              BATCH_INSTRUMENTED_CHECK replaces `check-instrumented.sh --if-stale` (a shell command line, run
+//              once before the first Stryker run; the tests use a stub),
 //              BATCH_KILL_GRACE_MS is the time between SIGTERM and SIGKILL for a stopped run (5000).
+// Instrumented-assembly check (#366): a real run (not --dry-run, --status and the like) with files to test
+// first runs mutation/check-instrumented.sh --if-stale once, on the --infra containers when given. The
+// whole suite must pass on the instrumented assembly with no mutant active, else a Marten query that
+// Stryker breaks would show up as thousands of false kills. A failing check exits 1 before anything is
+// written (no batch, no results, no progress). The --max-minutes clock starts after the check, and the
+// child run-stryker.sh runs get STRYKER_SKIP_INSTRUMENTED_CHECK=1 so none of them repeats it. With that
+// variable already set to 1, batch.mjs skips the check too (the nightly shards: a job before them ran it).
 // Exit: 0 done (or stopped by the budget), 1 a batch failed or the first batch alone needs more than
-// the budget, 143 SIGTERM (a cancelled run); batches finished before that are on disk.
+// the budget, 143 SIGTERM (a cancelled run, also during the check); batches finished before that are on disk.
 //
 // Findings of the real-run spike (CreateChild, Stryker.NET 5.2.0, 2026-12-29), which the code below relies on:
 //  - Report location: with `-O <dir>` on the command line Stryker writes `<dir>/reports/mutation-report.json`
@@ -60,6 +69,8 @@ import { dropMissing, keepSpanKills, mergeRecheck, mergeResults, openSurvivors, 
 const here = dirname(fileURLToPath(import.meta.url));
 const SCOPED_CONFIG = resolve(here, '../../../../.claude/skills/mutation-fix-backend/scoped-config.mjs');
 const REPORT_REL = join('reports', 'mutation-report.json');
+/** Far above the check's normal time (15 to 25 minutes): only stops one that hangs. */
+const CHECK_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const TAIL_LINES = 20;
 /** run-stryker.sh's exit code for a run that found no mutants to test in its scope. */
 const NO_MUTANTS = 3;
@@ -285,7 +296,7 @@ function loadState(opts) {
 export async function run(argv, { cwd = process.cwd(), env = process.env, log = console.log, signal, out = process.stdout } = {}) {
   const opts = parseArgs(argv, cwd);
   const startedAt = Date.now();
-  const deadline = startedAt + opts.maxMinutes * 60000;
+  let deadline = startedAt + opts.maxMinutes * 60000;
   const state = loadState(opts);
   const { plan, paths } = state;
   let { progress, results } = state;
@@ -294,12 +305,6 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     for (const f of [opts.progressFile, opts.resultsFile]) rmSync(f, { force: true });
     log('progress and results removed; the next run tests everything');
     return { exitCode: 0, batches: [], failed: [], discarded: null, skipped: 0, files: 0 };
-  }
-
-  // prune what is gone (renamed, deleted) from both files on every real start
-  if (opts.mode === 'run') {
-    writeProgress(opts.progressFile, progress);
-    writeResults(opts.resultsFile, results);
   }
 
   const sorted = classifyFiles(plan.files, progress, { results, rerunChanged: opts.rerunChanged });
@@ -348,6 +353,35 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     return true;
   };
 
+  // Instrumented-assembly check, once, before anything is written or started. It needs healthy shared
+  // containers when --infra is given, so those are checked (and restarted once) first. Skipped when the
+  // caller already ran it: the nightly workflow checks once, in the job that every shard waits for.
+  if (queue.length && env.STRYKER_SKIP_INSTRUMENTED_CHECK !== '1') {
+    if (opts.infra && !infraCheck() && !(infraUp() && infraCheck())) {
+      log('shared infrastructure is unhealthy before the instrumented-assembly check; stopping this shard');
+      return { exitCode: 1, batches: [], failed: [], discarded: null, skipped: queue.length, files: plan.files.length };
+    }
+    const checkEnv = { ...childEnv, ...(opts.infra ? { INFRA_ENV_FILE: opts.infra } : {}) };
+    const checkCommand = env.BATCH_INSTRUMENTED_CHECK ?? `bash '${join(here, 'check-instrumented.sh')}' --if-stale`;
+    log('instrumented-assembly check (the whole suite on the instrumented assembly, no mutant active) ...');
+    // not spawnSync: that blocks the event loop, so a SIGTERM would only be noticed after the check
+    const checked = await runChild('bash', ['-c', checkCommand], { cwd: opts.testRoot, env: checkEnv, timeoutMs: CHECK_TIMEOUT_MS, signal, out });
+    if (checked.discarded === 'sigterm') {
+      log('cancelled during the instrumented-assembly check; no batch was started and nothing was written');
+      return { exitCode: 143, batches: [], failed: [], discarded: 'sigterm', skipped: queue.length, files: plan.files.length };
+    }
+    if (checked.code !== 0 || checked.discarded) {
+      log(`the instrumented-assembly check failed (${checked.discarded ?? `status ${checked.code}`}); no batch was started and nothing was written`);
+      return { exitCode: 1, batches: [], failed: [], discarded: null, skipped: queue.length, files: plan.files.length };
+    }
+    // the budget is for batches: the check does not use it up
+    deadline = Date.now() + opts.maxMinutes * 60000;
+  }
+
+  // prune what is gone (renamed, deleted) from both files on every real start
+  writeProgress(opts.progressFile, progress);
+  writeResults(opts.resultsFile, results);
+
   /** One Stryker run. Returns { report } or { failure } or { discarded }. */
   const strykerRun = async (dir, patterns, filter, label) => {
     mkdirSync(dir, { recursive: true });
@@ -360,7 +394,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     const remaining = deadline - Date.now();
     const res = await runChild(runner, ['-f', cfg, '-O', dir], {
       cwd: opts.testRoot,
-      env: { ...childEnv, STRYKER_LOG: join(dir, 'stryker.log') },
+      env: { ...childEnv, STRYKER_LOG: join(dir, 'stryker.log'), STRYKER_SKIP_INSTRUMENTED_CHECK: '1' },
       timeoutMs: remaining,
       signal,
       out,

@@ -8,6 +8,7 @@ using buddy.IntegrationTests.Fixtures;
 
 using Xunit;
 
+using static buddy.IntegrationTests.Features.Calendars.CalendarTestHelpers;
 using static buddy.IntegrationTests.Features.TaskLibrary.ChecklistTestHelpers;
 
 namespace buddy.IntegrationTests.Features.Calendars.SetTaskCompletion;

@@ -100,9 +100,11 @@ public sealed class MartenGuardianInviteEventStore(IUsersStore store) : IGuardia
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GuardianInviteDocument>()
             .Where(d => d.ChildId == childId.Value && d.Status == GuardianInviteStatus.Pending)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<GuardianInviteDocument?> FindInviteAsync(Guid inviteId, CancellationToken cancellationToken)
@@ -116,9 +118,11 @@ public sealed class MartenGuardianInviteEventStore(IUsersStore store) : IGuardia
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GuardianInviteDocument>()
             .Where(d => d.ChildId == childId.Value && d.InvitedEmail == normalizedEmail && d.Status == GuardianInviteStatus.Pending)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<GuardianInviteDocument?> FindInviteByTokenAsync(string token, CancellationToken cancellationToken)
@@ -126,9 +130,11 @@ public sealed class MartenGuardianInviteEventStore(IUsersStore store) : IGuardia
         await using var session = store.QuerySession();
         var tokenHash = GuardianInviteToken.Hash(token);
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GuardianInviteDocument>()
             .Where(d => d.TokenHash == tokenHash)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task AcceptAsync(

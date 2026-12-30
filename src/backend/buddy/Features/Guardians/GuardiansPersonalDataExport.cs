@@ -27,10 +27,12 @@ public sealed class GuardiansPersonalDataExporter(
 
         await using (var session = store.QuerySession())
         {
+            // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
             invites = [.. await session.Query<GuardianInviteDocument>()
                 .Where(d => childIds.Contains(d.ChildId) || (email != null && d.InvitedEmail == email))
                 .OrderBy(d => d.CreatedAt)
                 .ToListAsync(cancellationToken)];
+            // Stryker restore all
         }
 
         List<ExportedChild> children = [];

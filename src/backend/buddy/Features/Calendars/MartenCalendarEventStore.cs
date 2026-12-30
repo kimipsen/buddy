@@ -18,10 +18,12 @@ public sealed class MartenCalendarEventStore(ICalendarsStore store) : ICalendarE
         // Deleted items too: ListIdsForCalendarAsync skips them, but their titles are still stored.
         await using (var session = store.QuerySession())
         {
+            // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
             itemIds = await session.Query<CalendarItemIndexDocument>()
                 .Where(d => d.CalendarId == calendarId.Value)
                 .Select(d => d.Id)
                 .ToListAsync(cancellationToken);
+            // Stryker restore all
         }
 
         foreach (var itemId in itemIds)
@@ -139,9 +141,11 @@ public sealed class MartenCalendarEventStore(ICalendarsStore store) : ICalendarE
 
     private static async Task ApplyCalendarIconChangedAsync(IDocumentSession session, CalendarId calendarId, CalendarIconChanged changed, CancellationToken cancellationToken)
     {
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var membershipRows = await session.Query<CalendarMembershipDocument>()
             .Where(d => d.CalendarId == calendarId.Value)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
 
         foreach (var row in membershipRows)
         {
@@ -158,9 +162,11 @@ public sealed class MartenCalendarEventStore(ICalendarsStore store) : ICalendarE
 
     private static async Task ApplyCalendarDeletedAsync(IDocumentSession session, CalendarId calendarId, CancellationToken cancellationToken)
     {
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var members = await session.Query<CalendarMembershipDocument>()
             .Where(d => d.CalendarId == calendarId.Value)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
 
         foreach (var member in members)
         {
@@ -185,10 +191,12 @@ public sealed class MartenCalendarEventStore(ICalendarsStore store) : ICalendarE
     // pass any icon-changing event would.
     private static async Task<(string Name, string Icon)> ResolveCalendarNameAndIconAsync(IDocumentSession session, CalendarId calendarId, CancellationToken cancellationToken)
     {
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var membership = await session.Query<CalendarMembershipDocument>()
             .Where(d => d.CalendarId == calendarId.Value)
             .Select(d => new { d.CalendarName, d.Icon })
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
 
         if (membership is not null)
         {
@@ -205,9 +213,11 @@ public sealed class MartenCalendarEventStore(ICalendarsStore store) : ICalendarE
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<CalendarMembershipDocument>()
             .Where(d => d.UserId == userId.Value)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task<IReadOnlyCollection<GroupOwnedCalendarDocument>> ListOwnedByGroupsAsync(IReadOnlyCollection<GroupId> groupIds, CancellationToken cancellationToken)
@@ -220,8 +230,10 @@ public sealed class MartenCalendarEventStore(ICalendarsStore store) : ICalendarE
         await using var session = store.QuerySession();
         var groupIdValues = groupIds.Select(g => g.Value).ToArray();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<GroupOwnedCalendarDocument>()
             .Where(d => groupIdValues.Contains(d.GroupId))
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 }

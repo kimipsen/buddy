@@ -17,6 +17,16 @@ internal static class CalendarTestHelpers
 {
     public const string DefaultTimeZone = "Europe/Copenhagen";
 
+    // "Today" as the calendars the tests create see it (DefaultTimeZone). Use this, not
+    // DateTime.UtcNow, for dates the API compares against the calendar's local date: around
+    // midnight the UTC date and the Copenhagen date differ.
+    public static DateOnly CalendarToday()
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(DefaultTimeZone);
+
+        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).Date);
+    }
+
     // GroupId is required by CreateCalendar; when a test doesn't care which group owns the
     // calendar (most of them -- they're really testing calendar behavior, not group ownership),
     // this transparently stands up a throwaway group with ownerToken as its Owner. The group's

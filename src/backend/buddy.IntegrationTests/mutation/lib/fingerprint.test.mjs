@@ -68,10 +68,24 @@ describe('fingerprint', () => {
 
   test('the coverage rules are part of it: two values give two fingerprints, the default is COVERAGE_RULES', () => {
     const { fp } = setup();
-    assert.equal(COVERAGE_RULES, 'off-with-filter-v1');
-    assert.notEqual(fp('5.2.0', SRC, 'off-with-filter-v1'), fp('5.2.0', SRC, 'perTest-v0'));
+    assert.equal(COVERAGE_RULES, 'off-with-filter-v2');
+    assert.notEqual(fp('5.2.0', SRC, 'off-with-filter-v2'), fp('5.2.0', SRC, 'perTest-v0'));
     assert.equal(fp('5.2.0', SRC, 'perTest-v0'), fp('5.2.0', SRC, 'perTest-v0'));
     assert.equal(fp(), fp('5.2.0', SRC, COVERAGE_RULES));
+  });
+
+  test('a v1 fingerprint differs from the v2 one for the same file, so a v1 record is not reused', () => {
+    const { fp } = setup();
+    assert.notEqual(fp('5.2.0', SRC, 'off-with-filter-v1'), fp());
+    const v1 = { path: SRC, fingerprint: fp('5.2.0', SRC, 'off-with-filter-v1') };
+    const now = { path: SRC, fingerprint: fp() };
+    const r = classifyFiles([now], new Map([[v1.path, v1.fingerprint]]), {
+      results: { [SRC]: { fingerprint: v1.fingerprint } },
+      rerunChanged: true,
+    });
+    assert.deepEqual(r.stale, [now]);
+    assert.deepEqual(r.covered, []);
+    assert.deepEqual(r.due, [now]);
   });
 
   test('an entry recorded under the old rules is stale for --status and --rerun-changed, and a current one is covered', () => {

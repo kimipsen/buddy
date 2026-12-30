@@ -71,10 +71,12 @@ public sealed class MartenAiSessionEventStore(IMealplansStore store) : IAiSessio
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var doc = await session.Query<AiSessionIndexDocument>()
             .Where(d => d.ChildId == childId.Value)
             .OrderByDescending(d => d.StartedAt)
             .FirstOrDefaultAsync(cancellationToken);
+        // Stryker restore all
 
         return doc is null ? null : (new MealplanAiSessionId(doc.Id), doc.StartedAt);
     }
@@ -83,10 +85,12 @@ public sealed class MartenAiSessionEventStore(IMealplansStore store) : IAiSessio
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<AiSessionIndexDocument>()
             .Where(d => d.ContentErasedAt == null)
             .Where(d => (d.LastActivityAt != null && d.LastActivityAt <= inactiveSince) || (d.LastActivityAt == null && d.StartedAt <= inactiveSince))
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 
     public async Task UpdateIndexAsync(AiSessionIndexDocument index, CancellationToken cancellationToken)

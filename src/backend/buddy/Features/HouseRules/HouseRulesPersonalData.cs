@@ -35,10 +35,12 @@ public sealed class HouseRulesPersonalDataEraser(IHouseRulesStore store, IGroupE
 
         await using (var session = store.QuerySession())
         {
+            // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
             groupBooks = await session.Query<RuleBookSnapshot>()
                 .Where(s => s.RuleBook.ScopeKind == RuleBookScopeKind.Group)
                 .Select(s => s.Id)
                 .ToListAsync(cancellationToken);
+            // Stryker restore all
         }
 
         foreach (var bookId in groupBooks)

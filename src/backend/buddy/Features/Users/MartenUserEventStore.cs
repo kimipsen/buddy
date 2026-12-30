@@ -58,6 +58,7 @@ public sealed class MartenUserEventStore(IUsersStore store, TimeProvider time) :
     {
         await using var session = store.QuerySession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         var deleted = await session.Query<UserSnapshot>()
             .Where(s => s.User.IsDeleted && !s.User.IsErased)
             .Select(s => s.Id)
@@ -70,6 +71,7 @@ public sealed class MartenUserEventStore(IUsersStore store, TimeProvider time) :
                 .Where(s => ledger.Contains(s.Id) && !s.User.IsErased)
                 .Select(s => s.Id)
                 .ToListAsync(cancellationToken);
+        // Stryker restore all
 
         return [.. deleted.Union(restored).Select(id => new UserId(id))];
     }

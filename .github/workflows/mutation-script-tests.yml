@@ -1,0 +1,75 @@
+name: Mutation script tests
+
+# Tests the scripts behind the backend half of mutation-testing.yml, which itself only runs nightly
+# and by hand: without this a broken script is found after the merge. No .NET and no containers.
+# The frontend's mutation scripts are tested by frontend-tests.yml (`npm run test:scripts`).
+on:
+  pull_request:
+    paths:
+      - 'src/backend/buddy.IntegrationTests/mutation/**'
+      - 'src/backend/buddy.IntegrationTests/run-stryker*'
+      - 'src/backend/buddy.IntegrationTests/stryker-config.json'
+      - 'src/backend/dotnet-tools.json'
+      - 'src/frontend/buddy/.nvmrc'
+      - '.claude/skills/mutation-fix-backend/**'
+      - '.github/scripts/validate-mutation-files*'
+      - '.github/workflows/mutation-script-tests.yml'
+      - '.github/workflows/mutation-testing.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'src/backend/buddy.IntegrationTests/mutation/**'
+      - 'src/backend/buddy.IntegrationTests/run-stryker*'
+      - 'src/backend/buddy.IntegrationTests/stryker-config.json'
+      - 'src/backend/dotnet-tools.json'
+      - 'src/frontend/buddy/.nvmrc'
+      - '.claude/skills/mutation-fix-backend/**'
+      - '.github/scripts/validate-mutation-files*'
+      - '.github/workflows/mutation-script-tests.yml'
+      - '.github/workflows/mutation-testing.yml'
+
+# Least privilege for the GITHUB_TOKEN; a job that needs more asks for it itself.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: mutation-scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The nightly backend job runs the same tests with these set. A test that picks up the job's
+    # values instead of its own must fail here, not in that job.
+    env:
+      SHARD: 3
+      SHARDS: 8
+      MAX_FILES: 100
+      STRYKER_SKIP_INSTRUMENTED_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The Node version comes from .nvmrc, the same file the mutation workflow follows.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/frontend/buddy/.nvmrc
+
+      # Finds the tests itself, so a new *.test.sh is included. All of them run, also after a failure.
+      - name: Shell tests
+        run: |
+          mapfile -t tests < <(find src/backend/buddy.IntegrationTests/mutation -name '*.test.sh' | sort)
+          tests+=(src/backend/buddy.IntegrationTests/run-stryker.test.sh .github/scripts/validate-mutation-files.test.sh)
+          failed=0
+          for test in "${tests[@]}"; do
+            echo "::group::$test"
+            code=0
+            bash "$test" || code=$?
+            echo "::endgroup::"
+            if [ "$code" -ne 0 ]; then
+              echo "::error file=$test::$test failed (exit $code)"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - name: Node tests
+        if: ${{ !cancelled() }}
+        run: node --test "src/backend/buddy.IntegrationTests/mutation/**/*.test.mjs"

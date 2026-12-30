@@ -63,11 +63,13 @@ public sealed class MartenPrintTemplateEventStore(IPrintTemplatesStore store) : 
         var groupGuids = groupIds.Select(g => g.Value).ToArray();
 
         // Ordered with a tie-breaker: a Marten query without ORDER BY has no stable row order.
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         return await session.Query<PrintTemplateIndexDocument>()
             .Where(d => !d.IsDeleted && (d.OwnerUserId == userId.Value || (d.OwnerGroupId != null && groupGuids.Contains(d.OwnerGroupId.Value))))
             .OrderBy(d => d.Name)
             .ThenBy(d => d.Id)
             .ToListAsync(cancellationToken);
+        // Stryker restore all
     }
 
     private static object[] ToPayloads(IReadOnlyCollection<PrintTemplateEvent> events) =>

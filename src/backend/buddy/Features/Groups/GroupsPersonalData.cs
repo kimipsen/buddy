@@ -87,7 +87,9 @@ public sealed class GroupsPersonalDataEraser(
         }
 
         await store.MaskStreamAsync<GroupSnapshot>(groupId.Value, cancellationToken);
+        // Stryker disable all : the lambda becomes the expression tree Marten translates in RewriteInvitesAsync; a mutant switch in it makes it unqueryable (#366)
         await RewriteInvitesAsync(d => d.GroupId == groupId.Value, eraseGroupName: true, cancellationToken);
+        // Stryker restore all
 
         await groups.AppendAsync(groupId, [new GroupDeleted(groupId, erasedBy, time.GetUtcNow())], cancellationToken);
     }
@@ -101,9 +103,11 @@ public sealed class GroupsPersonalDataEraser(
 
         await using (var session = store.QuerySession())
         {
+            // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
             invites = await session.Query<GroupInviteDocument>()
                 .Where(d => d.InvitedEmail != Erased.Text && (d.InvitedBy == userId || (email != null && d.InvitedEmail == email)))
                 .ToListAsync(cancellationToken);
+            // Stryker restore all
         }
 
         foreach (var byGroup in invites.GroupBy(i => i.GroupId))
@@ -126,7 +130,9 @@ public sealed class GroupsPersonalDataEraser(
         }
 
         var ids = invites.Select(i => i.Id).ToArray();
+        // Stryker disable all : the lambda becomes the expression tree Marten translates in RewriteInvitesAsync; a mutant switch in it makes it unqueryable (#366)
         await RewriteInvitesAsync(d => ids.Contains(d.Id), eraseGroupName: false, cancellationToken);
+        // Stryker restore all
     }
 
     private async Task RewriteInvitesAsync(
@@ -136,6 +142,7 @@ public sealed class GroupsPersonalDataEraser(
     {
         await using var session = store.LightweightSession();
 
+        // Stryker disable all : Marten translates this expression tree; a mutant switch in the lambda makes it unqueryable (#366)
         foreach (var invite in await session.Query<GroupInviteDocument>().Where(which).ToListAsync(cancellationToken))
         {
             session.Store(invite with
@@ -144,6 +151,7 @@ public sealed class GroupsPersonalDataEraser(
                 GroupName = eraseGroupName ? Erased.Text : invite.GroupName,
             });
         }
+        // Stryker restore all
 
         await session.SaveChangesAsync(cancellationToken);
     }
