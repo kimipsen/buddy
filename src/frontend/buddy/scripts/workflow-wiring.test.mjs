@@ -65,26 +65,27 @@ test('frontend-merge runs after failures but not when cancelled, and never for a
   assert.match(job('frontend-merge'), /needs: \[setup, frontend\]/);
 });
 
-test('stryker-progress is saved only by the merge job, behind the restore and stale_only gates', () => {
+test('stryker-progress is saved only by the merge job, behind the merge and stale_only gates', () => {
   assert.doesNotMatch(job('frontend'), /stryker-progress/);
   const merge = job('frontend-merge');
   assert.match(merge, /id: merge/);
   const save = step(merge, 'Save mutation progress');
   assert.match(save, /name: stryker-progress/);
   const cond = ifLine(save);
-  assert.ok(cond.includes("steps.restore.outcome == 'success'"), cond);
+  assert.ok(cond.includes("steps.merge.outcome == 'success'"), cond);
+  assert.match(save, /\.mutation-batch-lineage/);
   assert.ok(cond.includes("steps.merge.outputs.stale_only != 'true'"), cond);
 });
 
-test('the shard job gates slice export and upload on the restore and passes the base run id', () => {
+test('the shard job gates slice export and upload on the restore and passes the base progress id', () => {
   const frontend = job('frontend');
   assert.match(frontend, /id: restore/);
   for (const label of ['Export slice', 'Upload slice']) {
     assert.ok(ifLine(step(frontend, label)).includes("steps.restore.outcome == 'success'"), label);
   }
   const exp = step(frontend, 'Export slice');
-  assert.match(exp, /BASE_RUN_ID: \$\{\{ steps\.restore\.outputs\.progress_run_id \}\}/);
-  assert.match(exp, /--base-run-id "\$BASE_RUN_ID"/);
+  assert.match(exp, /BASE_PROGRESS_ID: \$\{\{ steps\.restore\.outputs\.progress_id \}\}/);
+  assert.match(exp, /--base-progress-id "\$BASE_PROGRESS_ID"/);
   assert.match(
     step(frontend, 'Upload slice'),
     /frontend-mutation-shard-\$\{\{ matrix\.shard \}\}-\$\{\{ needs\.setup\.outputs\.frontend_shard_count \}\}/,
@@ -99,16 +100,22 @@ test('the shard job runs batches of 3 with its shard and a Stryker step timeout 
   assert.match(stryker, /--max-minutes 230/);
 });
 
-test('the merge downloads slices with a token and passes the shard count and both run ids', () => {
+test('the merge downloads slices with a token and passes the shard count, progress id, run id and lineage', () => {
   const merge = job('frontend-merge');
   assert.match(step(merge, 'Download slices'), /GH_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.match(
+    step(merge, 'Download slices'),
+    /mutation-download-slices\.sh "\$RUNNER_TEMP\/slices"/,
+  );
+  assert.doesNotMatch(step(merge, 'Download slices'), /\|\|/);
   assert.match(step(merge, 'Restore mutation progress'), /id: restore/);
   const m = step(merge, 'Merge slices');
-  assert.match(m, /PROGRESS_RUN_ID: \$\{\{ steps\.restore\.outputs\.progress_run_id \}\}/);
+  assert.match(m, /PROGRESS_ID: \$\{\{ steps\.restore\.outputs\.progress_id \}\}/);
   assert.match(m, /SHARD_COUNT: \$\{\{ needs\.setup\.outputs\.frontend_shard_count \}\}/);
   assert.match(m, /--shards "\$SHARD_COUNT"/);
-  assert.match(m, /--progress-run-id "\$PROGRESS_RUN_ID"/);
+  assert.match(m, /--progress-id "\$PROGRESS_ID"/);
   assert.match(m, /--current-run-id "\$GITHUB_RUN_ID"/);
+  assert.match(m, /--lineage \.mutation-batch-lineage/);
 });
 
 test('frontend shard validation is gated on the scope', () => {

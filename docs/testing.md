@@ -463,13 +463,19 @@ A full frontend run doesn't fit in one job, so it is split into three steps:
 - **Do not cancel a run.** A failed run is merged anyway, but a cancelled one is
   not: the merge job doesn't run, the slices stay unmerged, and the night's work
   is lost. Cancel only when you are willing to repeat the night.
-- **Late re-run guard.** A slice records the run id of the progress it started
-  from. If the progress has changed since (for example a re-run of an older
-  run finishing after a newer one), the merge skips that slice as stale, so old
-  results never overwrite newer ones. A re-run of the same run is fine: its own
-  saved progress counts as the base. When every slice is stale, the merge writes
+- **Late re-run guard.** A slice records the id of the saved progress it started
+  from. If another run has saved since (for example a re-run of an older run
+  finishing after a newer one), the merge skips that slice as stale, so old
+  results never overwrite newer ones. The progress carries a small lineage file
+  (`.mutation-batch-lineage`) with the saves its own run built on, so re-running
+  the merge of the same run is fine. When every slice is stale, the merge writes
   `Mutation merge: all slices skipped as stale (late re-run guard).` to the job
-  summary and does not save the progress, so the newer progress keeps its run id.
+  summary and does not save the progress.
+- **Re-running failed jobs.** If the merge failed (for example because the slices
+  couldn't be downloaded), nothing was saved; "Re-run failed jobs" merges the
+  night's results after all. Re-running a failed shard is not worth much: it
+  divides the files that are still left over all shards again, so it tests only a
+  part of what it missed. The next night picks up all of them.
 - **Missing or bad slices.** A warning in the merge job reads
   `No mutation slice from shard(s): 3, 5.` when a shard uploaded nothing (it
   failed before the export, or the restore failed). Those files are simply not

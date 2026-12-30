@@ -21,8 +21,8 @@ function baseReport() {
 const BASE_PROGRESS = 'a.ts old1\nb.ts old2\nlegacy.ts\nc.ts old3\n';
 const BASE_PRINTS = { 'a.ts': 'old1', 'b.ts': 'old2', 'c.ts': 'old3' };
 
-function sliceOf(shard, shards, files, baseRunId = '10') {
-  return { version: 1, shard, shards, baseRunId, files };
+function sliceOf(shard, shards, files, baseProgressId = '10') {
+  return { version: 1, shard, shards, baseProgressId, files };
 }
 const fileOf = (fingerprint, results) => ({ fingerprint, results });
 
@@ -33,7 +33,7 @@ function merge(slices, options = {}) {
     fingerprints: BASE_PRINTS,
     slices: slices.map((slice, i) => ({ source: `slice${i}`, slice })),
     shards: 3,
-    progressRunId: '10',
+    progressId: '10',
     currentRunId: '20',
     ...options,
   });
@@ -48,17 +48,17 @@ test('export keeps only the tested files, even when the job report holds old cop
     report,
     shard: 1,
     shards: 3,
-    baseRunId: 10,
+    baseProgressId: 10,
   });
   assert.deepEqual(Object.keys(slice.files), ['a.ts']);
   assert.equal(slice.version, 1);
-  assert.equal(slice.baseRunId, '10');
-  assert.equal(typeof slice.baseRunId, 'string');
+  assert.equal(slice.baseProgressId, '10');
+  assert.equal(typeof slice.baseProgressId, 'string');
 });
 
-test('export writes baseRunId as an empty string when none is given', () => {
+test('export writes baseProgressId as an empty string when none is given', () => {
   const slice = buildSlice({ tested: new Map(), report: null, shard: 1, shards: 1 });
-  assert.equal(slice.baseRunId, '');
+  assert.equal(slice.baseProgressId, '');
   assert.deepEqual(slice.files, {});
 });
 
@@ -79,14 +79,14 @@ test('old result next to a new one: both orders give the same output', () => {
     report: { files: { 'a.ts': entry('A-new'), 'b.ts': entry('B-old') } },
     shard: 1,
     shards: 3,
-    baseRunId: '10',
+    baseProgressId: '10',
   });
   const s2 = buildSlice({
     tested: parseTested('b.ts n2'),
     report: { files: { 'a.ts': entry('A-old'), 'b.ts': entry('B-new') } },
     shard: 2,
     shards: 3,
-    baseRunId: '10',
+    baseProgressId: '10',
   });
   const forward = merge([s1, s2]);
   const backward = merge([s2, s1]);
@@ -121,7 +121,7 @@ test('an unreadable or wrong-version slice is ignored with a warning', () => {
       version: 2,
       shard: 1,
       shards: 3,
-      baseRunId: '10',
+      baseProgressId: '10',
       files: { 'a.ts': fileOf('x', entry('bad')) },
     },
     'not an object',
@@ -180,8 +180,9 @@ test('merging the same slices twice is byte-identical', () => {
     fingerprints: JSON.parse(once.fingerprintsText),
     slices: slices.map((slice) => ({ source: 's', slice })),
     shards: 3,
-    progressRunId: '20',
+    progressId: '11',
     currentRunId: '20',
+    lineage: once.lineage,
   });
   assert.equal(twice.reportText, once.reportText);
   assert.equal(twice.progressText, once.progressText);
@@ -196,22 +197,35 @@ test('no slices, or only empty slices, change nothing', () => {
 });
 
 test('sliceIsStale table', () => {
-  const stale = (baseRunId, progressRunId, currentRunId) =>
-    sliceIsStale({ baseRunId, progressRunId, currentRunId });
-  assert.equal(stale('10', '10', '20'), false); // normal night
-  assert.equal(stale('', '', '20'), false); // first run ever
-  assert.equal(stale('5', '20', '20'), false); // re-run within the night
-  assert.equal(stale('10', '30', '20'), true); // newer progress, not this run's
-  assert.equal(stale('', '30', '20'), true); // fails safe
-  assert.equal(stale(' 10 ', '10\n', ' 20'), false); // whitespace ignored
-  assert.equal(stale(10, 10, 20), false); // numbers
-  assert.equal(stale('5', '', ''), true); // an empty current id never matches
+  const stale = (baseProgressId, progressId, lineage) =>
+    sliceIsStale({ baseProgressId, progressId, currentRunId: '20', lineage });
+  assert.equal(stale('10', '10'), false); // normal night
+  assert.equal(stale('', ''), false); // first run ever
+  assert.equal(stale('10', '30'), true); // someone else saved in between
+  assert.equal(stale('', '30'), true); // fails safe
+  assert.equal(stale(' 10 ', '10\n'), false); // whitespace ignored
+  assert.equal(stale(10, 10), false); // numbers
+  // A re-run: the restored progress was saved by this run, on top of its bases.
+  assert.equal(stale('5', '30', { runId: '20', bases: ['5'] }), false);
+  assert.equal(stale('', '30', { runId: 20, bases: [''] }), false); // re-run of the first run
+  assert.equal(stale('4', '30', { runId: '20', bases: ['5'] }), true);
+  assert.equal(stale('5', '30', { runId: '21', bases: ['5'] }), true); // another run's save
+  assert.equal(stale('5', '30', { runId: '20' }), true); // malformed lineage
+  assert.equal(
+    sliceIsStale({
+      baseProgressId: '5',
+      progressId: '30',
+      currentRunId: '',
+      lineage: { runId: '', bases: ['5'] },
+    }),
+    true,
+  ); // an empty current run never matches
 });
 
 test('a stale slice is skipped, the fresh one applied, and the warning names it', () => {
   const fresh = sliceOf(1, 3, { 'a.ts': fileOf('n1', entry('A-new')) }, '10');
   const stale = sliceOf(2, 3, { 'b.ts': fileOf('n2', entry('B-new')) }, '5');
-  const result = merge([fresh, stale], { progressRunId: '10' });
+  const result = merge([fresh, stale], { progressId: '10' });
   const report = JSON.parse(result.reportText);
   assert.equal(report.files['a.ts'].source, 'A-new');
   assert.equal(report.files['b.ts'].source, 'B-old');
@@ -224,31 +238,43 @@ test('a stale slice is skipped, the fresh one applied, and the warning names it'
 
 test('all slices stale: nothing changes and stale_only is set', () => {
   const result = merge([sliceOf(1, 3, { 'a.ts': fileOf('n1', entry('A-new')) }, '5')], {
-    progressRunId: '30',
+    progressId: '30',
   });
   assert.equal(result.changed, false);
   assert.equal(result.staleOnly, true);
 });
 
-test('two re-runs in sequence: the save gate is what stops the old slices winning', () => {
-  // Night X (run 20) saved progress 20, night Y (run 30) saved 30. Re-running X's
-  // merge restores P = 30. X's slices were made from progress 10.
-  const xSlices = [sliceOf(1, 3, { 'a.ts': fileOf('x1', entry('A-x')) }, '10')];
-  const first = merge(xSlices, { progressRunId: '30', currentRunId: '20' });
-  assert.equal(first.staleOnly, true);
-  assert.equal(first.changed, false);
+test('a re-run of an old run that saves some fresh slices never lets its old ones in later', () => {
+  // Run 20 started from save 10; run 30 saved (id 31) since. A shard of run 20 was re-run
+  // from 31, another shard's slice is still the old one.
+  const slices = [
+    sliceOf(1, 3, { 'a.ts': fileOf('x1', entry('A-stale')) }, '10'),
+    sliceOf(2, 3, { 'b.ts': fileOf('x2', entry('B-new')) }, '31'),
+  ];
+  const first = merge(slices, { progressId: '31', lineage: { runId: '30', bases: ['10'] } });
+  assert.equal(first.staleOnly, false);
+  assert.deepEqual(first.lineage, { runId: '20', bases: ['31'] });
 
-  // With the gate, the save step does not run, so a second re-run restores 30 again.
-  const gated = merge(xSlices, {
-    progressRunId: first.staleOnly ? '30' : '20',
-    currentRunId: '20',
-  });
-  assert.equal(gated.staleOnly, true);
+  // Run 20 saved that as id 32. Re-running run 20 again must still refuse the old slice.
+  const second = merge(slices, { progressId: '32', lineage: first.lineage });
+  const files = JSON.parse(second.reportText).files;
+  assert.equal(files['a.ts'].source, 'A-old');
+  assert.equal(files['b.ts'].source, 'B-new');
+  assert.deepEqual(second.lineage, { runId: '20', bases: ['31', '32'] });
+});
 
-  // Without the gate the first re-run would have saved the restored progress under run 20.
-  const ungated = merge(xSlices, { progressRunId: '20', currentRunId: '20' });
-  assert.equal(ungated.staleOnly, false);
-  assert.equal(JSON.parse(ungated.reportText).files['a.ts'].source, 'A-x');
+test('a shard re-run in the same run merges next to the slices of the first attempt', () => {
+  const first = merge([sliceOf(1, 3, { 'a.ts': fileOf('n1', entry('A-new')) }, '10')]);
+  assert.deepEqual(first.lineage, { runId: '20', bases: ['10'] });
+  const second = merge(
+    [
+      sliceOf(1, 3, { 'a.ts': fileOf('n1', entry('A-new')) }, '10'),
+      sliceOf(2, 3, { 'b.ts': fileOf('n2', entry('B-new')) }, '11'),
+    ],
+    { progressId: '11', lineage: first.lineage },
+  );
+  assert.equal(second.filesTaken, 2);
+  assert.ok(!second.warnings.some((w) => /stale/.test(w)));
 });
 
 // --- CLI ---------------------------------------------------------------
@@ -280,7 +306,7 @@ function mergeArgs(dir, extra = []) {
     join(dir, 'prints.json'),
     '--shards',
     '3',
-    '--progress-run-id',
+    '--progress-id',
     '10',
     '--current-run-id',
     '20',
@@ -312,7 +338,7 @@ test('CLI export writes a slice with only the tested files', () => {
       '1',
       '--shards',
       '3',
-      '--base-run-id',
+      '--base-progress-id',
       '',
       '--out',
       join(dir, 'out', 'mutation-shard.json'),
@@ -320,7 +346,7 @@ test('CLI export writes a slice with only the tested files', () => {
     assert.equal(result.status, 0, result.stderr);
     const slice = JSON.parse(readFileSync(join(dir, 'out', 'mutation-shard.json'), 'utf8'));
     assert.deepEqual(Object.keys(slice.files), ['a.ts']);
-    assert.equal(slice.baseRunId, '');
+    assert.equal(slice.baseProgressId, '');
     assert.equal(slice.files['a.ts'].results.source, 'A-old');
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -340,7 +366,7 @@ test('CLI export without tested list or report gives an empty slice', () => {
       '2',
       '--shards',
       '3',
-      '--base-run-id',
+      '--base-progress-id',
       '77',
       '--out',
       join(dir, 'slice.json'),
@@ -348,7 +374,7 @@ test('CLI export without tested list or report gives an empty slice', () => {
     assert.equal(result.status, 0, result.stderr);
     const slice = JSON.parse(readFileSync(join(dir, 'slice.json'), 'utf8'));
     assert.deepEqual(slice.files, {});
-    assert.equal(slice.baseRunId, '77');
+    assert.equal(slice.baseProgressId, '77');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -440,6 +466,31 @@ test('CLI merge without GITHUB_OUTPUT writes nothing extra and exits 0', () => {
     writeSlice(dir, 's1', sliceOf(1, 3, { 'a.ts': fileOf('n1', entry('A-new')) }));
     const result = cli(mergeArgs(dir));
     assert.equal(result.status, 0, result.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI merge writes the lineage, reads it back and fails on a broken one', () => {
+  const dir = project();
+  try {
+    const lineage = join(dir, 'lineage');
+    writeSlice(dir, 's1', sliceOf(1, 3, { 'a.ts': fileOf('n1', entry('A-new')) }, '5'));
+    writeFileSync(lineage, '{"runId":"20","bases":["5"]}');
+    const result = cli(mergeArgs(dir, ['--lineage', lineage]));
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /1 file\(s\) taken/);
+    assert.deepEqual(JSON.parse(readFileSync(lineage, 'utf8')), {
+      runId: '20',
+      bases: ['5', '10'],
+    });
+
+    const before = snapshot(dir);
+    writeFileSync(lineage, '{');
+    const broken = cli(mergeArgs(dir, ['--lineage', lineage]));
+    assert.equal(broken.status, 1);
+    assert.match(broken.stderr, /lineage file/);
+    assert.deepEqual(snapshot(dir), before);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

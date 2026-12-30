@@ -1,5 +1,5 @@
 // Runs the real mutation-restore-progress.sh in a temp project with a fake `gh` on
-// PATH, to test which artifact it restores and the progress_run_id output.
+// PATH, to test which artifact it restores and the progress_id output.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
@@ -36,6 +36,7 @@ fi
 
 function artifact(runId, branch, createdAt, { expired = false, repo = 1 } = {}) {
   return {
+    id: 1000 + runId,
     expired,
     created_at: createdAt,
     workflow_run: { id: runId, head_branch: branch, head_repository_id: repo },
@@ -88,7 +89,7 @@ function run(dir, env = {}) {
 }
 
 describe('mutation-restore-progress.sh', () => {
-  it('restores the newest artifact of this branch and outputs its run id', () => {
+  it('restores the newest artifact of this branch and outputs its artifact id', () => {
     const dir = createProject([
       artifact(10, 'feature', '2026-01-01T00:00:00Z'),
       artifact(11, 'feature', '2026-01-02T00:00:00Z'),
@@ -96,7 +97,7 @@ describe('mutation-restore-progress.sh', () => {
     ]);
     const result = run(dir);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.output, 'progress_run_id=11\n');
+    assert.equal(result.output, 'progress_id=1011\n');
     assert.equal(readFileSync(join(dir, 'gh.log'), 'utf8').trim(), '11');
     assert.equal(
       readFileSync(join(dir, '.mutation-batch-progress'), 'utf8'),
@@ -114,7 +115,7 @@ describe('mutation-restore-progress.sh', () => {
     ]);
     const result = run(dir);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.output, 'progress_run_id=22\n');
+    assert.equal(result.output, 'progress_id=1022\n');
   });
 
   it('writes no output and starts empty when no artifact is found', () => {
@@ -125,6 +126,17 @@ describe('mutation-restore-progress.sh', () => {
     assert.equal(readFileSync(join(dir, '.mutation-batch-progress'), 'utf8'), '');
     assert.ok(!existsSync(join(dir, 'gh.log')));
     assert.match(result.stdout, /No saved progress found/);
+  });
+
+  it('restores the lineage file when the artifact has one, and never keeps an old one', () => {
+    const dir = createProject([artifact(60, 'feature', '2026-01-01T00:00:00Z')]);
+    const lineage = join(dir, '.mutation-batch-lineage');
+    writeFileSync(lineage, 'old');
+    assert.equal(run(dir).status, 0);
+    assert.ok(!existsSync(lineage));
+    writeFileSync(join(dir, 'download/.mutation-batch-lineage'), 'saved');
+    assert.equal(run(dir).status, 0);
+    assert.equal(readFileSync(lineage, 'utf8'), 'saved');
   });
 
   it('works without GITHUB_OUTPUT set', () => {

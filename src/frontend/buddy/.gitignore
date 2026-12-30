@@ -46,6 +46,7 @@ __screenshots__/
 .mutation-batch-progress
 .mutation-batch-tested
 .mutation-batch-status
+.mutation-batch-lineage
 
 # Playwright
 /playwright-report/

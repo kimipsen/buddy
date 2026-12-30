@@ -455,10 +455,14 @@ forget_results() {
 divide_remaining() {
   local f mine=()
   if [[ "${#remaining[@]}" -gt 0 ]]; then
-    mapfile -t mine < <(
+    # Not `mapfile < <(...)` directly: that hides a failure, and a failed division
+    # would then look like a shard with nothing to test.
+    local text
+    text="$(
       for f in "${remaining[@]}"; do printf '%s\t%s\n' "$f" "$(stat -c %s "$f")"; done |
         node scripts/mutation-shards.mjs --shard "$SHARD" --shards "$SHARDS"
-    )
+    )"
+    [[ -z "$text" ]] || mapfile -t mine <<< "$text"
   fi
   shard_files=()
   for f in "${mine[@]}"; do shard_files["$f"]=1; done

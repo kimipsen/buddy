@@ -195,7 +195,7 @@ describe('mutation-batch.sh --shard', () => {
           String(n),
           '--shards',
           '3',
-          '--base-run-id',
+          '--base-progress-id',
           '',
           '--out',
           'reports/mutation-shard.json',
@@ -222,7 +222,7 @@ describe('mutation-batch.sh --shard', () => {
         'reports/mutation-fingerprints.json',
         '--shards',
         '3',
-        '--progress-run-id',
+        '--progress-id',
         '',
         '--current-run-id',
         '1',
@@ -245,6 +245,15 @@ describe('mutation-batch.sh --shard', () => {
       assert.match(result.out, new RegExp(`Shard ${n}/5 has nothing to test`));
       assert.deepEqual(calls(dir), []);
     }
+  });
+
+  it('fails, instead of having nothing to test, when the files cannot be divided', () => {
+    const dir = createProject();
+    writeFileSync(join(dir, 'scripts/mutation-shards.mjs'), 'process.exit(1);\n');
+    const result = run(dir, ['--shard', '1', '--shards', '3', '--max-minutes', '5']);
+    assert.notEqual(result.status, 0);
+    assert.doesNotMatch(result.out, /nothing to test/);
+    assert.ok(!existsSync(join(dir, 'calls.log')));
   });
 
   it('exits 0 and says so for a shard without files', () => {

@@ -530,8 +530,8 @@ jobs:
         run: cp reports/stryker-incremental.json "$RUNNER_TEMP/stryker-committed.json"
 
       # Every job restores the same shared progress (the artifact `frontend-merge` saves), so every
-      # job computes the same list of remaining files and takes its own share. Its `progress_run_id`
-      # output is the run id of that progress; the slice records it (`baseRunId`).
+      # job computes the same list of remaining files and takes its own share. Its `progress_id`
+      # output identifies that progress; the slice records it (`baseProgressId`).
       - name: Restore mutation progress
         id: restore
         env:
@@ -557,8 +557,8 @@ jobs:
       - name: Export slice
         if: always() && steps.restore.outcome == 'success'
         env:
-          BASE_RUN_ID: ${{ steps.restore.outputs.progress_run_id }}
-        run: node scripts/mutation-merge.mjs export --tested .mutation-batch-tested --report reports/stryker-incremental.json --shard "$SHARD" --shards "$SHARDS" --base-run-id "$BASE_RUN_ID" --out reports/mutation-shard.json
+          BASE_PROGRESS_ID: ${{ steps.restore.outputs.progress_id }}
+        run: node scripts/mutation-merge.mjs export --tested .mutation-batch-tested --report reports/stryker-incremental.json --shard "$SHARD" --shards "$SHARDS" --base-progress-id "$BASE_PROGRESS_ID" --out reports/mutation-shard.json
 
       - name: Upload slice
         if: always() && steps.restore.outcome == 'success'
@@ -618,34 +618,33 @@ jobs:
       - name: Download slices
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh run download "$GITHUB_RUN_ID" --pattern 'frontend-mutation-shard-*' --dir "$RUNNER_TEMP/slices" || echo "No test job uploaded results."
+        run: ./scripts/mutation-download-slices.sh "$RUNNER_TEMP/slices"
 
       - name: Merge slices
         id: merge
         env:
           SHARD_COUNT: ${{ needs.setup.outputs.frontend_shard_count }}
-          PROGRESS_RUN_ID: ${{ steps.restore.outputs.progress_run_id }}
-        run: node scripts/mutation-merge.mjs merge --report reports/stryker-incremental.json --progress .mutation-batch-progress --fingerprints reports/mutation-fingerprints.json --shards "$SHARD_COUNT" --progress-run-id "$PROGRESS_RUN_ID" --current-run-id "$GITHUB_RUN_ID" --slices "$RUNNER_TEMP/slices"
+          PROGRESS_ID: ${{ steps.restore.outputs.progress_id }}
+        run: node scripts/mutation-merge.mjs merge --report reports/stryker-incremental.json --progress .mutation-batch-progress --fingerprints reports/mutation-fingerprints.json --shards "$SHARD_COUNT" --progress-id "$PROGRESS_ID" --current-run-id "$GITHUB_RUN_ID" --lineage .mutation-batch-lineage --slices "$RUNNER_TEMP/slices"
 
       - name: Slim mutation report
         if: always()
         run: node scripts/mutation-slim-report.mjs
 
-      # Not when the restore failed: that would save the committed report as the newest progress.
-      # Not when the merge dropped every slice as stale (stale_only): saving would re-upload the
-      # restored, newer progress under this run's id, and a second re-run would then pass the
-      # `progress == current run` rule and apply this run's old slices over newer results. Keep this
-      # condition. A failed merge leaves stale_only unset, so the save still runs.
+      # Only after a successful merge, so never without the slices of a night whose restore, download
+      # or merge failed: "Re-run failed jobs" then still merges them. Not when every slice was stale
+      # (stale_only): there is nothing new, and a new save would make the slices of the run that did
+      # save look stale. Saved also when nothing changed, or the artifact would expire after 30 days.
       # The artifact's paths are relative to src/frontend/buddy, as the restore script expects.
       - name: Save mutation progress
-        if: always() && steps.restore.outcome == 'success' && steps.merge.outputs.stale_only != 'true'
+        if: ${{ !cancelled() && steps.merge.outcome == 'success' && steps.merge.outputs.stale_only != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stryker-progress
           path: |
             src/frontend/buddy/reports/stryker-incremental.json
             src/frontend/buddy/.mutation-batch-progress
+            src/frontend/buddy/.mutation-batch-lineage
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true

@@ -6,10 +6,10 @@
 //
 // CLI:
 //   node scripts/mutation-merge.mjs export --tested FILE --report FILE
-//        --shard N --shards M [--base-run-id ID] --out FILE
+//        --shard N --shards M [--base-progress-id ID] --out FILE
 //   node scripts/mutation-merge.mjs merge --report FILE --progress FILE
-//        --fingerprints FILE --shards M [--progress-run-id P] [--current-run-id C]
-//        --slices DIR [--slices DIR ...]
+//        --fingerprints FILE --shards M [--progress-id P] [--current-run-id C]
+//        [--lineage FILE] --slices DIR [--slices DIR ...]
 //
 // `merge` also writes `stale_only=true|false` to $GITHUB_OUTPUT and, when every
 // slice was dropped by the late re-run guard, a line to $GITHUB_STEP_SUMMARY.
@@ -42,22 +42,36 @@ const isPlainObject = (value) =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
- * Late re-run guard. A slice is stale when the progress it was computed from
- * (`baseRunId`, B) is not the progress the merge now holds (`progressRunId`, P),
- * unless P is this run's own saved progress (`currentRunId`, C), which means
- * this is a re-run within the night. Both ids empty (the first run ever) count
- * as equal; an empty B with a set P is stale.
+ * Saved progresses that the current run built on, without another run's save in
+ * between: only when the restored progress was saved by this very run, else none.
  *
- * @param {{ baseRunId?: unknown, progressRunId?: unknown, currentRunId?: unknown }} ids
+ * @param {{ runId?: unknown, bases?: unknown } | null | undefined} lineage
+ * @param {unknown} currentRunId
+ * @returns {string[]}
+ */
+function ownBases(lineage, currentRunId) {
+  const current = norm(currentRunId);
+  if (current === '' || norm(lineage?.runId) !== current || !Array.isArray(lineage?.bases)) {
+    return [];
+  }
+  return lineage.bases.map(norm);
+}
+
+/**
+ * Late re-run guard. A slice is fresh when the progress it was computed from
+ * (`baseProgressId`) is the progress the merge now holds (`progressId`), or one
+ * that this run already built that progress on (`lineage`: a re-run of the same
+ * run). Anything else means that another run saved in between, so the slice may
+ * be older than what is saved. Ids are artifact ids, unique per save: a run id
+ * would be reused by a re-run. An empty id is "no saved progress" (first run ever).
+ *
+ * @param {{ baseProgressId?: unknown, progressId?: unknown, currentRunId?: unknown,
+ *           lineage?: { runId?: unknown, bases?: unknown } | null }} ids
  * @returns {boolean}
  */
-export function sliceIsStale({ baseRunId, progressRunId, currentRunId }) {
-  const b = norm(baseRunId);
-  const p = norm(progressRunId);
-  const c = norm(currentRunId);
-  if (p === b) return false;
-  if (c !== '' && p === c) return false;
-  return true;
+export function sliceIsStale({ baseProgressId, progressId, currentRunId, lineage }) {
+  const base = norm(baseProgressId);
+  return base !== norm(progressId) && !ownBases(lineage, currentRunId).includes(base);
 }
 
 /**
@@ -82,9 +96,9 @@ export function parseTested(text) {
  * none, e.g. a file without mutants).
  *
  * @param {{ tested: Map<string, string>, report: { files?: Record<string, unknown> } | null,
- *           shard: number, shards: number, baseRunId?: unknown }} input
+ *           shard: number, shards: number, baseProgressId?: unknown }} input
  */
-export function buildSlice({ tested, report, shard, shards, baseRunId }) {
+export function buildSlice({ tested, report, shard, shards, baseProgressId }) {
   const reportFiles = isPlainObject(report?.files) ? report.files : {};
   const files = {};
   for (const path of [...tested.keys()].sort(compareText)) {
@@ -93,7 +107,13 @@ export function buildSlice({ tested, report, shard, shards, baseRunId }) {
       results: Object.hasOwn(reportFiles, path) ? reportFiles[path] : null,
     };
   }
-  return { version: SLICE_VERSION, shard, shards, baseRunId: String(baseRunId ?? ''), files };
+  return {
+    version: SLICE_VERSION,
+    shard,
+    shards,
+    baseProgressId: String(baseProgressId ?? ''),
+    files,
+  };
 }
 
 /**
@@ -130,8 +150,9 @@ function sliceProblem(slice, expectedShards) {
  *   fingerprints: Record<string, string>,
  *   slices: { source: string, slice: unknown }[],
  *   shards: number,
- *   progressRunId?: unknown,
+ *   progressId?: unknown,
  *   currentRunId?: unknown,
+ *   lineage?: { runId?: unknown, bases?: unknown } | null,
  * }} input
  */
 export function mergeSlices({
@@ -140,8 +161,9 @@ export function mergeSlices({
   fingerprints,
   slices,
   shards,
-  progressRunId,
+  progressId,
   currentRunId,
+  lineage,
 }) {
   const warnings = [];
   const merged = structuredClone(report);
@@ -165,11 +187,11 @@ export function mergeSlices({
   const staleShards = [];
   for (const entry of usable) {
     const { slice } = entry;
-    if (sliceIsStale({ baseRunId: slice.baseRunId, progressRunId, currentRunId })) {
+    if (sliceIsStale({ baseProgressId: slice.baseProgressId, progressId, currentRunId, lineage })) {
       staleShards.push(slice.shard);
       warnings.push(
         `Ignoring stale mutation slice of shard ${slice.shard}: it was computed from progress ` +
-          `run "${norm(slice.baseRunId)}" but the restored progress is run "${norm(progressRunId)}" ` +
+          `"${norm(slice.baseProgressId)}" but the restored progress is "${norm(progressId)}" ` +
           '(late re-run guard).',
       );
     } else {
@@ -252,6 +274,10 @@ export function mergeSlices({
     reportText: JSON.stringify(merged, null, 2),
     progressText: progressLines.map((line) => `${line}\n`).join(''),
     fingerprintsText: JSON.stringify(sortedPrints, null, 2) + '\n',
+    lineage: {
+      runId: norm(currentRunId),
+      bases: [...new Set([...ownBases(lineage, currentRunId), norm(progressId)])],
+    },
   };
 }
 
@@ -291,6 +317,32 @@ function readJsonOrThrow(path, what) {
 }
 
 /**
+ * Parsed JSON object, or `null` when the file is missing or empty.
+ *
+ * @param {string} path
+ * @param {string} what
+ * @returns {Record<string, unknown> | null}
+ */
+function readOptionalObject(path, what) {
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new Error(`Cannot read the ${what} ${path}: ${error.message}`);
+  }
+  if (text.trim() === '') return null;
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`The ${what} ${path} is not valid JSON: ${error.message}`);
+  }
+  if (!isPlainObject(value)) throw new Error(`The ${what} ${path} is not a JSON object`);
+  return value;
+}
+
+/**
  * @param {string[]} argv options after the command, `--name value` pairs
  * @param {string[]} known
  * @param {string[]} repeatable
@@ -326,7 +378,14 @@ function positiveInteger(text, name) {
 
 /** `export`: writes the slice of this job. Never fails because of missing inputs. */
 export function runExport(argv) {
-  const values = parseOptions(argv, ['tested', 'report', 'shard', 'shards', 'base-run-id', 'out']);
+  const values = parseOptions(argv, [
+    'tested',
+    'report',
+    'shard',
+    'shards',
+    'base-progress-id',
+    'out',
+  ]);
   const shards = positiveInteger(requireOption(values, 'shards'), 'shards');
   const shard = positiveInteger(requireOption(values, 'shard'), 'shard');
   if (shard > shards) throw new Error(`--shard must be from 1 to ${shards}`);
@@ -355,7 +414,7 @@ export function runExport(argv) {
     report,
     shard,
     shards,
-    baseRunId: values['base-run-id'],
+    baseProgressId: values['base-progress-id'],
   });
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(slice, null, 2) + '\n');
@@ -366,7 +425,16 @@ export function runExport(argv) {
 export function runMerge(argv, env = process.env) {
   const values = parseOptions(
     argv,
-    ['report', 'progress', 'fingerprints', 'shards', 'progress-run-id', 'current-run-id', 'slices'],
+    [
+      'report',
+      'progress',
+      'fingerprints',
+      'shards',
+      'progress-id',
+      'current-run-id',
+      'lineage',
+      'slices',
+    ],
     ['slices'],
   );
   const reportPath = requireOption(values, 'report');
@@ -385,13 +453,9 @@ export function runMerge(argv, env = process.env) {
   } catch (error) {
     throw new Error(`Cannot read the progress file ${progressPath}: ${error.message}`);
   }
-  let fingerprints = {};
-  if (existsSync(fingerprintsPath) && readFileSync(fingerprintsPath, 'utf8').trim() !== '') {
-    fingerprints = readJsonOrThrow(fingerprintsPath, 'fingerprints file');
-    if (!isPlainObject(fingerprints)) {
-      throw new Error(`The fingerprints file ${fingerprintsPath} is not a JSON object`);
-    }
-  }
+  const fingerprints = readOptionalObject(fingerprintsPath, 'fingerprints file') ?? {};
+  const lineagePath = values.lineage;
+  const lineage = lineagePath ? readOptionalObject(lineagePath, 'lineage file') : null;
 
   const slices = [];
   const readWarnings = [];
@@ -411,8 +475,9 @@ export function runMerge(argv, env = process.env) {
     fingerprints,
     slices,
     shards,
-    progressRunId: values['progress-run-id'],
+    progressId: values['progress-id'],
     currentRunId: values['current-run-id'],
+    lineage,
   });
 
   for (const warning of [...readWarnings, ...result.warnings]) console.log(`::warning::${warning}`);
@@ -423,6 +488,9 @@ export function runMerge(argv, env = process.env) {
     writeFileSync(progressPath, result.progressText);
     writeFileSync(fingerprintsPath, result.fingerprintsText);
   }
+
+  // Saved with the progress, also when nothing changed: the save gets a new id.
+  if (lineagePath) writeFileSync(lineagePath, JSON.stringify(result.lineage) + '\n');
 
   if (env.GITHUB_OUTPUT) {
     appendFileSync(env.GITHUB_OUTPUT, `stale_only=${result.staleOnly}\n`);
