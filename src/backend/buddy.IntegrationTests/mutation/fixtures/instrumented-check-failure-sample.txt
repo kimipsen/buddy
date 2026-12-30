@@ -1,0 +1,65 @@
+Test run for /repo/src/backend/buddy.IntegrationTests/bin/Debug/net11.0/buddy.IntegrationTests.dll (.NETCoreApp,Version=v11.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:02.38]     buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.Every_call_Buddy_makes_works_against_a_real_Mealie [SKIP]
+[xUnit.net 00:00:02.39]     buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.The_live_check_refuses_an_admin_token_and_a_bad_token [SKIP]
+[xUnit.net 00:00:02.39]     buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.With_private_networks_off_the_container_on_localhost_is_unreachable [SKIP]
+  Skipped buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.Every_call_Buddy_makes_works_against_a_real_Mealie [1 ms]
+  Skipped buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.The_live_check_refuses_an_admin_token_and_a_bad_token [1 ms]
+  Skipped buddy.IntegrationTests.Features.Mealplans.Mealie.MealieContractTests.With_private_networks_off_the_container_on_localhost_is_unreachable [1 ms]
+[xUnit.net 00:00:16.10]     buddy.IntegrationTests.Common.FeatureFlags.FeatureFlagsTests.Turning_off_the_ai_assistant_and_import_leaves_the_rest_of_the_meal_plan [FAIL]
+  Failed buddy.IntegrationTests.Common.FeatureFlags.FeatureFlagsTests.Turning_off_the_ai_assistant_and_import_leaves_the_rest_of_the_meal_plan [1 s]
+  Error Message:
+   Alba.Exceptions.ScenarioAssertionException : Expected status code 200, but was 500
+
+
+Actual body text was:
+
+{"code":"internal_error","message":"Something went wrong on our side.","details":{},"requestId":"0c740c3ed2834584f09df1a96b772f4a"}
+
+  Stack Trace:
+     at Alba.Exceptions.ScenarioAssertionException.AssertAll() in /_/src/Alba/Exceptions/ScenarioAssertionException.cs:line 28
+   at Alba.Scenario.RunAssertions(HttpContext context) in /_/src/Alba/Scenario.cs:line 282
+   at Alba.AlbaHost.Scenario(Action`1 configure) in /_/src/Alba/AlbaHost.cs:line 194
+   at Alba.AlbaHost.Scenario(Action`1 configure) in /_/src/Alba/AlbaHost.cs:line 202
+   at buddy.IntegrationTests.Common.FeatureFlags.FeatureFlagsTests.Turning_off_the_ai_assistant_and_import_leaves_the_rest_of_the_meal_plan() in /repo/src/backend/buddy.IntegrationTests/Common/FeatureFlags/FeatureFlagsTests.cs:line 248
+--- End of stack trace from previous location ---
+[xUnit.net 00:00:19.22]     buddy.IntegrationTests.Common.FeatureFlags.FeatureFlagsTests.A_disabled_features_data_is_still_in_the_personal_data_export [FAIL]
+[xUnit.net 00:00:19.57]     buddy.IntegrationTests.Common.FeatureFlags.FeatureFlagsTests.The_anonymous_routes_of_disabled_features_answer_404 [FAIL]
+  Failed buddy.IntegrationTests.Common.FeatureFlags.FeatureFlagsTests.A_disabled_features_data_is_still_in_the_personal_data_export [832 ms]
+  Error Message:
+   Alba.Exceptions.ScenarioAssertionException : Expected status code 200, but was 500
+
+
+Actual body text was:
+
+{"code":"internal_error","message":"Something went wrong on our side.","details":{},"requestId":"baf458f429affc93a1b7e2b59f985567"}
+
+  Stack Trace:
+     at Alba.Exceptions.ScenarioAssertionException.AssertAll() in /_/src/Alba/Exceptions/ScenarioAssertionException.cs:line 28
+   at Alba.Scenario.RunAssertions(HttpContext context) in /_/src/Alba/Scenario.cs:line 282
+   at Alba.AlbaHost.Scenario(Action`1 configure) in /_/src/Alba/AlbaHost.cs:line 194
+   at Alba.AlbaHost.Scenario(Action`1 configure) in /_/src/Alba/AlbaHost.cs:line 202
+   at buddy.IntegrationTests.Common.FeatureFlags.FeatureFlagsTests.A_disabled_features_data_is_still_in_the_personal_data_export() in /repo/src/backend/buddy.IntegrationTests/Common/FeatureFlags/FeatureFlagsTests.cs:line 261
+--- End of stack trace from previous location ---
+  Failed buddy.IntegrationTests.Common.FeatureFlags.FeatureFlagsTests.The_anonymous_routes_of_disabled_features_answer_404 [252 ms]
+  Error Message:
+   Alba.Exceptions.ScenarioAssertionException : Expected status code 200, but was 500
+
+
+Actual body text was:
+
+{"code":"internal_error","message":"Something went wrong on our side.","details":{},"requestId":"6c7f89e163b05d14aaed425848dfa3cd"}
+
+  Stack Trace:
+     at Alba.Exceptions.ScenarioAssertionException.AssertAll() in /_/src/Alba/Exceptions/ScenarioAssertionException.cs:line 28
+   at Alba.Scenario.RunAssertions(HttpContext context) in /_/src/Alba/Scenario.cs:line 282
+   at Alba.AlbaHost.Scenario(Action`1 configure) in /_/src/Alba/AlbaHost.cs:line 194
+   at Alba.AlbaHost.Scenario(Action`1 configure) in /_/src/Alba/AlbaHost.cs:line 202
+   at buddy.IntegrationTests.Features.Mealplans.MealplanTestHelpers.CreateIcalTokenAsync(BuddyApiFixture fixture, String guardianToken, Guid childId) in /repo/src/backend/buddy.IntegrationTests/Features/Mealplans/MealplanTestHelpers.cs:line 50
+   at buddy.IntegrationTests.Common.FeatureFlags.FeatureFlagsTests.The_anonymous_routes_of_disabled_features_answer_404() in /repo/src/backend/buddy.IntegrationTests/Common/FeatureFlags/FeatureFlagsTests.cs:line 173
+--- End of stack trace from previous location ---
+[xUnit.net 00:00:21.81]     buddy.IntegrationTests.Common.FeatureFlags.FeatureFlagsTests.Every_disabled_feature_answers_404_while_core_features_keep_working [FAIL]
+[xUnit.net 00:00:21.94]     buddy.IntegrationTests.Common.FeatureFlags.FeatureFlagsTests.Flash_cards_are_on_by_default [FAIL]
+Results File: /tmp/optD.trx
+
+Failed!  - Failed:   638, Passed:  2858, Skipped:     3, Total:  3499, Duration: 11 m 41 s - buddy.IntegrationTests.dll (net11.0)

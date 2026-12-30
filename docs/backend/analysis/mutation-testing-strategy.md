@@ -406,6 +406,114 @@ mutant.
   at concurrency 2). The measured mutants per file here were 4.5 (152 over 34 files), below the 8.0 the
   rule assumes, so the sizing is on the safe side.
 
+## Findings of the instrumented-assembly spike (#366)
+
+Date: 2026-12-30, Stryker.NET 5.2.0, commit `792481ea`, shared containers from `infra.sh up` (concurrency
+2). Question: how does one run the whole integration suite once against the instrumented assembly with no
+mutant switched on, and get the names of the failing tests? Why it matters: Stryker's own initial test run
+uses the unmodified assembly, so a Marten query that Stryker's `IsActive(n) ? mutated : original` switch
+breaks (an expression tree Marten cannot translate) fails nothing and is only seen as false kills later.
+
+**What each option did**
+
+1. **Stryker run, default scope, `coverage-analysis: perTest`, stopped after the capture phase.** Not
+   accepted. The initial test run took 15 minutes, the instrumented assembly was written at "14975 mutants
+   created" (06:05:18) and the capture phase took another 14 minutes. At `verbosity: info` the log names no
+   failing test of the capture phase: it goes from "Capture mutant coverage" straight to "9410 total
+   mutants will be tested". Not tried: `verbosity: debug` or `trace`, because the 30 minutes were spent
+   and option 2 works. After SIGTERM of the Stryker process (the `dotnet stryker` wrapper and its
+   `Stryker.CLI.dll` child both have to be signalled, and the VsTest children then exit with it) the
+   instrumented `buddy.dll` stays in `bin/`.
+2. **Stryker stopped (SIGTERM) right after "mutants created", then `dotnet test --no-build`.** Accepted.
+   - The injected dll is `buddy.IntegrationTests/bin/Debug/net11.0/buddy.dll` (6.58 MB, the original is 6.19
+     MB). `buddy/bin/Debug/net11.0/buddy.dll` and `buddy/obj/...` keep the original.
+   - Stryker does not restore it on SIGTERM. A later `dotnet build backend.slnx` does: it copied the
+     original over the instrumented dll in 4.9 s (checked by SHA-256 of both files).
+   - The instrumented assembly is the same whatever `mutate` and `test-case-filter` say: a run with
+     `--mutate '**/MartenGuardianLinkEventStore.cs'` also logged "14975 mutants created", and the
+     other 11,935 were "Removed by mutate filter". Leaving a file out of `mutate` does not keep it out of
+     the assembly. So a one-test filter makes the instrumenting step fast (2.5 minutes in all: the build,
+     the initial run of 3 tests, the mutant creation).
+   - No environment variable is needed: with none set, `MutantControl` has no active mutant.
+3. **A config that mutates every file but filters the mutant test run to nothing.** Not tried. Option 2
+   satisfied every criterion.
+
+**Choice: option 2.** Exact command lines for S4 (from `src/backend/buddy.IntegrationTests`, with the four
+`BUDDY_TEST_INFRA_*` variables exported from `$INFRA_ENV_FILE`, which is what makes it use the caller's
+containers):
+
+```bash
+# 1. Instrument: the checked-in stryker-config.json (mutate `**/*.cs`, perTest) plus a one-test filter.
+#    Start it in the background, wait for the log line, then stop only this process tree.
+export DOTNET_ROLL_FORWARD=LatestMajor
+dotnet stryker --concurrency 1 \
+  --test-case-filter 'FullyQualifiedName~buddy.IntegrationTests.Features.Guardians.ListMyGuardians.' \
+  -O "$OUT" > "$LOG" 2>&1 &
+pid=$!
+until grep -q 'mutants created' "$LOG"; do kill -0 "$pid" 2>/dev/null || exit 1; sleep 1; done
+kill -TERM $(pgrep -P "$pid") "$pid"; wait "$pid"
+# 2. Run the whole suite on the instrumented output. --no-build matters: a build would copy the original
+#    dll back over the instrumented one.
+dotnet test buddy.IntegrationTests.csproj --no-build \
+  --logger "trx;LogFileName=$TRX" --logger "console;verbosity=minimal" > "$TEST_LOG" 2>&1
+# 3. Make bin/ the original again (a later Stryker run builds anyway; this is for anything else).
+dotnet build ../backend.slnx
+```
+
+Never `pkill -f Stryker`: it also stops another worker's run. Signal the child of the process the script
+started. The first run time of step 2 was 13 min 18 s (3,496 passed, 3 skipped: the Mealie contract tests,
+which skip themselves without a Mealie container), with xUnit's default parallelism. A failing run is
+`Failed!  - Failed: <n>, ...` on the last line and one `Failed <fully qualified name> [<time>]` line (indented by two spaces) per
+failing test; `dotnet test` exits 1. The `.trx` file has the same names.
+
+**Acceptance criteria, as measured**
+
+| Criterion                                                      | Result                                                                                                                                                                                               |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| (a) instruments every file                                     | 14,975 mutants created over all `**/*.cs` of `buddy`, also with `mutate` set to one file                                                                                                             |
+| (b) runs the whole suite                                       | 3,499 tests (Stryker's discovery says 3,459 test cases for the initial run)                                                                                                                          |
+| (c) names failing tests                                        | `Failed <name>` lines and the `.trx` file                                                                                                                                                            |
+| (d) fails without the comment on `ListForChildAsync`, else not | with the disable/restore pair on all 6 queries of `MartenGuardianLinkEventStore.cs` and the 35 files file-wide: 3,496 passed. Without the pair on `ListForChildAsync` only: 638 failed (500 answers) |
+| (e) leaves `bin/` buildable                                    | `dotnet build backend.slnx` restores the original dll                                                                                                                                                |
+| (f) before any Stryker run, caller's containers                | it runs on its own, uses the exported `BUDDY_TEST_INFRA_*`, and a later Stryker run builds a fresh dll                                                                                               |
+| (g) restore position                                           | settled, see below                                                                                                                                                                                   |
+
+The spike needed the comment in every file with a query, because none exist yet (slice S3 adds them). For
+the passing run it was a file-wide `// Stryker disable all : <reason>` as the first line of the 35 files
+that contain `.Query<`, `Expression<Func`, `QueryAllRawEvents` or `DeleteWhere` (the issue counted 32 for
+the first two; the wider search finds 35, including the personal-data readers),
+then, for `MartenGuardianLinkEventStore.cs`, a statement-level pair around every
+query. All of it is reverted.
+
+**The restore-position finding.** `// Stryker restore all` is honoured at both positions tested, on a
+scoped run of `MartenGuardianLinkEventStore.cs` (59 mutants listed in the JSON report):
+
+- **As trivia of the closing `}`** (the query is the last statement, `ListForGuardianAsync`,
+  `ListRevokedForGuardianAsync`, `ListForChildAsync`): the query's mutants are `Ignored` ("Marten
+  translates this query": `Where`, `OrderBy`/`ThenBy`, `!`, `&&`, `==`), and the next method,
+  `IsChildAsync`, which had no comment, still has its mutant (`Equality`, line 114). So the restore does not
+  leak to the following member.
+- **A statement after the query** (`UpdateDocumentAsync`, `FilterChildrenAsync`): the query's mutants are
+  `Ignored`, and `session.Store(update(document))` after the pair still has its `Statement` mutant.
+
+What a pair does **not** cover: the `Block removal` mutant of the method body (`{` of the method) stays,
+because the comment is inside that block. It is not an expression tree switch (a statement `if`), and it
+ran fine in all three runs, so the form S3 uses is the statement-level pair, and S2's scan needs no rule
+change for the `}` position. S2's scan rule is: a `.Query<`, `QueryAllRawEvents`, `DeleteWhere` or
+`Expression<Func` occurrence is covered when a `// Stryker disable all` comment precedes its statement
+with no `// Stryker restore all` between them, or the file starts with a file-wide one. A restore that is
+the last thing before a `}` counts as the end of the covered range.
+
+**Not tested here:** `Expression<Func<...>>` parameters and `DeleteWhere` inside the pair form (the
+spike's files carried the file-wide comment), and a pair around a statement that is not the last of a
+lambda. S3 and S2's tests have to cover them.
+
+Samples of a real run, with the absolute paths replaced by `/repo/` and `/tmp/`:
+`src/backend/buddy.IntegrationTests/mutation/fixtures/instrumented-check-pass-sample.txt` (the whole
+console output) and `instrumented-check-failure-sample.txt` (the first 62 lines, three of the 638 failed
+tests, and the last three lines of the console output, from the run without the pair on
+`ListForChildAsync`).
+
 ## Nightly batch mode (issue #358)
 
 The nightly job used to mutate one small default scope, so most of the backend never got a mutation
