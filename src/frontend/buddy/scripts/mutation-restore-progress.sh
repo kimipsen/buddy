@@ -11,8 +11,11 @@
 # report, with an empty list of covered files. Any other problem fails, rather than
 # quietly starting over and then saving that as the newest progress.
 #
+# When an artifact was restored, writes `progress_run_id=<run id>` to $GITHUB_OUTPUT
+# (the run that uploaded it); nothing is written when none was found.
+#
 # Env vars: GH_TOKEN (needs actions: read), DEFAULT_BRANCH, and GitHub's own
-# GITHUB_REPOSITORY, GITHUB_REPOSITORY_ID and GITHUB_REF_NAME.
+# GITHUB_REPOSITORY, GITHUB_REPOSITORY_ID and GITHUB_REF_NAME (GITHUB_OUTPUT is optional).
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -47,4 +50,5 @@ for f in "${FILES[@]}"; do
   [[ -f "$tmp/$f" ]] || { echo "$f is missing from the progress of run $run_id" >&2; exit 1; }
 done
 for f in "${FILES[@]}"; do cp "$tmp/$f" "$f"; done
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "progress_run_id=$run_id" >> "$GITHUB_OUTPUT"; fi
 echo "Restored progress from run $run_id ($(wc -l < .mutation-batch-progress) file(s) covered)."
