@@ -438,12 +438,52 @@ pass over the backend takes several nights. A manual run can also pick
   every file again, because the fingerprint includes the coverage rules
   (`off-with-filter-v2`).
 
-A full frontend run doesn't fit in one job, so the job works through the
-source files in batches with `scripts/mutation-batch.sh` on all runner vCPUs,
-for up to 230 minutes. Then it stops and uploads its progress
-(`reports/stryker-incremental.json` and `.mutation-batch-progress`) as the
-`stryker-progress` artifact, and the next run carries on from there
-(`scripts/mutation-restore-progress.sh`). It isn't kept in the Actions cache,
+#### Frontend shards
+
+A full frontend run doesn't fit in one job, so it is split into three steps:
+
+- **`frontend` (the shards).** A matrix of test jobs, one per shard. The number
+  comes from the `frontend_shards` input of a manual run, else the
+  `MUTATION_FRONTEND_SHARDS` repository variable, else 8; it must be a whole
+  number from 1 to 256. Every shard restores the same saved progress, works out
+  the same list of files still to test, and takes its own share of it
+  (`scripts/mutation-shards.mjs` divides the files by source size, the same way
+  in every job). It then works through its share in batches of 3 files with
+  `scripts/mutation-batch.sh --shard N --shards M` on all runner vCPUs, for up to
+  230 minutes, and uploads a small **slice**
+  (`reports/mutation-shard.json`, artifact `frontend-mutation-shard-<N>-<M>`,
+  kept 7 days) that holds only the files it tested. One failing shard never
+  cancels the others.
+- **`frontend-merge`.** Restores the saved progress, downloads the slices of the
+  run, applies them (`scripts/mutation-merge.mjs merge`), saves the combined
+  progress as the `stryker-progress` artifact (`reports/stryker-incremental.json`
+  and `.mutation-batch-progress`) and writes the job summary, the findings issues and the HTML report. It also runs
+  after failed shards, so their slices are merged; the next run carries on from
+  the saved progress (`scripts/mutation-restore-progress.sh`).
+- **Do not cancel a run.** A failed run is merged anyway, but a cancelled one is
+  not: the merge job doesn't run, the slices stay unmerged, and the night's work
+  is lost. Cancel only when you are willing to repeat the night.
+- **Late re-run guard.** A slice records the run id of the progress it started
+  from. If the progress has changed since (for example a re-run of an older
+  run finishing after a newer one), the merge skips that slice as stale, so old
+  results never overwrite newer ones. A re-run of the same run is fine: its own
+  saved progress counts as the base. When every slice is stale, the merge writes
+  `Mutation merge: all slices skipped as stale (late re-run guard).` to the job
+  summary and does not save the progress, so the newer progress keeps its run id.
+- **Missing or bad slices.** A warning in the merge job reads
+  `No mutation slice from shard(s): 3, 5.` when a shard uploaded nothing (it
+  failed before the export, or the restore failed). Those files are simply not
+  tested yet and come up again next night. Other warnings name a slice that was
+  unreadable, malformed or stale. The merge summary line lists the stale and
+  missing shards. A shard whose export step is skipped because its restore
+  failed uploads no slice on purpose.
+- **Changing the shard count** moves files between shards. A file with a saved
+  result at its current fingerprint is not tested again, whichever shard takes
+  it, so only files still waiting are affected.
+
+The rest of this section describes what every shard does. The progress carries
+over from night to night: the merge job saves it as the `stryker-progress`
+artifact and the shards restore it. It isn't kept in the Actions cache,
 because the image builds fill that to its 10 GB limit and the progress was
 evicted between nights. A first pass over every file takes a few
 nights. After that, a night only re-runs the files whose source or specs

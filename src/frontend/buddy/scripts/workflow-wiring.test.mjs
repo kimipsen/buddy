@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url';
 // first asserts the job exists, then searches only that job's text, so "lacks X" cannot pass vacuously.
 const workflowsDir = new URL('../../../../.github/workflows/', import.meta.url);
 const WORKFLOW = readFileSync(fileURLToPath(new URL('mutation-testing.yml', workflowsDir)), 'utf8');
-const FRONTEND_TESTS = readFileSync(fileURLToPath(new URL('frontend-tests.yml', workflowsDir)), 'utf8');
+const FRONTEND_TESTS = readFileSync(
+  fileURLToPath(new URL('frontend-tests.yml', workflowsDir)),
+  'utf8',
+);
 
 /** Text of the job `name`: from its two-space key line to the next two-space key (or the end). */
 function job(name) {
@@ -82,7 +85,10 @@ test('the shard job gates slice export and upload on the restore and passes the 
   const exp = step(frontend, 'Export slice');
   assert.match(exp, /BASE_RUN_ID: \$\{\{ steps\.restore\.outputs\.progress_run_id \}\}/);
   assert.match(exp, /--base-run-id "\$BASE_RUN_ID"/);
-  assert.match(step(frontend, 'Upload slice'), /frontend-mutation-shard-\$\{\{ matrix\.shard \}\}-\$\{\{ needs\.setup\.outputs\.frontend_shard_count \}\}/);
+  assert.match(
+    step(frontend, 'Upload slice'),
+    /frontend-mutation-shard-\$\{\{ matrix\.shard \}\}-\$\{\{ needs\.setup\.outputs\.frontend_shard_count \}\}/,
+  );
 });
 
 test('the shard job runs batches of 3 with its shard and a Stryker step timeout of 250', () => {
@@ -116,8 +122,14 @@ test('frontend shard validation is gated on the scope', () => {
 test('frontend-tests.yml runs on changes to the mutation workflow, in both filters', () => {
   const entry = "      - '.github/workflows/mutation-testing.yml'";
   assert.equal(FRONTEND_TESTS.split(entry).length - 1, 2);
-  const pr = FRONTEND_TESTS.slice(FRONTEND_TESTS.indexOf('pull_request:'), FRONTEND_TESTS.indexOf('push:'));
-  const push = FRONTEND_TESTS.slice(FRONTEND_TESTS.indexOf('push:'), FRONTEND_TESTS.indexOf('permissions:'));
+  const pr = FRONTEND_TESTS.slice(
+    FRONTEND_TESTS.indexOf('pull_request:'),
+    FRONTEND_TESTS.indexOf('push:'),
+  );
+  const push = FRONTEND_TESTS.slice(
+    FRONTEND_TESTS.indexOf('push:'),
+    FRONTEND_TESTS.indexOf('permissions:'),
+  );
   assert.ok(pr.includes(entry));
   assert.ok(push.includes(entry));
 });
