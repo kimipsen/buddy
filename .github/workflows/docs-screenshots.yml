@@ -93,11 +93,14 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: src/frontend/buddy
-        run: npm ci
+        # No install scripts: the prebuilt esbuild, watcher and lmdb binaries come from optional
+        # platform packages, and Playwright downloads its browser below.
+        run: npm ci --ignore-scripts
 
       - name: Install Playwright browsers
         working-directory: src/frontend/buddy
-        run: npx playwright install --with-deps chromium
+        # The locked Playwright (node_modules/.bin), not whatever `npx` would resolve or download.
+        run: ./node_modules/.bin/playwright install --with-deps chromium
 
       # The clock-check, then the capture; the config starts the API on the demo clock and the
       # Angular dev server.
