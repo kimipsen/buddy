@@ -1,5 +1,5 @@
 import type { ComponentFixture } from '@angular/core/testing';
-import { describe, expect, it, type Mock } from 'vitest';
+import { describe, expect, it, type Mock, vi } from 'vitest';
 
 // The specs every SearchPicker (meal picker, task picker) must pass. They run through the real
 // templates, so a picker whose template forgets a binding (e.g. (beforeinput)) fails here. Each
@@ -268,6 +268,35 @@ export function describeSearchPicker(create: CreatePicker): void {
 
       expect(field.value).toBe('Pacakes');
       expect([field.selectionStart, field.selectionEnd]).toEqual([2, 2]);
+    });
+
+    // The browser keeps the caret where the user typed. Only an edit that rewrites the field (the
+    // icon taken off the front of a closed picker) has to move it, so an open list leaves it alone.
+    it('leaves the caret alone when the list is open', async () => {
+      const harness = await create(library, 'pancakes');
+      focusField(harness);
+      const spy = vi.spyOn(input(harness), 'setSelectionRange');
+
+      try {
+        type(harness, 'pan');
+
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('moves the caret when the closed picker rewrites the field', async () => {
+      const harness = await closedWithFocus(create, library, 'pancakes');
+      const spy = vi.spyOn(input(harness), 'setSelectionRange');
+
+      try {
+        type(harness, '🥞 Pancakesk');
+
+        expect(spy).toHaveBeenCalledOnce();
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('puts the caret at the start when the edit was inside the removed icon', async () => {
