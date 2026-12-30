@@ -1,8 +1,15 @@
 // The slim results store of the nightly backend mutation run, `backend-mutation-results.json`:
 //   { "<path>": { fingerprint, testedAt, counts, survivors: [...] } }
 // keyed by the path relative to src/backend/buddy. `counts` has killed, timeout, survived,
-// noCoverage, compileError, ignored. `survivors[]` holds line, mutator, original, replacement,
-// status and `by`; no file source, so the artifact stays small.
+// noCoverage, notVerified, compileError, ignored. `survivors[]` holds line, mutator, original,
+// replacement, status and `by`; no file source, so the artifact stays small.
+//
+// Coverage mode: a run with `coverage-analysis: off` tests every mutant, so its NoCoverage mutants
+// are real: no test reaches them. A run with `perTest` (the whole suite) can report NoCoverage for
+// code the tests do run (#361), so there those mutants are not verified: they count under
+// `notVerified` and are listed in `unverified[]` (same shape as a survivor), outside `survived`,
+// `noCoverage` and the open survivors. `unverified` is only written for perTest entries; an entry
+// without it (an old entry, or an `off` run) has none (see notVerifiedMutants).
 //
 // Input is a Stryker.NET JSON report (reporter `Json`). Stryker lists every source file of the
 // project, also those outside the run's `mutate` scope: those have no mutants, or only mutants with
@@ -10,7 +17,7 @@
 import { readFileSync } from 'node:fs';
 import { writeFileAtomic } from './progress.mjs';
 
-export const COUNT_KEYS = ['killed', 'timeout', 'survived', 'noCoverage', 'compileError', 'ignored'];
+export const COUNT_KEYS = ['killed', 'timeout', 'survived', 'noCoverage', 'notVerified', 'compileError', 'ignored'];
 
 const STATUS_TO_COUNT = {
   Killed: 'killed',
@@ -22,6 +29,10 @@ const STATUS_TO_COUNT = {
 };
 const SURVIVOR_STATUSES = new Set(['Survived', 'NoCoverage']);
 const REMOVED_BY_FILTER = 'Removed by mutate filter';
+
+/** The coverage mode a run used: `perTest` leaves NoCoverage unverified, anything else (`off`) is exact. */
+const PER_TEST = 'perTest';
+const DEFAULT_MODE = 'off';
 
 export const emptyCounts = () => Object.fromEntries(COUNT_KEYS.map((k) => [k, 0]));
 
@@ -55,19 +66,29 @@ const storedMutant = (file, m) => ({
   by: null,
 });
 
-/** Counts and survivors of one report file entry. */
-function reduceFile(file) {
+const byLine = (a, b) => a.line - b.line || a.mutator.localeCompare(b.mutator);
+
+/** Counts, survivors and (perTest only) unverified mutants of one report file entry. */
+function reduceFile(file, mode) {
+  const perTest = mode === PER_TEST;
   const counts = emptyCounts();
   const survivors = [];
+  const unverified = [];
   for (const m of file.mutants ?? []) {
     if (m.statusReason === REMOVED_BY_FILTER) continue;
     const key = STATUS_TO_COUNT[m.status];
     if (!key) continue; // Pending and unknown statuses prove nothing
+    if (perTest && m.status === 'NoCoverage') {
+      counts.notVerified++;
+      unverified.push(storedMutant(file, m));
+      continue;
+    }
     counts[key]++;
     if (SURVIVOR_STATUSES.has(m.status)) survivors.push(storedMutant(file, m));
   }
-  survivors.sort((a, b) => a.line - b.line || a.mutator.localeCompare(b.mutator));
-  return { counts, survivors };
+  survivors.sort(byLine);
+  unverified.sort(byLine);
+  return { counts, survivors, unverified };
 }
 
 const inScope = (file) => (file.mutants ?? []).some((m) => m.statusReason !== REMOVED_BY_FILTER);
@@ -77,17 +98,19 @@ const inScope = (file) => (file.mutants ?? []).some((m) => m.statusReason !== RE
  *  report:   parsed Stryker JSON
  *  batch:    [{ path, fingerprint }]  every file the batch was meant to test
  *  testedAt: ISO timestamp to store
+ *  mode:     the run's coverage-analysis, `off` (default) or `perTest`. With `perTest` the NoCoverage
+ *            mutants are not verified: they go to `counts.notVerified` and `unverified[]`.
  * Every batch file gets an entry, with zero counts when the report has no mutants for it (zero
  * mutants, absent from the report, outside the scope), so it can be recorded as covered. Report
  * files that are not in the batch are dropped.
  */
-export function reduceReport(report, batch, testedAt) {
+export function reduceReport(report, batch, testedAt, mode = DEFAULT_MODE) {
   const find = fileFinder(report);
   const entries = {};
   for (const { path, fingerprint } of batch) {
     const file = find(path);
-    const { counts, survivors } = file ? reduceFile(file) : { counts: emptyCounts(), survivors: [] };
-    entries[path] = { fingerprint, testedAt, counts, survivors };
+    const { counts, survivors, unverified } = file ? reduceFile(file, mode) : { counts: emptyCounts(), survivors: [], unverified: [] };
+    entries[path] = { fingerprint, testedAt, counts, survivors, ...(mode === PER_TEST && { unverified }) };
   }
   return entries;
 }
@@ -96,9 +119,9 @@ export function reduceReport(report, batch, testedAt) {
  * Reduces the report of a survivor re-check: as reduceReport, plus `killed`, the mutants the run
  * killed or timed out on, which mergeRecheck needs to credit a kill to the right survivor.
  */
-export function reduceRecheck(report, batch, testedAt) {
+export function reduceRecheck(report, batch, testedAt, mode = DEFAULT_MODE) {
   const find = fileFinder(report);
-  const entries = reduceReport(report, batch, testedAt);
+  const entries = reduceReport(report, batch, testedAt, mode);
   for (const [path, entry] of Object.entries(entries)) {
     const file = find(path);
     entry.killed = (file?.mutants ?? []).filter((m) => m.status === 'Killed' || m.status === 'Timeout').map((m) => storedMutant(file, m));
@@ -125,14 +148,42 @@ function findBySuffix(byPath, path) {
 const sameMutant = (a, b) =>
   a.line === b.line && a.mutator === b.mutator && a.original === b.original && a.replacement === b.replacement;
 
-/** The survivors a re-check entry says nothing about: neither killed nor surviving there. */
+/**
+ * The survivors a re-check entry says nothing about, so a whole-file run may still find them. A
+ * mutant the re-check lists as unverified (perTest NoCoverage) was found: another perTest run would
+ * say the same, so it is not returned here, and mergeRecheck keeps it as a survivor.
+ */
 export function unsettledSurvivors(entry, again) {
-  const reported = [...again.survivors, ...again.killed];
+  const reported = [...again.survivors, ...again.killed, ...(again.unverified ?? [])];
   return openSurvivors(entry).filter((s) => {
     const at = reported.findIndex((r) => sameMutant(r, s));
     if (at !== -1) reported.splice(at, 1);
     return at === -1;
   });
+}
+
+/**
+ * The re-check entry of a file that was run by spans and then whole: the whole-file view, except that
+ * a mutant the span run killed stays killed (a perTest run can report it as NoCoverage afterwards).
+ */
+export function keepSpanKills(span, whole) {
+  const next = { ...whole, survivors: [...whole.survivors], killed: [...whole.killed], unverified: [...(whole.unverified ?? [])] };
+  const seen = [...whole.killed];
+  for (const k of span.killed) {
+    const at = seen.findIndex((r) => sameMutant(r, k));
+    if (at !== -1) {
+      seen.splice(at, 1);
+      continue;
+    }
+    for (const list of [next.survivors, next.unverified]) {
+      const i = list.findIndex((r) => sameMutant(r, k));
+      if (i === -1) continue;
+      list.splice(i, 1);
+      break;
+    }
+    next.killed.push(k);
+  }
+  return next;
 }
 
 /**
@@ -149,6 +200,9 @@ export function mergeRecheck(entries, recheck, by) {
       merged[path] = entry;
       continue;
     }
+    // A survivor the re-check lists as unverified (perTest NoCoverage) stays what it was: Survived
+    // stays Survived, no status or count change. It is not credited as killed either.
+    const unverified = [...(again.unverified ?? [])];
     // A survivor is only credited as killed when the re-check lists that same mutant as killed. One
     // it doesn't report at all (a span can cover other mutants) stays a survivor.
     const remaining = [...again.survivors];
@@ -156,6 +210,12 @@ export function mergeRecheck(entries, recheck, by) {
     const counts = { ...entry.counts };
     const survivors = [];
     for (const s of entry.survivors) {
+      const unseen = unverified.findIndex((r) => sameMutant(r, s));
+      if (unseen !== -1) {
+        unverified.splice(unseen, 1);
+        survivors.push(s);
+        continue;
+      }
       const at = remaining.findIndex((r) => sameMutant(r, s));
       if (at !== -1) {
         // still surviving; the re-check may have changed Survived <-> NoCoverage
@@ -186,6 +246,9 @@ export function mergeRecheck(entries, recheck, by) {
 
 /** Survivors that are still open (Survived or NoCoverage). */
 export const openSurvivors = (entry) => (entry.survivors ?? []).filter((s) => SURVIVOR_STATUSES.has(s.status));
+
+/** The mutants a whole-suite (perTest) run left unverified; none for an old entry or an `off` run. */
+export const notVerifiedMutants = (entry) => entry.unverified ?? [];
 
 /** Merges new entries into the store (the newest `testedAt` wins per file). Returns a new store. */
 export function mergeResults(store, entries) {

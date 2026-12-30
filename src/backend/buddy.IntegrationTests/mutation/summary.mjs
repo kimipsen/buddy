@@ -16,8 +16,9 @@
 //
 // Score (decision 12 of the plan, the one definition; the docs repeat it):
 //   (killed + timeout) / (killed + timeout + survived + noCoverage)
-// `compileError` and `ignored` are outside the denominator. With nothing in the denominator the
-// score is null and shown as "n/a".
+// `compileError`, `ignored` and `notVerified` (NoCoverage of whole-suite perTest runs, which the
+// coverage analysis cannot vouch for) are outside the denominator. With nothing in the denominator
+// the score is null and shown as "n/a".
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { COUNT_KEYS, emptyCounts, mergeResults, openSurvivors, readResults } from './lib/results.mjs';
@@ -54,13 +55,18 @@ export function aggregate(store, { filesTotal = null, stale = null, untested = n
   const entries = Object.entries(store).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const totals = sumCounts(entries.map(([, e]) => e.counts));
   const survivors = {};
+  const notVerifiedFiles = {};
   for (const [path, entry] of entries) {
     const open = openSurvivors(entry);
     if (open.length) survivors[path] = open;
+    const unverified = entry.counts?.notVerified ?? 0;
+    if (unverified > 0) notVerifiedFiles[path] = unverified;
   }
   return {
     totals,
     score: score(totals),
+    notVerified: totals.notVerified,
+    notVerifiedFiles,
     filesCovered: entries.length,
     filesTotal,
     stale,
@@ -101,11 +107,14 @@ function coveredLine(agg) {
 export function renderSummary(agg, runs = [], { title = 'Backend mutation testing' } = {}) {
   const t = agg.totals;
   const out = [`## ${title}`, ''];
-  out.push(`**Score:** ${formatScore(t)} (killed + timed out of killed + timed out + survived + no coverage)`, '');
+  out.push(`**Score:** ${formatScore(t)} (killed + timed out of killed + timed out + survived + no coverage; not verified, compile errors and ignored mutants are not counted)`, '');
   out.push(table(
-    ['Killed', 'Timed out', 'Survived', 'No coverage', 'Compile error', 'Ignored'],
-    [[t.killed, t.timeout, t.survived, t.noCoverage, t.compileError, t.ignored].map(num)],
+    ['Killed', 'Timed out', 'Survived', 'No coverage', 'Not verified', 'Compile error', 'Ignored'],
+    [[t.killed, t.timeout, t.survived, t.noCoverage, t.notVerified, t.compileError, t.ignored].map(num)],
   ), '');
+  if (t.notVerified > 0) {
+    out.push(`**Not verified:** ${num(t.notVerified)} mutant(s) with no covering test in a whole-suite run; they are not in the score.`, '');
+  }
   out.push(coveredLine(agg), '');
 
   const batches = collectBatches(runs);
@@ -115,10 +124,10 @@ export function renderSummary(agg, runs = [], { title = 'Backend mutation testin
   if (finished.length) {
     out.push('### Batches', '');
     out.push(table(
-      ['Shard', 'Batch', 'Files', 'Minutes', 'Killed', 'Timed out', 'Survived', 'No coverage', 'Score'],
+      ['Shard', 'Batch', 'Files', 'Minutes', 'Killed', 'Timed out', 'Survived', 'No coverage', 'Not verified', 'Score'],
       finished.map((b) => {
         const c = b.counts ?? emptyCounts();
-        return [b.shard, b.key, b.files, b.minutes, c.killed, c.timeout, c.survived, c.noCoverage, formatScore(c)];
+        return [b.shard, b.key, b.files, b.minutes, c.killed, c.timeout, c.survived, c.noCoverage, c.notVerified ?? 0, formatScore(c)];
       }),
     ), '');
     out.push(`Batch time: ${num(finished.reduce((n, b) => n + (b.minutes ?? 0), 0))} min in ${num(finished.length)} batch(es).`, '');
@@ -147,6 +156,11 @@ export function renderSummary(agg, runs = [], { title = 'Backend mutation testin
   out.push(`### Open survivors: ${num(agg.openSurvivors)}`, '');
   const rows = Object.entries(agg.survivors).map(([path, list]) => [path, list.length]);
   if (rows.length) out.push(table(['File', 'Survivors'], rows), '');
+
+  if (t.notVerified > 0) {
+    out.push(`### Not verified: ${num(t.notVerified)}`, '');
+    out.push(table(['File', 'Not verified'], Object.entries(agg.notVerifiedFiles ?? {}).map(([path, n]) => [path, num(n)])), '');
+  }
   return `${out.join('\n').trimEnd()}\n`;
 }
 

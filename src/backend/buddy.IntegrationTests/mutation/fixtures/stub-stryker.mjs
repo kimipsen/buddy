@@ -10,6 +10,9 @@
 //   STUB_FAIL      path prefix: a call mutating it exits 1
 //   STUB_EMPTY     path prefix: a call mutating it exits 3 without a report (no mutants in scope)
 //   STUB_NESTED    span patterns report another, killed mutant in the span instead of the survivor
+//   STUB_NOCOVERAGE  path prefix: a call mutating it reports one NoCoverage mutant (mutator "Linq", replacement
+//                  "r4", line 3) in each such file, besides the usual ones
+//   STUB_RECHECK_NOCOVERAGE  span patterns report the survivor itself as NoCoverage
 //   STUB_HANG_RECHECK  a call with span patterns never ends
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -22,7 +25,7 @@ const cfg = JSON.parse(readFileSync(cfgFile, 'utf8'))['stryker-config'];
 const patterns = cfg.mutate.filter((m) => !m.startsWith('!'));
 const filter = cfg['test-case-filter'] ?? '';
 const env = process.env;
-if (env.STUB_LOG) appendFileSync(env.STUB_LOG, `${JSON.stringify({ patterns, filter })}\n`);
+if (env.STUB_LOG) appendFileSync(env.STUB_LOG, `${JSON.stringify({ patterns, filter, coverage: cfg['coverage-analysis'] })}\n`);
 
 const touches = (prefix) => prefix && patterns.some((p) => p.startsWith(prefix));
 if (touches(env.STUB_FAIL)) {
@@ -50,7 +53,11 @@ if (touches(env.STUB_HANG) || (env.STUB_HANG_RECHECK && patterns.some((p) => p.i
       mutants.push({ id: '3', mutatorName: 'String', replacement: 'r3', status: 'Killed', location });
     } else if (survive.includes(path) || spanned) {
       const killed = filter.includes('SnapshotTests') && !env.STUB_STILL_SURVIVES;
-      mutants.push({ id: '2', mutatorName: 'Boolean', replacement: 'r2', status: killed ? 'Killed' : 'Survived', location });
+      const status = spanned && env.STUB_RECHECK_NOCOVERAGE ? 'NoCoverage' : killed ? 'Killed' : 'Survived';
+      mutants.push({ id: '2', mutatorName: 'Boolean', replacement: 'r2', status, location });
+    }
+    if (env.STUB_NOCOVERAGE && path.startsWith(env.STUB_NOCOVERAGE)) {
+      mutants.push({ id: '4', mutatorName: 'Linq', replacement: 'r4', status: 'NoCoverage', location: { start: { line: 3, column: 1 }, end: { line: 3, column: 5 } } });
     }
     files[join('/proj', path)] = { language: 'cs', source, mutants };
   }

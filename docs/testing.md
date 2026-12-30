@@ -219,7 +219,9 @@ which was 86 % of its time. Useful flags (all in the header of
 the files per batch (default 100), `--max-minutes N` the time budget,
 `--concurrency N` the test processes (default the lower of the CPU count and 4),
 `--shard I --shards N` runs one slice, `--rerun-changed` also queues files whose
-fingerprint changed, and `--reset` forgets the progress. Progress is
+fingerprint changed, and `--reset` forgets the progress. A batch with a test
+filter runs with coverage analysis `off` (see "Coverage analysis and
+`NoCoverage`" below). Progress is
 `.backend-mutation-progress` and `backend-mutation-results.json` in the current
 folder (git-ignored). `task test:mutation:backend:batch:scripts` runs the Node
 tests of these scripts without Docker.
@@ -367,14 +369,16 @@ pass over the backend takes several nights. A manual run can also pick
   more. Use 1 for the first two manual runs.
 - **Batches.** At most 100 files (`MAX_FILES` in the workflow, `--max-files`),
   a use case's folder stays whole, and each batch runs only the tests of its own
-  folder, its parent or its feature (the whole suite when it has none). Each job
+  folder, its parent or its feature with coverage analysis `off`,
+  or the whole suite with `perTest` when it has no tests of its own. Each job
   runs up to 4 test processes against one shared set of containers, started
   fresh for every batch. Files without mutants (interfaces, records) count as
   covered.
 - **Survivor re-check.** After the first pass, the survivors and uncovered
   mutants of a batch run again, on their own spans of the file, against the wider
   feature tests plus the snapshot and event-shape tests. Only the ones that
-  survive that count as open survivors.
+  survive that count as open survivors. A survivor that the re-check lists as
+  not verified stays a survivor; it is not counted as killed.
 - **Progress** is the `backend-mutation-progress-<shard>-of-<shards>` artifact
   of each shard (the progress file and the results file), restored at the start
   of the next night. Without one (first run, or after 30 days) the shard starts
@@ -390,8 +394,19 @@ pass over the backend takes several nights. A manual run can also pick
   batches with a log tail, files covered of the total, the stale and untested
   counts, and the open survivors. The score is
   (killed + timeout) / (killed + timeout + survived + no coverage); compile
-  errors and ignored mutants are left out. `Timeout` counts as detected but
+  errors, ignored and not verified mutants are left out. `Timeout` counts as detected but
   proves little, so many of them are listed on their own.
+- **Coverage analysis and `NoCoverage`.** A run with a test filter uses
+  `coverage-analysis: off`, so every mutant runs against the filtered tests.
+  Without a filter the config's
+  `perTest` stays. In a filtered `perTest` run Stryker reported `NoCoverage` for
+  mutants that a run with `off` killed (example: `ArchiveBabysitter`), so the
+  results keep the `NoCoverage` mutants of `perTest` runs apart as **not
+  verified**: they are shown in their own column and table, and are not in the
+  score or the open survivors. Read a not verified mutant as unchecked, not as
+  proof that no test reaches the code. The
+  [strategy doc](backend/analysis/mutation-testing-strategy.md#coverage-analysis-off-with-a-test-filter-361)
+  has the measurement.
 - **Rollout order.** Start two manual runs with `scope` `backend` and
   `backend_shards` 1, check the job summary, then run with the default shard
   count, and only then set `MUTATION_SCOPE` to `backend` or `both` for the
@@ -399,7 +414,13 @@ pass over the backend takes several nights. A manual run can also pick
 - **Numbers.** The sizing in the
   [strategy doc](backend/analysis/mutation-testing-strategy.md) (gates G1 and
   G2, 100 files, 8 shards) rests on local measurements. They stay the basis until
-  the first nightly runs have added a CI table to the job summaries.
+  the first nightly runs have added a CI table to the job summaries. The
+  `perTest` and `off` timings are in the coverage analysis section there: the same
+  34 files took 8.5 minutes with `perTest` (98 mutants `NoCoverage`, 54 tested) and
+  19.4 minutes with `off` (152 tested, all killed), and the sizing rule still gives
+  at least 100 files per batch, so the defaults stay. The first nightly after the
+  coverage change tests every file again, because the fingerprint includes the
+  coverage rules.
 
 A full frontend run doesn't fit in one job, so the job works through the
 source files in batches with `scripts/mutation-batch.sh` on all runner vCPUs,

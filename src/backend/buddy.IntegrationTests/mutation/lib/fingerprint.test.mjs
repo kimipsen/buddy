@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, describe, test } from 'node:test';
-import { createFingerprinter, readStrykerVersion } from './fingerprint.mjs';
+import { COVERAGE_RULES, createFingerprinter, readStrykerVersion } from './fingerprint.mjs';
+import { classifyFiles } from './progress.mjs';
 import { selectTests, scanTests } from './tests.mjs';
 import { fact, makeTree } from './tree.testutil.mjs';
 
@@ -21,9 +22,11 @@ function setup() {
     'tools.json': JSON.stringify({ tools: { 'dotnet-stryker': { version: '5.2.0' } } }),
   });
   trees.push(t);
-  const fp = (version = '5.2.0', path = SRC) => {
+  const fp = (version = '5.2.0', path = SRC, rules) => {
     const sel = selectTests(path, scanTests(`${t.root}/tests`));
-    return createFingerprinter({ sourceRoot: `${t.root}/src`, testRoot: `${t.root}/tests`, strykerVersion: version })(path, sel);
+    const options = { sourceRoot: `${t.root}/src`, testRoot: `${t.root}/tests`, strykerVersion: version };
+    if (rules !== undefined) options.coverageRules = rules;
+    return createFingerprinter(options)(path, sel);
   };
   return { t, fp };
 }
@@ -61,6 +64,30 @@ describe('fingerprint', () => {
   test('changes with the Stryker version', () => {
     const { fp } = setup();
     assert.notEqual(fp('5.2.0'), fp('5.3.0'));
+  });
+
+  test('the coverage rules are part of it: two values give two fingerprints, the default is COVERAGE_RULES', () => {
+    const { fp } = setup();
+    assert.equal(COVERAGE_RULES, 'off-with-filter-v1');
+    assert.notEqual(fp('5.2.0', SRC, 'off-with-filter-v1'), fp('5.2.0', SRC, 'perTest-v0'));
+    assert.equal(fp('5.2.0', SRC, 'perTest-v0'), fp('5.2.0', SRC, 'perTest-v0'));
+    assert.equal(fp(), fp('5.2.0', SRC, COVERAGE_RULES));
+  });
+
+  test('an entry recorded under the old rules is stale for --status and --rerun-changed, and a current one is covered', () => {
+    const { fp } = setup();
+    const old = { path: SRC, fingerprint: fp('5.2.0', SRC, 'perTest-v0') };
+    const now = { path: SRC, fingerprint: fp() };
+    const progress = new Map([[old.path, old.fingerprint]]);
+    const plain = classifyFiles([now], progress);
+    assert.deepEqual(plain.stale, [now]);
+    assert.deepEqual(plain.covered, []);
+    assert.deepEqual(plain.due, []); // without --rerun-changed it is reported, not queued
+    assert.deepEqual(classifyFiles([now], progress, { rerunChanged: true }).due, [now]);
+    // the results store alone is enough too: progress current, results from the old rules
+    const results = { [SRC]: { fingerprint: old.fingerprint } };
+    assert.deepEqual(classifyFiles([now], new Map([[SRC, now.fingerprint]]), { results, rerunChanged: true }).stale, [now]);
+    assert.deepEqual(classifyFiles([now], new Map([[SRC, now.fingerprint]]), { results: { [SRC]: { fingerprint: now.fingerprint } } }).covered, [now]);
   });
 
   test('a whole-suite selection changes for any test but not for a fixture', () => {

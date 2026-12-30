@@ -38,6 +38,24 @@ describe('scoped-config.mjs', () => {
     assert.equal(generate('--test-filter', '', 'Common/X.cs')['stryker-config']['test-case-filter'], '');
   });
 
+  it('a non-empty --test-filter turns coverage analysis off', () => {
+    const cfg = generate('--test-filter', 'FullyQualifiedName~a.', 'Common/X.cs');
+    assert.equal(cfg['stryker-config']['coverage-analysis'], 'off');
+  });
+
+  it('keeps perTest coverage analysis without --test-filter and with an empty one', () => {
+    assert.equal(generate('Common/X.cs')['stryker-config']['coverage-analysis'], 'perTest');
+    assert.equal(generate('--test-filter', '', 'Common/X.cs')['stryker-config']['coverage-analysis'], 'perTest');
+  });
+
+  it('only changes coverage-analysis and test-case-filter when a filter is given', () => {
+    const plain = generate('Common/X.cs')['stryker-config'];
+    const filtered = generate('--test-filter', 'FullyQualifiedName~a.', 'Common/X.cs')['stryker-config'];
+    const { 'coverage-analysis': _c1, 'test-case-filter': _f1, ...restPlain } = plain;
+    const { 'coverage-analysis': _c2, 'test-case-filter': _f2, ...restFiltered } = filtered;
+    assert.deepEqual(restFiltered, restPlain);
+  });
+
   it('passes span patterns through unchanged and adds the Json reporter', () => {
     const cfg = generate('Features/D/U/A.cs{9..14}{20..30}');
     assert.equal(cfg['stryker-config'].mutate[0], 'Features/D/U/A.cs{9..14}{20..30}');

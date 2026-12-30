@@ -328,7 +328,8 @@ tasks:
     desc: >-
       Work through backend mutation testing in batches of whole use-case
       folders (see src/backend/buddy.IntegrationTests/mutation/batch.mjs),
-      running only the tests that exercise them, and keep progress in
+      running only the tests that exercise them (coverage analysis off, so
+      every mutant is tested), and keep progress in
       .backend-mutation-progress. Re-run to continue. Start the shared
       containers first (mutation/infra.sh up --env-file F) and pass --infra F,
       or each mutant starts its own. Usage: task test:mutation:backend:batch --
