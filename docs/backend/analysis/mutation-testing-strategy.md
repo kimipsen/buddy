@@ -584,7 +584,7 @@ shows up later as thousands of false "Killed" mutants.
 **What it does** (the spike's option 2, see the findings above):
 
 1. Containers: with `INFRA_ENV_FILE` set (the nightly job and `batch.mjs --infra` pass theirs) it uses those;
-   otherwise it runs `infra.sh up` itself (prefix `buddy-instrumented-check`) and `infra.sh down` on exit.
+   otherwise it runs `infra.sh up` itself (prefix `buddy-instrumented-check-<pid>`, so checks in two worktrees don't disturb each other) and `infra.sh down` on exit.
    It refuses to start while a Stryker process runs in the same test project directory.
 2. `dotnet stryker` with the checked-in `stryker-config.json` (mutate `**/*.cs`, `coverage-analysis:
 perTest`; not the batches' scoped config with coverage `off`) and a one-test filter, stopped (SIGTERM to
@@ -617,6 +617,8 @@ batches (checked 2026-12-30: only `.gitignore` and the docs mention it), so the 
   before the first Stryker run, only when there are files to test. A failing check exits 1 with no batch
   started and nothing written (no results, no progress, no `batch-run.json`). The `--max-minutes` clock
   starts after the check. Its child `run-stryker.sh` runs get `STRYKER_SKIP_INSTRUMENTED_CHECK=1`.
+  With that variable already set to 1 it skips the check itself: the nightly shards do, because the
+  `backend-instrumented-check` job ran it for all of them.
   `BATCH_INSTRUMENTED_CHECK` replaces the command (tests).
 - `run-stryker.sh` runs `check-instrumented.sh --if-stale` before Stryker unless
   `STRYKER_SKIP_INSTRUMENTED_CHECK=1`. A failing check exits 1 (never 3) and Stryker is not started. A

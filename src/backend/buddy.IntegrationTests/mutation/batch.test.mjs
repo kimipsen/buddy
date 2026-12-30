@@ -47,7 +47,10 @@ beforeEach(() => {
 });
 afterEach(() => tree.cleanup());
 
-const env = (extra = {}) => ({ ...process.env, BATCH_STRYKER_RUNNER: STUB, BATCH_INSTRUMENTED_CHECK: 'true', STUB_LOG: log, STUB_PIDS: pids, BATCH_KILL_GRACE_MS: '300', ...extra });
+// The nightly job sets STRYKER_SKIP_INSTRUMENTED_CHECK for the steps that also run these tests; a test that
+// wants it sets it itself.
+const { STRYKER_SKIP_INSTRUMENTED_CHECK: _jobValue, ...outerEnv } = process.env;
+const env = (extra = {}) => ({ ...outerEnv, BATCH_STRYKER_RUNNER: STUB, BATCH_INSTRUMENTED_CHECK: 'true', STUB_LOG: log, STUB_PIDS: pids, BATCH_KILL_GRACE_MS: '300', ...extra });
 const args = (...more) => ['--test-root', join(tree.root, 'buddy.IntegrationTests'), '--reports-dir', join(tree.root, 'reports'), '--concurrency', '2', ...more];
 const go = (more, opts = {}) => run(args(...more), { cwd: tree.root, env: env(opts.env), signal: opts.signal, ...quiet, log: opts.log ?? quiet.log });
 const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -521,6 +524,27 @@ describe('instrumented-assembly check', () => {
       await go(mode, { env: { BATCH_INSTRUMENTED_CHECK: recording('exit 1') } });
     }
     assert.equal(checkCalls().length, 0);
+  });
+
+  it('is skipped when the caller already ran it (the nightly shards)', async () => {
+    const r = await go([], { env: { STRYKER_SKIP_INSTRUMENTED_CHECK: '1', BATCH_INSTRUMENTED_CHECK: recording('exit 1') } });
+    assert.equal(r.exitCode, 0);
+    assert.equal(checkCalls().length, 0);
+    assert.equal(calls().length, 4);
+  });
+
+  it('SIGTERM during the check stops it at once, exits 143 and writes nothing', async () => {
+    const controller = new AbortController();
+    const running = go([], { signal: controller.signal, env: { BATCH_INSTRUMENTED_CHECK: `echo $$ >> '${marker()}'; sleep 300; true` } });
+    await until(() => checkCalls().length === 1);
+    const pid = Number(checkCalls()[0]);
+    assert.ok(alive(pid));
+    controller.abort();
+    const r = await running;
+    assert.equal(r.exitCode, 143);
+    assert.equal(alive(pid), false);
+    assert.equal(calls().length, 0);
+    assert.ok(noFile('.backend-mutation-progress'));
   });
 
   it('is not charged to --max-minutes: the budget starts after the check', async () => {

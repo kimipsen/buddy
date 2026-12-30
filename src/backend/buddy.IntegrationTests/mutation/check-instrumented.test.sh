@@ -107,6 +107,7 @@ grep -q '^build .*backend.slnx' "$d/stub/calls"; check "bin/ is restored with do
 grep -q 'skip=1 roll=LatestMajor' "$d/stub/stryker-env"; check "Stryker gets DOTNET_ROLL_FORWARD=LatestMajor and the skip variable" $?
 grep -q 'postgres=Host=own' "$d/stub/test-env"; check "the suite uses the containers the script started" $?
 [[ "$(sed -n 1p "$d/stub/infra-calls")" == up\ prefix=buddy-instrumented-check* && "$(sed -n 2p "$d/stub/infra-calls")" == down\ prefix=buddy-instrumented-check* ]]; check "infra.sh up, then down on exit, with its own prefix" $?
+[[ "$(grep -oE 'prefix=buddy-instrumented-check-[0-9]+' "$d/stub/infra-calls" | sort -u | wc -l)" -eq 1 ]]; check "the prefix is unique per run, and the same for up and down" $?
 ! kill -0 "$(cat "$d/stub/stryker.pid")" 2>/dev/null; check "the Stryker process was stopped" $?
 grep -q '=== instrument ===' "$out/instrumented-check.log" && grep -q '=== suite ===' "$out/instrumented-check.log"; check "instrumented-check.log holds the stages" $?
 has "wall time"; check "it reports its wall time" $?
@@ -183,6 +184,21 @@ grep -q 'A_disabled_features_data_is_still_in_the_personal_data_export|' "$d/stu
 grep -v 'A_disabled_features_data_is_still_in_the_personal_data_export' "$fail_sample" | sed 's/^Failed!  - Failed:   638/Failed!  - Failed:   2/' > "$d/stub/rerun.out"
 run_check
 [[ "$status" -eq 1 && "$(grep -c '^FAILED: buddy' <<< "$text")" -eq 2 && "$(grep -c '^FLAKY: buddy.*A_disabled.*(id: 11111111-aaaa)' <<< "$text")" -eq 1 ]]; check "a theory case whose method passes on the re-run is FLAKY" $?
+
+# a crashed test host still prints a summary of the tests that did run
+abort_line='The active test run was aborted. Reason: Test host process crashed'
+new_case; EXTRA=()
+{ cat "$fail_sample"; echo "$abort_line"; } > "$d/stub/test.out"; echo 1 > "$d/stub/test.exit"
+cp "$pass_sample" "$d/stub/rerun.out"
+run_check
+[[ "$status" -eq 1 ]] && has "the test run was aborted halfway"; check "an aborted run is not a pass, even if its failures would pass on a re-run" $?
+[[ ! -f "$out/.instrumented-check-ok" ]]; check "...and writes no stamp" $?
+
+new_case; EXTRA=()
+cp "$fail_sample" "$d/stub/test.out"; echo 1 > "$d/stub/test.exit"
+{ cat "$pass_sample"; echo "$abort_line"; } > "$d/stub/rerun.out"; echo 1 > "$d/stub/rerun.exit"
+run_check
+[[ "$status" -eq 1 && "$(grep -c '^FAILED: buddy' <<< "$text")" -eq 3 ]]; check "an aborted re-run does not turn failures into flaky" $?
 
 # a re-run that finds nothing proves nothing: the first failures stand
 new_case; EXTRA=()

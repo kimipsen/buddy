@@ -33,9 +33,10 @@
 // whole suite must pass on the instrumented assembly with no mutant active, else a Marten query that
 // Stryker breaks would show up as thousands of false kills. A failing check exits 1 before anything is
 // written (no batch, no results, no progress). The --max-minutes clock starts after the check, and the
-// child run-stryker.sh runs get STRYKER_SKIP_INSTRUMENTED_CHECK=1 so none of them repeats it.
+// child run-stryker.sh runs get STRYKER_SKIP_INSTRUMENTED_CHECK=1 so none of them repeats it. With that
+// variable already set to 1, batch.mjs skips the check too (the nightly shards: a job before them ran it).
 // Exit: 0 done (or stopped by the budget), 1 a batch failed or the first batch alone needs more than
-// the budget, 143 SIGTERM (a cancelled run); batches finished before that are on disk.
+// the budget, 143 SIGTERM (a cancelled run, also during the check); batches finished before that are on disk.
 //
 // Findings of the real-run spike (CreateChild, Stryker.NET 5.2.0, 2026-12-29), which the code below relies on:
 //  - Report location: with `-O <dir>` on the command line Stryker writes `<dir>/reports/mutation-report.json`
@@ -68,6 +69,8 @@ import { dropMissing, keepSpanKills, mergeRecheck, mergeResults, openSurvivors, 
 const here = dirname(fileURLToPath(import.meta.url));
 const SCOPED_CONFIG = resolve(here, '../../../../.claude/skills/mutation-fix-backend/scoped-config.mjs');
 const REPORT_REL = join('reports', 'mutation-report.json');
+/** Far above the check's normal time (15 to 25 minutes): only stops one that hangs. */
+const CHECK_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const TAIL_LINES = 20;
 /** run-stryker.sh's exit code for a run that found no mutants to test in its scope. */
 const NO_MUTANTS = 3;
@@ -351,8 +354,9 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
   };
 
   // Instrumented-assembly check, once, before anything is written or started. It needs healthy shared
-  // containers when --infra is given, so those are checked (and restarted once) first.
-  if (queue.length) {
+  // containers when --infra is given, so those are checked (and restarted once) first. Skipped when the
+  // caller already ran it: the nightly workflow checks once, in the job that every shard waits for.
+  if (queue.length && env.STRYKER_SKIP_INSTRUMENTED_CHECK !== '1') {
     if (opts.infra && !infraCheck() && !(infraUp() && infraCheck())) {
       log('shared infrastructure is unhealthy before the instrumented-assembly check; stopping this shard');
       return { exitCode: 1, batches: [], failed: [], discarded: null, skipped: queue.length, files: plan.files.length };
@@ -360,9 +364,14 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     const checkEnv = { ...childEnv, ...(opts.infra ? { INFRA_ENV_FILE: opts.infra } : {}) };
     const checkCommand = env.BATCH_INSTRUMENTED_CHECK ?? `bash '${join(here, 'check-instrumented.sh')}' --if-stale`;
     log('instrumented-assembly check (the whole suite on the instrumented assembly, no mutant active) ...');
-    const checked = spawnSync(checkCommand, { shell: true, cwd: opts.testRoot, env: checkEnv, stdio: 'inherit' });
-    if (checked.status !== 0) {
-      log(`the instrumented-assembly check failed (status ${checked.status}); no batch was started and nothing was written`);
+    // not spawnSync: that blocks the event loop, so a SIGTERM would only be noticed after the check
+    const checked = await runChild('bash', ['-c', checkCommand], { cwd: opts.testRoot, env: checkEnv, timeoutMs: CHECK_TIMEOUT_MS, signal, out });
+    if (checked.discarded === 'sigterm') {
+      log('cancelled during the instrumented-assembly check; no batch was started and nothing was written');
+      return { exitCode: 143, batches: [], failed: [], discarded: 'sigterm', skipped: queue.length, files: plan.files.length };
+    }
+    if (checked.code !== 0 || checked.discarded) {
+      log(`the instrumented-assembly check failed (${checked.discarded ?? `status ${checked.code}`}); no batch was started and nothing was written`);
       return { exitCode: 1, batches: [], failed: [], discarded: null, skipped: queue.length, files: plan.files.length };
     }
     // the budget is for batches: the check does not use it up

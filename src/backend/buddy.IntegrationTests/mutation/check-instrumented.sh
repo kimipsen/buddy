@@ -30,7 +30,7 @@
 # `ERROR: ...` and, under GitHub Actions, `::error title=...::...`.
 #
 # Containers: with INFRA_ENV_FILE set (batch.mjs / the nightly job pass theirs) the suite uses those
-# containers; otherwise infra.sh up starts its own set (prefix buddy-instrumented-check) and infra.sh down
+# containers; otherwise infra.sh up starts its own set (prefix buddy-instrumented-check-<pid>) and infra.sh down
 # removes it on exit. It refuses to run while a Stryker process runs in the same test project directory.
 #
 # The stamp is a sha1 over the sources and build inputs (lib/instrumented-stamp.mjs; bump CHECK_VERSION
@@ -93,6 +93,9 @@ began=$SECONDS
 spid=""
 own_infra=0
 own_env_file=""
+# Unique per run: infra.sh up first removes containers with its prefix, so a check in another worktree
+# would otherwise lose its containers halfway.
+own_prefix="buddy-instrumented-check-$$"
 instrumented=0
 
 cleanup() {
@@ -103,7 +106,7 @@ cleanup() {
     dotnet build "$backend/backend.slnx" --nologo -v q > "$out/instrumented-check-restore.log" 2>&1 \
       || echo "WARNING: dotnet build backend.slnx failed, bin/ may still hold the instrumented assembly (see $out/instrumented-check-restore.log)" >&2
   fi
-  if [[ "$own_infra" -eq 1 ]]; then INFRA_PREFIX=buddy-instrumented-check bash "$infra_script" down --env-file "$own_env_file" >/dev/null 2>&1; fi
+  if [[ "$own_infra" -eq 1 ]]; then INFRA_PREFIX="$own_prefix" bash "$infra_script" down --env-file "$own_env_file" >/dev/null 2>&1; fi
   {
     for part in "instrument:$stryker_log" "suite:$test_log" "re-run of failed tests:$rerun_log"; do
       [[ -f "${part#*:}" ]] || continue
@@ -144,7 +147,7 @@ if [[ -n "${INFRA_ENV_FILE:-}" ]]; then
 else
   own_env_file="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/buddy-instrumented-check-$$.env"
   own_infra=1
-  INFRA_PREFIX=buddy-instrumented-check bash "$infra_script" up --concurrency 1 --env-file "$own_env_file" || not_run "the containers did not start (infra.sh up failed)"
+  INFRA_PREFIX="$own_prefix" bash "$infra_script" up --concurrency 1 --env-file "$own_env_file" || not_run "the containers did not start (infra.sh up failed)"
   env_file="$own_env_file"
 fi
 while IFS= read -r line; do [[ -n "$line" && "$line" != \#* ]] && export "$line"; done < "$env_file"
@@ -172,6 +175,8 @@ spid=""
 
 # --- 2. the suite, no mutant active ------------------------------------------------------------------
 summary_of() { grep -E '^(Passed|Failed)! +- Failed: ' "$1" | tail -n 1; }
+# dotnet test still prints a summary (of the tests that did run) when the test host crashed halfway
+aborted() { grep -qiE 'test run was aborted|Test Run Aborted' "$1"; }
 number_in() { sed -n "s/.*$2: *\\([0-9][0-9]*\\).*/\\1/p" <<< "$1"; }
 failed_names() { sed -n 's/^  Failed \(.*\) \[[^]]*\]$/\1/p' "$1" | LC_ALL=C sort -u; }
 run_suite() { # <log> [filter]
@@ -189,6 +194,7 @@ summary="$(summary_of "$test_log")"
 total="$(number_in "$summary" Total)"
 nfailed="$(number_in "$summary" Failed)"
 [[ "${total:-0}" -gt 0 ]] || not_run "dotnet test found zero tests"
+aborted "$test_log" && not_run "the test run was aborted halfway (a crashed test host?): $summary"
 
 if [[ "${nfailed:-0}" -eq 0 ]]; then
   [[ "$test_status" -eq 0 ]] || not_run "dotnet test exited with status $test_status although no test failed (a crashed test host?)"
@@ -204,12 +210,15 @@ filter="$(while IFS= read -r name; do printf 'FullyQualifiedName~%s|' "${name%%(
 filter="${filter%|}"
 echo "instrumented check: $nfailed test(s) failed; running them once more"
 run_suite "$rerun_log" "$filter"
+rerun_status=$?
 rerun_summary="$(summary_of "$rerun_log")"
 # A theory case's display name can hold random data (GUIDs), so the same failing case has another name on
 # the re-run: tests are matched by their name up to the first "(", and a method that fails again in the re-run
 # fails the check for every case of it that failed the first time.
 declare -A failed_again=()
-if [[ -n "$rerun_summary" && "$(number_in "$rerun_summary" Total)" -gt 0 ]]; then
+rerun_failed="$(number_in "$rerun_summary" Failed)"
+if [[ -n "$rerun_summary" && "$(number_in "$rerun_summary" Total)" -gt 0 ]] && ! aborted "$rerun_log" \
+  && [[ "$rerun_status" -eq 0 || "${rerun_failed:-0}" -gt 0 ]]; then
   while IFS= read -r name; do [[ -n "$name" ]] && failed_again["${name%%(*}"]=1; done < <(failed_names "$rerun_log")
 else
   while IFS= read -r name; do failed_again["${name%%(*}"]=1; done <<< "$first_failures" # nothing to prove they passed
