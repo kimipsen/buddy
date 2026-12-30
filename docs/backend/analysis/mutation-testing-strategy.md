@@ -514,6 +514,73 @@ console output) and `instrumented-check-failure-sample.txt` (the first 62 lines,
 tests, and the last three lines of the console output, from the run without the pair on
 `ListForChildAsync`).
 
+## The instrumented-assembly check (#366, slice S4)
+
+`src/backend/buddy.IntegrationTests/mutation/check-instrumented.sh` runs the whole integration suite once
+on the Stryker-instrumented assembly with **no mutant active**, and fails when a test fails. It is the
+dynamic proof next to the static scan `check-marten-queries.mjs` (S2): the scan says every Marten query is
+inside a `// Stryker disable` / `// Stryker restore` pair, the check says that the assembly really works.
+Stryker's own initial test run uses the unmodified assembly, so a query that Stryker's switch breaks
+(`IsActive(n) ? mutated : original` in an expression tree Marten cannot translate) fails nothing there and
+shows up later as thousands of false "Killed" mutants.
+
+**What it does** (the spike's option 2, see the findings above):
+
+1. Containers: with `INFRA_ENV_FILE` set (the nightly job and `batch.mjs --infra` pass theirs) it uses those;
+   otherwise it runs `infra.sh up` itself (prefix `buddy-instrumented-check`) and `infra.sh down` on exit.
+   It refuses to start while a Stryker process runs in the same test project directory.
+2. `dotnet stryker` with the checked-in `stryker-config.json` (mutate `**/*.cs`, `coverage-analysis:
+perTest`; not the batches' scoped config with coverage `off`) and a one-test filter, stopped (SIGTERM to
+   its own process tree) when it logs "mutants created". The instrumented dll covers every file whatever
+   `mutate` says.
+3. `dotnet test --no-build` on it: the whole suite, about 13 minutes.
+4. A failed test is run once more. A second failure fails the check; a pass is printed as `FLAKY: <name>`
+   and does not fail it.
+5. `dotnet build backend.slnx` puts the original dll back, so `bin/` stays buildable.
+
+**Output.** `FAILED: <fully qualified name>` per test (at most 20, then `and N more`), all names in
+`StrykerOutput/instrumented-check-failures.txt`, the whole log in `StrykerOutput/instrumented-check.log`.
+Failing tests exit 1 with `ERROR: the instrumented assembly fails tests with no mutant active: ...` and,
+under GitHub Actions, `::error title=Instrumented assembly::...`. A run that found zero tests, or never
+reached the suite (the containers or Stryker did not start, no test summary), has its own message
+(`... did not run the suite: ...`) and error title `Instrumented assembly (suite did not run)`, so it is
+not read as a failing test.
+
+**The stamp.** On success the check writes `StrykerOutput/.instrumented-check-ok`: a sha1 over every
+`*.cs`, `*.csproj` and `Directory.Build.*` of `buddy` and `buddy.IntegrationTests` (without `obj/`, `bin/`
+and `Internal/Generated`), `Directory.Packages.props`, `dotnet-tools.json`, `global.json`,
+`stryker-config.json`, the test project's copied settings files and a `CHECK_VERSION` constant
+(`mutation/lib/instrumented-stamp.mjs`; bump the constant when the check changes). With `--if-stale` the
+check exits 0 at once when the stamp matches. Nothing in the repository deletes `StrykerOutput/` between
+batches (checked 2026-12-30: only `.gitignore` and the docs mention it), so the stamp stays there.
+
+**Where it runs.**
+
+- `batch.mjs` runs `check-instrumented.sh --if-stale` once, after the shared containers are healthy and
+  before the first Stryker run, only when there are files to test. A failing check exits 1 with no batch
+  started and nothing written (no results, no progress, no `batch-run.json`). The `--max-minutes` clock
+  starts after the check. Its child `run-stryker.sh` runs get `STRYKER_SKIP_INSTRUMENTED_CHECK=1`.
+  `BATCH_INSTRUMENTED_CHECK` replaces the command (tests).
+- `run-stryker.sh` runs `check-instrumented.sh --if-stale` before Stryker unless
+  `STRYKER_SKIP_INSTRUMENTED_CHECK=1`. A failing check exits 1 (never 3) and Stryker is not started. A
+  scoped run by hand therefore pays the 15 minutes once per change of the sources, and not again until the
+  stamp changes.
+
+**What the first real run found (2026-12-30).** With S3's pairs in place the check still failed 15 tests
+(all erasure and delete-account tests; the personal data was still in `users.mt_events`): four calls of a
+query helper that takes an `Expression<Func<..>>` parameter, `EraseInvitesAsync(..., d => ...)` in
+`GuardiansPersonalData.cs` and `RewriteInvitesAsync(d => ..., ...)` in `GroupsPersonalData.cs`. The
+lambda is written at the call site, so Stryker rewrote it there, outside the pair around the helper's
+`.Query<`; Marten could not translate it, `DeleteAccountAsync` swallowed the exception
+(`ErasureIncomplete`) and nothing was erased. The scan now collects the methods that declare an
+`Expression<Func<` parameter (outside `ALLOW_LIST`) and reports a call of one that passes a lambda and is
+not inside a pair; the four call sites got their pairs. The failure without one comment removed is
+reproduced in the PR description (R2.6): 643 tests failed in the first run, and the output names them.
+
+**If it fails.** Open `instrumented-check-failures.txt`, find the Marten query behind the failing tests
+and wrap it with a disable/restore pair (S3's form). If the static scan did not flag that query, extend
+the scan's patterns and tests in `lib/marten-queries.mjs` first.
+
 ## Nightly batch mode (issue #358)
 
 The nightly job used to mutate one small default scope, so most of the backend never got a mutation

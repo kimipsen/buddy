@@ -219,7 +219,12 @@ which was 86 % of its time. Useful flags (all in the header of
 the files per batch (default 100), `--max-minutes N` the time budget,
 `--concurrency N` the test processes (default the lower of the CPU count and 4),
 `--shard I --shards N` runs one slice, `--rerun-changed` also queues files whose
-fingerprint changed, and `--reset` forgets the progress. A batch with a test
+fingerprint changed, and `--reset` forgets the progress.
+Before the first batch (and before any `run-stryker.sh` run) the instrumented-assembly
+check runs the whole suite once on the instrumented assembly with no mutant
+active, and stops the run if a test fails (about 15 minutes, then skipped until a
+source or build file changes); see "The instrumented-assembly check" in the
+strategy doc. A batch with a test
 filter runs with coverage analysis `off` (see "Coverage analysis and
 `NoCoverage`" below). Progress is
 `.backend-mutation-progress` and `backend-mutation-results.json` in the current

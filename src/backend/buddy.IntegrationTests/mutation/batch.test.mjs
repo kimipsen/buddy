@@ -47,7 +47,7 @@ beforeEach(() => {
 });
 afterEach(() => tree.cleanup());
 
-const env = (extra = {}) => ({ ...process.env, BATCH_STRYKER_RUNNER: STUB, STUB_LOG: log, STUB_PIDS: pids, BATCH_KILL_GRACE_MS: '300', ...extra });
+const env = (extra = {}) => ({ ...process.env, BATCH_STRYKER_RUNNER: STUB, BATCH_INSTRUMENTED_CHECK: 'true', STUB_LOG: log, STUB_PIDS: pids, BATCH_KILL_GRACE_MS: '300', ...extra });
 const args = (...more) => ['--test-root', join(tree.root, 'buddy.IntegrationTests'), '--reports-dir', join(tree.root, 'reports'), '--concurrency', '2', ...more];
 const go = (more, opts = {}) => run(args(...more), { cwd: tree.root, env: env(opts.env), signal: opts.signal, ...quiet, log: opts.log ?? quiet.log });
 const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -413,8 +413,8 @@ describe('shared infrastructure health (--infra)', () => {
   });
 
   it('a check that fails after a run discards that batch, records nothing for it, stops the shard and exits 1', async () => {
-    // checks: before batch 1 (1), after batch 1 (2), before batch 2 (3), after batch 2 (4 fails)
-    const r = await go(['--infra', infraFile()], { env: { BATCH_INFRA_CHECK: countingCheck(3), BATCH_INFRA_UP: 'true' } });
+    // checks: before the instrumented check (1), before batch 1 (2), after batch 1 (3), before batch 2 (4), after batch 2 (5 fails)
+    const r = await go(['--infra', infraFile()], { env: { BATCH_INFRA_CHECK: countingCheck(4), BATCH_INFRA_UP: 'true' } });
     assert.equal(r.exitCode, 1);
     assert.equal(calls().length, 2);
     assert.equal(progressOf().length, 1);
@@ -463,5 +463,70 @@ describe('SIGTERM (a cancelled run)', () => {
     const next = await go([]);
     assert.equal(next.exitCode, 0);
     assert.deepEqual(calls().map((c) => c.patterns[0]).toSorted(), ['Features/D2/U/B.cs', 'Features/D3/U/C.cs', 'Loose.cs']);
+  });
+});
+
+describe('instrumented-assembly check', () => {
+  const infraFile = () => {
+    const f = join(tree.root, 'infra.env');
+    writeFileSync(f, 'BUDDY_TEST_INFRA_KEYCLOAK=http://127.0.0.1:1\n');
+    return f;
+  };
+  const marker = () => join(tree.root, 'check.calls');
+  const recording = (body = 'true') => `echo "$PWD|\${INFRA_ENV_FILE-unset}|\${STRYKER_SKIP_INSTRUMENTED_CHECK-unset}" >> '${marker()}'; ${body}`;
+  const checkCalls = () => (existsSync(marker()) ? readFileSync(marker(), 'utf8').trim().split('\n') : []);
+  const noFile = (name) => !existsSync(join(tree.root, 'buddy.IntegrationTests', name));
+
+  it('runs once, before the first Stryker run, in the test project, and the child runs get the skip variable', async () => {
+    const r = await go([], { env: { BATCH_INSTRUMENTED_CHECK: recording() } });
+    assert.equal(r.exitCode, 0);
+    assert.equal(checkCalls().length, 1);
+    assert.equal(calls().length, 4);
+    assert.ok(calls().every((c) => c.skipCheck === '1'));
+    assert.equal(checkCalls()[0].split('|')[0], join(tree.root, 'buddy.IntegrationTests'));
+    assert.equal(checkCalls()[0].split('|')[2], 'unset', 'the check itself is not told to skip');
+  });
+
+  it('with --infra it runs on the caller\'s containers (INFRA_ENV_FILE)', async () => {
+    const file = infraFile();
+    const r = await go(['--infra', file], { env: { BATCH_INFRA_CHECK: 'true', BATCH_INFRA_UP: 'true', BATCH_INSTRUMENTED_CHECK: recording() } });
+    assert.equal(r.exitCode, 0);
+    assert.equal(checkCalls()[0].split('|')[1], file);
+  });
+
+  it('a failing check exits 1, starts no batch and writes no progress, results or report', async () => {
+    const r = await go([], { env: { BATCH_INSTRUMENTED_CHECK: recording('exit 1') } });
+    assert.equal(r.exitCode, 1);
+    assert.equal(calls().length, 0);
+    assert.ok(noFile('.backend-mutation-progress'));
+    assert.ok(noFile('backend-mutation-results.json'));
+    assert.ok(!existsSync(join(tree.root, 'reports', 'batch-run.json')));
+    assert.equal(r.batches.length, 0);
+  });
+
+  it('a failing check leaves existing progress and results as they were', async () => {
+    await go([]);
+    const before = [readFileSync(join(tree.root, 'buddy.IntegrationTests/.backend-mutation-progress'), 'utf8'), readFileSync(join(tree.root, 'buddy.IntegrationTests/backend-mutation-results.json'), 'utf8')];
+    tree.write('buddy/Features/D1/U/A.cs', 'class A { int changed; }');
+    const n = calls().length;
+    const r = await go(['--rerun-changed'], { env: { BATCH_INSTRUMENTED_CHECK: 'exit 3' } });
+    assert.equal(r.exitCode, 1);
+    assert.equal(calls().length, n);
+    assert.deepEqual([readFileSync(join(tree.root, 'buddy.IntegrationTests/.backend-mutation-progress'), 'utf8'), readFileSync(join(tree.root, 'buddy.IntegrationTests/backend-mutation-results.json'), 'utf8')], before);
+  });
+
+  it('is not run when there is nothing to test, nor in --dry-run, --status, --stale, --untested or --reset', async () => {
+    await go([]);
+    for (const mode of [[], ['--rerun-changed'], ['--dry-run'], ['--status'], ['--stale'], ['--untested'], ['--reset']]) {
+      await go(mode, { env: { BATCH_INSTRUMENTED_CHECK: recording('exit 1') } });
+    }
+    assert.equal(checkCalls().length, 0);
+  });
+
+  it('is not charged to --max-minutes: the budget starts after the check', async () => {
+    // budget 3.6 s, a batch needs 3 s left; the check takes 2 s. Charged, 1.6 s would be left and nothing would run.
+    const r = await go(['--max-minutes', '0.06', '--min-batch-minutes', '0.05'], { env: { BATCH_INSTRUMENTED_CHECK: 'sleep 2' } });
+    assert.equal(r.exitCode, 0);
+    assert.ok(calls().length > 0, 'batches started');
   });
 });
