@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+// Reads the workflow as text and splits it by job key (no YAML parser in the repo). Every assertion
+// first asserts the job exists, then searches only that job's text, so "lacks X" cannot pass vacuously.
+const workflowsDir = new URL('../../../../.github/workflows/', import.meta.url);
+const WORKFLOW = readFileSync(fileURLToPath(new URL('mutation-testing.yml', workflowsDir)), 'utf8');
+const FRONTEND_TESTS = readFileSync(fileURLToPath(new URL('frontend-tests.yml', workflowsDir)), 'utf8');
+
+/** Text of the job `name`: from its two-space key line to the next two-space key (or the end). */
+function job(name) {
+  const lines = WORKFLOW.split('\n');
+  const jobsAt = lines.indexOf('jobs:');
+  assert.ok(jobsAt >= 0, 'jobs: not found');
+  const start = lines.findIndex((l, i) => i > jobsAt && l === `  ${name}:`);
+  assert.ok(start >= 0, `job '${name}' not found`);
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^ {2}[A-Za-z0-9_-]+:\s*$/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join('\n');
+}
+
+/** Text of the step whose `- name:` (or `- id:`) line matches `label`, inside a job's text. */
+function step(jobText, label) {
+  const lines = jobText.split('\n');
+  const start = lines.findIndex((l) => /^ {6}- /.test(l) && l.includes(label));
+  assert.ok(start >= 0, `step '${label}' not found`);
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^ {6}- /.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join('\n');
+}
+
+const ifLine = (text) => (text.match(/^ {4,8}if: (.*)$/m) ?? [])[1] ?? '';
+
+test('only frontend-merge may write issues; the test job and setup may not', () => {
+  assert.match(job('frontend-merge'), /issues: write/);
+  assert.doesNotMatch(job('frontend'), /issues: write/);
+  assert.doesNotMatch(job('setup'), /issues: write/);
+});
+
+test('a failing shard never cancels the others', () => {
+  assert.match(job('frontend'), /fail-fast: false/);
+});
+
+test('frontend-merge runs after failures but not when cancelled, and never for a backend-only or failed setup', () => {
+  const cond = ifLine(job('frontend-merge').split('\n').slice(0, 8).join('\n'));
+  assert.ok(cond.includes('!cancelled()'), cond);
+  assert.ok(!cond.includes('always()'), 'always() would make the merge run after a cancel');
+  assert.ok(cond.includes("needs.frontend.result != 'skipped'"), cond);
+  assert.ok(cond.includes("needs.setup.outputs.scope != 'backend'"), cond);
+  assert.match(job('frontend-merge'), /needs: \[setup, frontend\]/);
+});
+
+test('stryker-progress is saved only by the merge job, behind the restore and stale_only gates', () => {
+  assert.doesNotMatch(job('frontend'), /stryker-progress/);
+  const merge = job('frontend-merge');
+  assert.match(merge, /id: merge/);
+  const save = step(merge, 'Save mutation progress');
+  assert.match(save, /name: stryker-progress/);
+  const cond = ifLine(save);
+  assert.ok(cond.includes("steps.restore.outcome == 'success'"), cond);
+  assert.ok(cond.includes("steps.merge.outputs.stale_only != 'true'"), cond);
+});
+
+test('the shard job gates slice export and upload on the restore and passes the base run id', () => {
+  const frontend = job('frontend');
+  assert.match(frontend, /id: restore/);
+  for (const label of ['Export slice', 'Upload slice']) {
+    assert.ok(ifLine(step(frontend, label)).includes("steps.restore.outcome == 'success'"), label);
+  }
+  const exp = step(frontend, 'Export slice');
+  assert.match(exp, /BASE_RUN_ID: \$\{\{ steps\.restore\.outputs\.progress_run_id \}\}/);
+  assert.match(exp, /--base-run-id "\$BASE_RUN_ID"/);
+  assert.match(step(frontend, 'Upload slice'), /frontend-mutation-shard-\$\{\{ matrix\.shard \}\}-\$\{\{ needs\.setup\.outputs\.frontend_shard_count \}\}/);
+});
+
+test('the shard job runs batches of 3 with its shard and a Stryker step timeout of 250', () => {
+  const stryker = step(job('frontend'), 'Run StrykerJS in batches');
+  assert.match(stryker, /timeout-minutes: 250/);
+  assert.match(stryker, /--batch-size 3 /);
+  assert.match(stryker, /--shard "\$SHARD" --shards "\$SHARDS"/);
+  assert.match(stryker, /--max-minutes 230/);
+});
+
+test('the merge downloads slices with a token and passes the shard count and both run ids', () => {
+  const merge = job('frontend-merge');
+  assert.match(step(merge, 'Download slices'), /GH_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.match(step(merge, 'Restore mutation progress'), /id: restore/);
+  const m = step(merge, 'Merge slices');
+  assert.match(m, /PROGRESS_RUN_ID: \$\{\{ steps\.restore\.outputs\.progress_run_id \}\}/);
+  assert.match(m, /SHARD_COUNT: \$\{\{ needs\.setup\.outputs\.frontend_shard_count \}\}/);
+  assert.match(m, /--shards "\$SHARD_COUNT"/);
+  assert.match(m, /--progress-run-id "\$PROGRESS_RUN_ID"/);
+  assert.match(m, /--current-run-id "\$GITHUB_RUN_ID"/);
+});
+
+test('frontend shard validation is gated on the scope', () => {
+  const frontendStep = step(job('setup'), 'id: frontend');
+  assert.match(frontendStep, /SCOPE: \$\{\{ steps\.scope\.outputs\.scope \}\}/);
+  assert.match(frontendStep, /if \[ "\$SCOPE" != "backend" \]; then/);
+  assert.match(frontendStep, /MUTATION_FRONTEND_SHARDS/);
+  assert.match(job('setup'), /frontend_shards: \$\{\{ steps\.frontend\.outputs\.shards \}\}/);
+});
+
+test('frontend-tests.yml runs on changes to the mutation workflow, in both filters', () => {
+  const entry = "      - '.github/workflows/mutation-testing.yml'";
+  assert.equal(FRONTEND_TESTS.split(entry).length - 1, 2);
+  const pr = FRONTEND_TESTS.slice(FRONTEND_TESTS.indexOf('pull_request:'), FRONTEND_TESTS.indexOf('push:'));
+  const push = FRONTEND_TESTS.slice(FRONTEND_TESTS.indexOf('push:'), FRONTEND_TESTS.indexOf('permissions:'));
+  assert.ok(pr.includes(entry));
+  assert.ok(push.includes(entry));
+});

@@ -8,6 +8,7 @@ on:
       - 'docs/backend/openapi/**'
       - '.claude/skills/i18n/**'
       - '.github/workflows/frontend-tests.yml'
+      - '.github/workflows/mutation-testing.yml'
       - '.github/scripts/coverage-report.sh'
   push:
     branches: [master]
@@ -16,6 +17,7 @@ on:
       - 'docs/backend/openapi/**'
       - '.claude/skills/i18n/**'
       - '.github/workflows/frontend-tests.yml'
+      - '.github/workflows/mutation-testing.yml'
       - '.github/scripts/coverage-report.sh'
 
 # Least privilege for the GITHUB_TOKEN; a job that needs more asks for it itself.

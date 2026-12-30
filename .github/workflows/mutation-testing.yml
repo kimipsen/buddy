@@ -21,6 +21,10 @@ on:
         description: Backend batch mode only. Number of parallel shards (jobs); empty uses the MUTATION_BACKEND_SHARDS variable, else 8. Use 1 for the first two manual runs
         type: string
         default: ''
+      frontend_shards:
+        description: Frontend only. Number of parallel shards (jobs); empty uses the MUTATION_FRONTEND_SHARDS variable, else 8
+        type: string
+        default: ''
       backend_files:
         description: Backend scoped mode only. Files to mutate, comma-separated globs relative to src/backend/buddy
         type: string
@@ -53,8 +57,14 @@ jobs:
   # backend's mutable files in batches of whole use-case folders, inside a 230 minute budget, and
   # records what it finished: the next night continues with the files still untested or changed,
   # so a full pass takes several nights. Backend `scoped` mode is a single Stryker run over the
-  # files in the backend_files input (a scheduled run never uses it). The frontend job is independent
-  # of both: a failing backend shard doesn't stop it, and it doesn't wait for the backend.
+  # files in the backend_files input (a scheduled run never uses it).
+  #
+  # The frontend runs in three steps: `frontend` is a matrix of test jobs (one per shard, from
+  # MUTATION_FRONTEND_SHARDS, default 8, written only here), each testing its share of the files and
+  # uploading a small slice of results; `frontend-merge` restores the shared `stryker-progress`, applies
+  # every slice, saves the progress and does the summary, findings issues and HTML report. The frontend
+  # jobs are independent of the backend: a failing backend shard doesn't stop them, and they don't wait
+  # for it. Do not cancel a run: a failed run is merged anyway, a cancelled one is not and loses its night.
   setup:
     runs-on: ubuntu-latest
     outputs:
@@ -62,6 +72,8 @@ jobs:
       backend_mode: ${{ steps.backend.outputs.mode }}
       shards: ${{ steps.backend.outputs.shards }}
       shard_count: ${{ steps.backend.outputs.shard_count }}
+      frontend_shards: ${{ steps.frontend.outputs.shards }}
+      frontend_shard_count: ${{ steps.frontend.outputs.shard_count }}
     steps:
       - id: scope
         env:
@@ -103,6 +115,27 @@ jobs:
           if [ "$SCOPE" != "frontend" ]; then
             echo "Backend: \`$MODE\` mode, $count shard(s)" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # Same shape as the backend step. Validated only when the frontend runs, so a bad
+      # MUTATION_FRONTEND_SHARDS cannot fail a backend-only run.
+      - id: frontend
+        env:
+          SHARDS_VALUE: ${{ inputs.frontend_shards || vars.MUTATION_FRONTEND_SHARDS || '8' }}
+          SCOPE: ${{ steps.scope.outputs.scope }}
+        run: |
+          count=1
+          if [ "$SCOPE" != "backend" ]; then
+            if [[ ! "$SHARDS_VALUE" =~ ^[1-9][0-9]*$ ]] || [ "$SHARDS_VALUE" -gt 256 ]; then
+              echo "::error::Invalid frontend shard count '$SHARDS_VALUE' (expected a whole number from 1 to 256; check the MUTATION_FRONTEND_SHARDS variable and the frontend_shards input)"
+              exit 1
+            fi
+            count="$SHARDS_VALUE"
+            echo "Frontend: $count job(s)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo "shard_count=$count"
+            echo "shards=[$(seq -s, 1 "$count")]"
+          } >> "$GITHUB_OUTPUT"
 
   # The instrumented-assembly check (#366), once per run instead of once per shard: the whole integration
   # suite on the Stryker-instrumented assembly with no mutant active. A Marten query that Stryker's mutant
@@ -460,12 +493,20 @@ jobs:
   frontend:
     needs: setup
     if: needs.setup.outputs.scope != 'backend'
+    name: Frontend mutation testing (job ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 300
     permissions:
       actions: read # download the previous run's progress artifact
       contents: read
-      issues: write
+    strategy:
+      # One failing job never cancels the others, so they all upload their slice.
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.setup.outputs.frontend_shards) }}
+    env:
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ needs.setup.outputs.frontend_shard_count }}
     defaults:
       run:
         working-directory: src/frontend/buddy
@@ -488,11 +529,9 @@ jobs:
       - name: Keep committed mutation report
         run: cp reports/stryker-incremental.json "$RUNNER_TEMP/stryker-committed.json"
 
-      # Restore where the last run got to: the cumulative results and the list of files covered
-      # (with a fingerprint of each file and its specs). Kept as an artifact, not in the Actions
-      # cache: the image builds fill that to its 10 GB limit, which evicted the progress between
-      # nights. With no artifact (first run, or expired) the committed
-      # reports/stryker-incremental.json is the starting point and every file is run again.
+      # Every job restores the same shared progress (the artifact `frontend-merge` saves), so every
+      # job computes the same list of remaining files and takes its own share. Its `progress_run_id`
+      # output is the run id of that progress; the slice records it (`baseRunId`).
       - name: Restore mutation progress
         id: restore
         env:
@@ -500,26 +539,107 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: ./scripts/mutation-restore-progress.sh
 
-      # A full run doesn't fit in one job, so work through the files in batches until the time
-      # budget is used up; the next run carries on from there. Each batch only runs the specs that
-      # exercise its files (see scripts/mutation-batch.sh). Once every file is covered, a night only
-      # re-runs files whose source or specs changed. The step timeout is a backstop: the script
-      # stops itself at --max-minutes, so the steps below still save and report what it finished.
+      # This job's share of the remaining files, in batches until the time budget is used up; the
+      # next run carries on from there. Each batch only runs the specs that exercise its files (see
+      # scripts/mutation-batch.sh). The step timeout is a backstop: the script stops itself at
+      # --max-minutes (230), so the steps below still export and upload the slice (50 minutes left).
       # timeoutMS in stryker.conf.json keeps one slow test run from cascading into timeouts.
       - name: Run StrykerJS in batches
         timeout-minutes: 250
-        run: ./scripts/mutation-batch.sh --rerun-changed --baseline "$RUNNER_TEMP/stryker-committed.json" --max-minutes 230 --batch-size 10 --concurrency "$(nproc)"
+        run: ./scripts/mutation-batch.sh --rerun-changed --baseline "$RUNNER_TEMP/stryker-committed.json" --max-minutes 230 --batch-size 3 --concurrency "$(nproc)" --shard "$SHARD" --shards "$SHARDS"
 
-      # The batch script slims the report on exit; this repeats it in case anything wrote the
-      # report after that, so the saved progress and the findings issue never carry an unslimmed one.
+      - name: Slim mutation report
+        if: always() && steps.restore.outcome == 'success'
+        run: node scripts/mutation-slim-report.mjs
+
+      # Only the files this job tested, not its whole progress. Not when the restore failed: the
+      # slice would then rest on a wrong base.
+      - name: Export slice
+        if: always() && steps.restore.outcome == 'success'
+        env:
+          BASE_RUN_ID: ${{ steps.restore.outputs.progress_run_id }}
+        run: node scripts/mutation-merge.mjs export --tested .mutation-batch-tested --report reports/stryker-incremental.json --shard "$SHARD" --shards "$SHARDS" --base-run-id "$BASE_RUN_ID" --out reports/mutation-shard.json
+
+      - name: Upload slice
+        if: always() && steps.restore.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-mutation-shard-${{ matrix.shard }}-${{ needs.setup.outputs.frontend_shard_count }}
+          path: src/frontend/buddy/reports/mutation-shard.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7 # only this run's merge reads it
+
+      # Never fails, so it cannot hide the real failure. Read from the status line the script wrote.
+      - name: Write summary
+        if: ${{ !cancelled() }}
+        run: |
+          status="$(cat .mutation-batch-status 2>/dev/null || true)"
+          if [ -n "$status" ]; then
+            echo "Frontend shard $SHARD of $SHARDS: $status" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Frontend shard $SHARD of $SHARDS: no status written." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # Restores the shared progress, applies every shard's slice, saves the progress and reports. Runs
+  # after failed test jobs too (their slices are merged); not when cancelled, which loses the night.
+  frontend-merge:
+    needs: [setup, frontend]
+    if: ${{ !cancelled() && needs.setup.outputs.scope != 'backend' && needs.frontend.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read # download the previous progress and this run's slices
+      contents: read
+      issues: write
+    defaults:
+      run:
+        working-directory: src/frontend/buddy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/frontend/buddy/.nvmrc
+          cache: 'npm'
+          cache-dependency-path: src/frontend/buddy/package-lock.json
+
+      # mutation-html.mjs resolves a dependency of @stryker-mutator/core.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Restore mutation progress
+        id: restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: ./scripts/mutation-restore-progress.sh
+
+      - name: Download slices
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "$GITHUB_RUN_ID" --pattern 'frontend-mutation-shard-*' --dir "$RUNNER_TEMP/slices" || echo "No test job uploaded results."
+
+      - name: Merge slices
+        id: merge
+        env:
+          SHARD_COUNT: ${{ needs.setup.outputs.frontend_shard_count }}
+          PROGRESS_RUN_ID: ${{ steps.restore.outputs.progress_run_id }}
+        run: node scripts/mutation-merge.mjs merge --report reports/stryker-incremental.json --progress .mutation-batch-progress --fingerprints reports/mutation-fingerprints.json --shards "$SHARD_COUNT" --progress-run-id "$PROGRESS_RUN_ID" --current-run-id "$GITHUB_RUN_ID" --slices "$RUNNER_TEMP/slices"
+
       - name: Slim mutation report
         if: always()
         run: node scripts/mutation-slim-report.mjs
 
       # Not when the restore failed: that would save the committed report as the newest progress.
+      # Not when the merge dropped every slice as stale (stale_only): saving would re-upload the
+      # restored, newer progress under this run's id, and a second re-run would then pass the
+      # `progress == current run` rule and apply this run's old slices over newer results. Keep this
+      # condition. A failed merge leaves stale_only unset, so the save still runs.
       # The artifact's paths are relative to src/frontend/buddy, as the restore script expects.
       - name: Save mutation progress
-        if: always() && steps.restore.outcome == 'success'
+        if: always() && steps.restore.outcome == 'success' && steps.merge.outputs.stale_only != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stryker-progress
