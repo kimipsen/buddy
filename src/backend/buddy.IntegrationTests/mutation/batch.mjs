@@ -17,14 +17,19 @@
 //   --max-minutes      time budget (CI passes 230); a batch is only started when --min-batch-minutes
 //                      (default 20) are left, and the Stryker child gets the rest as a hard timeout
 //   --max-batch-minutes  hard limit of one batch, default floor(0.75 * --max-minutes), clamped to the
-//                      deadline. It applies to every batch but the last one in the queue ("last" means
-//                      last in the queue after the covered files are dropped, not last in the shard),
-//                      which keeps the whole remaining budget. A batch that hits it is discarded
-//                      (reason `batch-budget`, nothing saved) and the run goes on with the next batch.
+//                      deadline. It applies only when other batches wait behind this one in the queue
+//                      (after the covered files are dropped) and at least --min-batch-minutes would be
+//                      left for them. A batch that hits it is discarded (reason `batch-budget`, nothing
+//                      saved) and the run goes on with the next batch. A batch that was cut off in an
+//                      earlier run goes to the back of the queue and has no cap: see --cut-off-file.
 //   --rerun-changed    also queue files whose fingerprint changed (the CI mode); without it a covered
 //                      file stays covered until --reset
 //   --infra FILE       KEY=value lines (mutation/infra.sh up writes them) exported to every Stryker run
 //   --status/--stale/--untested/--dry-run/--reset   report or reset instead of testing
+//   --cut-off-file     JSON list of the batch keys that the cap or the budget cut off and that have not
+//                      finished since, the latest last; default .backend-mutation-cut-off.json. They run
+//                      after the other batches, in this order, each with all the budget that is left, so
+//                      one slow batch can't hold up the rest and still gets a full budget in the end.
 //   --progress-file, --results-file, --reports-dir, --source-root, --test-root, --tools-json
 //                      locations; the defaults are right for a run from buddy.IntegrationTests
 // Environment: BATCH_STRYKER_RUNNER replaces run-stryker.sh (the tests use a stub),
@@ -72,7 +77,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { availableParallelism } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { classifyFiles, pruneProgress, readProgress, recordBatch, writeProgress } from './lib/progress.mjs';
+import { classifyFiles, pruneProgress, readCutOff, readProgress, recordBatch, writeCutOff, writeProgress } from './lib/progress.mjs';
 import { DEFAULT_MAX_FILES, assignShards, describeBatch, planAll } from './lib/plan.mjs';
 import { dropMissing, keepSpanKills, mergeRecheck, mergeResults, openSurvivors, readResults, reduceRecheck, reduceReport, unsettledSurvivors, writeResults } from './lib/results.mjs';
 
@@ -90,7 +95,7 @@ const NO_MUTANTS = 3;
 
 const VALUE_FLAGS = [
   'shard', 'shards', 'max-files', 'max-minutes', 'max-batch-minutes', 'min-batch-minutes', 'concurrency', 'infra',
-  'progress-file', 'results-file', 'reports-dir', 'source-root', 'test-root', 'tools-json',
+  'progress-file', 'cut-off-file', 'results-file', 'reports-dir', 'source-root', 'test-root', 'tools-json',
 ];
 const BOOL_FLAGS = ['rerun-changed', 'status', 'stale', 'untested', 'dry-run', 'reset'];
 
@@ -142,6 +147,7 @@ export function parseArgs(argv, cwd = process.cwd()) {
     sourceRoot: resolve(cwd, raw['source-root'] ?? join(testRoot, '../buddy')),
     toolsJson: resolve(cwd, raw['tools-json'] ?? join(testRoot, '../dotnet-tools.json')),
     progressFile: resolve(cwd, raw['progress-file'] ?? join(testRoot, '.backend-mutation-progress')),
+    cutOffFile: resolve(cwd, raw['cut-off-file'] ?? join(testRoot, '.backend-mutation-cut-off.json')),
     resultsFile: resolve(cwd, raw['results-file'] ?? join(testRoot, 'backend-mutation-results.json')),
     reportsDir: resolve(cwd, raw['reports-dir'] ?? join(here, 'reports')),
   };
@@ -317,7 +323,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
   let { progress, results } = state;
 
   if (opts.mode === 'reset') {
-    for (const f of [opts.progressFile, opts.resultsFile]) rmSync(f, { force: true });
+    for (const f of [opts.progressFile, opts.cutOffFile, opts.resultsFile]) rmSync(f, { force: true });
     log('progress and results removed; the next run tests everything');
     return { exitCode: 0, batches: [], failed: [], discarded: null, skipped: 0, files: 0 };
   }
@@ -335,9 +341,13 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
   const due = new Set(sorted.due.map((f) => f.path));
   const fingerprintOf = new Map(plan.files.map((f) => [f.path, f.fingerprint]));
   const shard = assignShards(plan.batches, opts.shards)[opts.shard - 1];
-  const queue = shard.batches
+  const dueBatches = shard.batches
     .map((b) => ({ ...b, files: b.files.filter((f) => due.has(f)) }))
     .filter((b) => b.files.length);
+  // batches cut off earlier run last, the latest one at the very end; keys with nothing due are dropped
+  let cutOffKeys = readCutOff(opts.cutOffFile).filter((key) => dueBatches.some((b) => b.key === key));
+  const retries = new Set(cutOffKeys);
+  const queue = [...dueBatches.filter((b) => !retries.has(b.key)), ...cutOffKeys.map((key) => dueBatches.find((b) => b.key === key))];
   log(`shard ${opts.shard}/${opts.shards}: ${shard.batches.length} batch(es), ${queue.length} with files to test (${queue.reduce((n, b) => n + b.files.length, 0)} file(s)); ${plan.files.length} mutable file(s) in all`);
 
   if (opts.mode === 'dry-run') {
@@ -452,8 +462,10 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     const desc = describeBatch(batch, plan.selections, plan.rechecks);
     for (const line of desc.lines) log(line);
     const began = Date.now();
-    // every batch but the last one in the queue has a cap; infra restart time above is not charged to it
-    limitAt = batch === queue.at(-1) ? deadline : Math.min(deadline, began + opts.maxBatchMinutes * 60000);
+    // infra restart time above is not charged to the cap; no cap when the time it frees is too short to use
+    const capAt = began + opts.maxBatchMinutes * 60000;
+    const capped = batch !== queue.at(-1) && !retries.has(batch.key) && deadline - capAt >= opts.minBatchMinutes * 60000;
+    limitAt = capped ? capAt : deadline;
     const row = { key: batch.key, dir, files: batch.files.length, minutes: 0, status: 'finished', reason: '', tail: [], counts: null, recheck: null, recheckInconclusive: 0, coverage: { first: null, recheck: null } };
     rows.push(row);
 
@@ -465,7 +477,9 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
       settle({ status: 'discarded', reason: res.discarded, tail: res.tail });
       if (discarded !== 'sigterm') discarded = res.discarded;
       if (res.discarded === 'batch-budget' || res.discarded === 'deadline') {
-        const line = `batch ${batch.key} (${batch.files.length} file(s)) was cut off by ${res.discarded === 'batch-budget' ? `its cap (--max-batch-minutes ${opts.maxBatchMinutes}); it is tried again tomorrow` : `the time budget (${opts.maxMinutes} min)`}`;
+        cutOffKeys = [...cutOffKeys.filter((key) => key !== batch.key), batch.key];
+        writeCutOff(opts.cutOffFile, cutOffKeys);
+        const line = `batch ${batch.key} (${batch.files.length} file(s)) was cut off by ${res.discarded === 'batch-budget' ? `its cap (--max-batch-minutes ${opts.maxBatchMinutes}); it is tried again in the next run, after the other batches` : `the time budget (${opts.maxMinutes} min)`}`;
         log(line);
         if (env.GITHUB_ACTIONS === 'true') log(`::warning::${line}`);
       }
@@ -523,6 +537,10 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     writeResults(opts.resultsFile, results);
     progress = recordBatch(progress, files);
     writeProgress(opts.progressFile, progress);
+    if (cutOffKeys.includes(batch.key)) {
+      cutOffKeys = cutOffKeys.filter((key) => key !== batch.key);
+      writeCutOff(opts.cutOffFile, cutOffKeys);
+    }
     settle({ counts: sumCounts(entries) });
     log(`batch ${batch.key} done in ${row.minutes} min: ${JSON.stringify(row.counts)}; re-check: ${row.recheck}`);
   }

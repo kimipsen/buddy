@@ -55,6 +55,8 @@ const args = (...more) => ['--test-root', join(tree.root, 'buddy.IntegrationTest
 const go = (more, opts = {}) => run(args(...more), { cwd: tree.root, env: env(opts.env), signal: opts.signal, ...quiet, log: opts.log ?? quiet.log });
 const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const progressOf = () => readFileSync(join(tree.root, 'buddy.IntegrationTests/.backend-mutation-progress'), 'utf8').trim().split('\n').map((l) => l.split(' ')[0]);
+const cutOffFile = () => join(tree.root, 'buddy.IntegrationTests/.backend-mutation-cut-off.json');
+const cutOff = () => JSON.parse(readFileSync(cutOffFile(), 'utf8'));
 const results = () => JSON.parse(readFileSync(join(tree.root, 'buddy.IntegrationTests/backend-mutation-results.json'), 'utf8'));
 const alive = (pid) => {
   try {
@@ -464,6 +466,52 @@ describe('failed and discarded batches', () => {
     assert.equal(json.exitCode, 1);
     assert.equal(json.batches.filter((b) => b.status === 'failed').length, 1);
     assert.equal(json.batches.filter((b) => b.status === 'discarded').length, 1);
+  });
+
+  it('a batch too slow for the cap runs last and without the cap in the next run, and holds up nothing', async () => {
+    const slow = { STUB_DELAY_MS: '1200' }; // every batch is slower than the 0.6 s cap
+    const limits = ['--max-batch-minutes', '0.01', '--min-batch-minutes', '0.001'];
+    const night1 = await go(['--max-minutes', '0.1', ...limits], { env: { ...slow } });
+    assert.deepEqual(night1.batches.map((b) => [b.key, b.status]), [
+      ['Features/D1/U', 'discarded'], ['Features/D2/U', 'discarded'], ['Features/D3/U', 'discarded'], ['Loose.cs', 'finished'],
+    ]);
+    assert.deepEqual(cutOff(), ['Features/D1/U', 'Features/D2/U', 'Features/D3/U']);
+    const night2 = await go(['--max-minutes', '1', ...limits], { env: slow });
+    assert.equal(night2.exitCode, 0);
+    assert.deepEqual(night2.batches.map((b) => [b.key, b.status]), [
+      ['Features/D1/U', 'finished'], ['Features/D2/U', 'finished'], ['Features/D3/U', 'finished'],
+    ]);
+    assert.deepEqual(cutOff(), []);
+  });
+
+  it('a batch that never fits moves behind the others every time, so they all finish', async () => {
+    const never = { env: { STUB_HANG: 'Features/D1' } };
+    const night1 = await go(['--max-minutes', '0.03', '--max-batch-minutes', '10', '--min-batch-minutes', '0.029'], never); // no time left after D1
+    assert.deepEqual(night1.batches.map((b) => [b.key, b.status]), [['Features/D1/U', 'discarded']]);
+    assert.equal(night1.exitCode, 1);
+    const night2 = await go(['--max-minutes', '0.1', '--max-batch-minutes', '10', '--min-batch-minutes', '0.001'], never);
+    assert.deepEqual(night2.batches.map((b) => [b.key, b.status]), [
+      ['Features/D2/U', 'finished'], ['Features/D3/U', 'finished'], ['Loose.cs', 'finished'], ['Features/D1/U', 'discarded'],
+    ]);
+    assert.equal(night2.exitCode, 0);
+    assert.deepEqual(cutOff(), ['Features/D1/U']);
+  });
+
+  it('has no cap when the time it frees is too short for another batch', async () => {
+    const r = await go(['--max-minutes', '0.1', '--max-batch-minutes', '0.01', '--min-batch-minutes', '0.095'], { env: { STUB_DELAY_MS: '1200' } });
+    assert.deepEqual(r.batches.map((b) => [b.key, b.status]), [['Features/D1/U', 'finished']]);
+    assert.equal(r.exitCode, 0);
+  });
+
+  it('a damaged cut-off list or an unknown key in it changes nothing', async () => {
+    for (const text of ['{ not json', '{}', '["Features/Gone/U", 3]']) {
+      await go(['--reset']);
+      writeFileSync(cutOffFile(), text);
+      const r = await go([]);
+      assert.deepEqual(r.batches.map((b) => [b.key, b.status]), [
+        ['Features/D1/U', 'finished'], ['Features/D2/U', 'finished'], ['Features/D3/U', 'finished'], ['Loose.cs', 'finished'],
+      ]);
+    }
   });
 
   it('SIGTERM after a batch-budget discard still exits 143 and stays the reported reason', async () => {

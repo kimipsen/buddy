@@ -399,9 +399,10 @@ jobs:
             --filter 'FullyQualifiedName~buddy.IntegrationTests.Features.Guardians.CreateChild.'
 
       # Works through this shard's batches until the time budget is used up; the next run carries on
-      # from there. Every batch but the last in the queue also has a cap of floor(0.75 * --max-minutes)
+      # from there. A batch with others waiting behind it also has a cap of floor(0.75 * --max-minutes)
       # (--max-batch-minutes): a batch that hits it is discarded (reason batch-budget, nothing saved),
-      # the run goes on with the next batch and the cut-off batch is tried again tomorrow. Exit 0 also
+      # and the run goes on with the next batch. The next run tries a cut-off batch again after the
+      # others, without the cap (.backend-mutation-cut-off.json, saved with the progress). Exit 0 also
       # when the budget or a cap stopped it after at least one batch finished; 1 when a batch failed,
       # or when a batch was cut off by the cap or the budget and no batch finished in this run (then
       # lower MAX_FILES above or raise --max-batch-minutes). The script stops itself at --max-minutes,
@@ -429,6 +430,7 @@ jobs:
           path: |
             src/backend/buddy.IntegrationTests/backend-mutation-results.json
             src/backend/buddy.IntegrationTests/.backend-mutation-progress
+            src/backend/buddy.IntegrationTests/.backend-mutation-cut-off.json
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true

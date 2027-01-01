@@ -132,6 +132,15 @@ printf '%s' "$old" > "$d/download/backend-mutation-results.json"
 check "old-format results: restore exits 0" $?
 [[ "$(cat "$d/work/backend-mutation-results.json")" == "$old" ]]; check "old-format results: restored unchanged (no notVerified key added)" $?
 
+# --- cut-off list (optional: artifacts from before it existed, and shards without a cut-off, have none) ---
+[[ ! -e "$d/work/.backend-mutation-cut-off.json" ]]; check "no cut-off list in the artifact: none is created" $?
+echo '["Features/A"]' > "$d/download/.backend-mutation-cut-off.json"
+(cd "$d/work" && env PATH="$root/bin:$PATH" STUB_DIR="$d" STUB_ARTIFACTS="$d/artifacts.json" STUB_DOWNLOAD="$d/download" \
+  GITHUB_REPOSITORY=owner/repo GITHUB_REPOSITORY_ID=$REPO_ID GITHUB_REF_NAME=feature DEFAULT_BRANCH=master \
+  bash "$script" 2 8 > "$d/out" 2>&1)
+check "cut-off list: restore exits 0" $?
+[[ "$(cat "$d/work/.backend-mutation-cut-off.json" 2> /dev/null)" == '["Features/A"]' ]]; check "cut-off list: restored" $?
+
 # --- missing file ---
 one="$({ artifact 81 feature $REPO_ID 2026-12-01T00:00:00Z; } | list)"
 run_case "progress file missing from the artifact exits non-zero" 1 "$one" results

@@ -29,6 +29,8 @@ ARTIFACT="backend-mutation-progress-$1-$2"
 PROGRESS_FILE=.backend-mutation-progress
 RESULTS_FILE=backend-mutation-results.json
 FILES=("$PROGRESS_FILE" "$RESULTS_FILE")
+# Batches that were cut off (only the order of the next run). Optional: it exists only after a cut-off.
+CUT_OFF_FILE=.backend-mutation-cut-off.json
 
 artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$ARTIFACT&per_page=100")"
 run_id="$(jq -r \
@@ -58,4 +60,5 @@ for f in "${FILES[@]}"; do
   [[ -f "$tmp/$f" ]] || { echo "$f is missing from the progress of run $run_id" >&2; exit 1; }
 done
 for f in "${FILES[@]}"; do cp "$tmp/$f" "$f"; done
+if [[ -f "$tmp/$CUT_OFF_FILE" ]]; then cp "$tmp/$CUT_OFF_FILE" "$CUT_OFF_FILE"; fi
 echo "Restored progress from run $run_id ($(wc -l < "$PROGRESS_FILE") file(s) covered)."

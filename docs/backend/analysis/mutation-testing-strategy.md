@@ -704,13 +704,19 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
   reading, see the coverage section above) are not counted. `Timeout` counts as detected but proves little.
 
 **Batch cap and exit rule (#430).** One batch that never fits keeps a shard red every night and, when
-it comes first, starves the batches behind it. Two rules stop that:
+it comes first, starves the batches behind it. Three rules stop that:
 
 - `--max-batch-minutes` (default `floor(0.75 * --max-minutes)`, clamped to the deadline) is the hard limit
-  of one batch. It applies to every batch but the last one in the queue, which keeps the whole
-  remaining budget. A batch that hits it is discarded with reason `batch-budget` (nothing saved, as
+  of one batch. It applies only when other batches wait behind it and at least `--min-batch-minutes`
+  would be left for them. A batch that hits it is discarded with reason `batch-budget` (nothing saved, as
   for `deadline`) and the run goes on with the next batch. `batch-run.json` keeps its shape;
   `discarded` is the last reason, and `sigterm` wins.
+- Order: the batches that were cut off and have not finished since are kept in
+  `.backend-mutation-cut-off.json`, saved with the shard's progress. The next run puts them after the
+  other batches, the latest cut-off last, and gives each all the budget that is left. Without this a
+  batch of 172 to 230 minutes would be cut off every night while it held up the others; on 2027-01-01
+  three finished batches took that long (`Features/Mealplans` 195 minutes, `Features/Calendars` 185,
+  `Features/Mealplans/Mealie` 182).
 - Exit rule: 0 when at least one batch finished in this run, also when another was cut off by the cap
   or the budget; 1 when a batch failed, or when a batch was cut off (`batch-budget` or `deadline`) and
   no batch finished, because nothing was saved and the same would repeat tomorrow. The summary shows a
