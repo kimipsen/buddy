@@ -1,0 +1,118 @@
+// Stub of the SonarCloud web API for sonarcloud-release-label.test.sh. No dependencies.
+//
+//   node sonarcloud-release-label.fake-api.mjs <scenario.json> <port-file> <log-file>
+//
+// Listens on 127.0.0.1 (random port), writes the port to <port-file>, appends one JSON line per
+// request to <log-file> and runs until it is killed. Lines starting with `#` in the scenario file
+// are comments (fixtures say there whether they are copied from documentation or hand-written).
+//
+// Scenario fields (all optional except token):
+//   token         the fake token; the log says whether Authorization equals "Bearer <token>" and
+//                 whether the token appears anywhere in the URL or body
+//   project,branch  what `search` must be asked for; anything else answers an empty list
+//   validate      {status, body}                       for GET /api/authentication/validate
+//   analyses      newest first; {key, revision?, date, events: [{key, category, name}]}. An analysis
+//                 or an event with `fromRound: N` is visible from the Nth fetch round on. A fetch
+//                 round is a request for page 1, so paging does not shift N.
+//   search        {pageSize, overstateTotal, ignorePage, failRounds: [n], failStatus, alwaysStatus}
+//   createEvent   {status, body, echoAuth}             echoAuth puts the Authorization header in the body
+//
+// Log line: {method, path, query, form, round, auth, leak}.
+import { createServer } from 'node:http';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+
+const [scenarioFile, portFile, logFile] = process.argv.slice(2);
+if (!scenarioFile || !portFile || !logFile) {
+  console.error('usage: fake-api.mjs <scenario.json> <port-file> <log-file>');
+  process.exit(2);
+}
+
+const text = readFileSync(scenarioFile, 'utf8')
+  .split('\n')
+  .filter((line) => !line.startsWith('#'))
+  .join('\n');
+const scenario = JSON.parse(text);
+const token = scenario.token ?? '';
+const search = scenario.search ?? {};
+let round = 0;
+
+const visible = (o) => !o.fromRound || o.fromRound <= round;
+const strip = ({ fromRound, ...rest }) => rest;
+
+function send(res, status, body) {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+function searchBody(query) {
+  const p = Math.max(1, Number(query.p ?? 1));
+  const ps = search.pageSize ?? Math.min(500, Number(query.ps ?? 100));
+  const matches = query.project === (scenario.project ?? 'kimipsen_buddy') &&
+    query.branch === (scenario.branch ?? 'master');
+  const all = matches
+    ? (scenario.analyses ?? []).filter(visible).map((a) => ({
+        ...strip(a),
+        events: (a.events ?? []).filter(visible).map(strip),
+      }))
+    : [];
+  const index = search.ignorePage ? 1 : p;
+  const slice = all.slice((index - 1) * ps, index * ps);
+  return {
+    paging: { pageIndex: index, pageSize: ps, total: all.length + (search.overstateTotal ?? 0) },
+    analyses: slice,
+  };
+}
+
+const server = createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const raw = Buffer.concat(chunks).toString('utf8');
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const query = Object.fromEntries(url.searchParams);
+    const form = Object.fromEntries(new URLSearchParams(raw));
+    const isSearch = url.pathname === '/api/project_analyses/search';
+    if (isSearch && (query.p === undefined || query.p === '1')) round += 1;
+    const authHeader = req.headers.authorization ?? '';
+    appendFileSync(
+      logFile,
+      JSON.stringify({
+        method: req.method,
+        path: url.pathname,
+        query,
+        form,
+        round: isSearch ? round : undefined,
+        auth: token !== '' && authHeader === `Bearer ${token}`,
+        leak: token !== '' && (req.url + raw).includes(token),
+      }) + '\n',
+    );
+
+    if (url.pathname === '/api/authentication/validate' && req.method === 'GET') {
+      const v = scenario.validate ?? { status: 200, body: { valid: true } };
+      return send(res, v.status ?? 200, v.body ?? { valid: true });
+    }
+    if (isSearch && req.method === 'GET') {
+      if (search.alwaysStatus) {
+        return send(res, search.alwaysStatus, { errors: [{ msg: 'search refused' }] });
+      }
+      if ((search.failRounds ?? []).includes(round)) {
+        return send(res, search.failStatus ?? 500, { errors: [{ msg: 'search failed' }] });
+      }
+      return send(res, 200, searchBody(query));
+    }
+    if (url.pathname === '/api/project_analyses/create_event' && req.method === 'POST') {
+      const c = scenario.createEvent ?? { status: 200, body: { event: { key: 'E1' } } };
+      const body = { ...(c.body ?? {}) };
+      if (c.echoAuth) {
+        body.errors = [...(body.errors ?? []), { msg: `bad credentials ${authHeader}` }];
+        body.debug = authHeader;
+      }
+      return send(res, c.status ?? 200, body);
+    }
+    return send(res, 404, { errors: [{ msg: 'not found' }] });
+  });
+});
+
+server.listen(0, '127.0.0.1', () => {
+  writeFileSync(portFile, String(server.address().port));
+});
