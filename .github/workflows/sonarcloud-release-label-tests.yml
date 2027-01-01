@@ -1,0 +1,39 @@
+name: SonarCloud release label tests
+
+# Tests the script behind sonarcloud-release-label.yml, which itself only runs when a release tag is
+# pushed: without this a broken script is found at the release. It talks to a local stub of the
+# SonarCloud API, so there is no network, no token and no secret.
+on:
+  pull_request:
+    paths:
+      - '.github/scripts/sonarcloud-release-label*'
+      - 'src/frontend/buddy/.nvmrc'
+      - '.github/workflows/sonarcloud-release-label.yml'
+      - '.github/workflows/sonarcloud-release-label-tests.yml'
+  push:
+    branches: [master]
+    paths:
+      - '.github/scripts/sonarcloud-release-label*'
+      - 'src/frontend/buddy/.nvmrc'
+      - '.github/workflows/sonarcloud-release-label.yml'
+      - '.github/workflows/sonarcloud-release-label-tests.yml'
+
+# Least privilege for the GITHUB_TOKEN; a job that needs more asks for it itself.
+permissions:
+  contents: read
+
+jobs:
+  release-label-script:
+    name: release-label-script
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The stub is a Node script; the version comes from .nvmrc like the other script tests.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/frontend/buddy/.nvmrc
+
+      - name: Shell tests
+        run: bash .github/scripts/sonarcloud-release-label.test.sh

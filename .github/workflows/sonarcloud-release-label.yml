@@ -1,0 +1,43 @@
+name: SonarCloud release label
+
+# Adds the version of a release tag (v1.9.0 -> 1.9.0) to the SonarCloud analysis of that release, so
+# "new code" starts at the release. The script does the work; see its header for the rules.
+# Re-run it by hand for a tag whose run failed (Actions > Run workflow > tag).
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to label, for example v1.9.0'
+        required: true
+        type: string
+
+# Least privilege for the GITHUB_TOKEN; the job only reads the repository.
+permissions:
+  contents: read
+
+jobs:
+  label:
+    name: label-release
+    if: github.repository == 'kimipsen/buddy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: sonarcloud-release-label-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+
+      # The values reach the script through env, never through the run text.
+      - name: Label the release
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          FETCH_MISSING: '1'
+        run: bash .github/scripts/sonarcloud-release-label.sh
