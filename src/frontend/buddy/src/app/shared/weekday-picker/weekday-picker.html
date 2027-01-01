@@ -23,7 +23,7 @@
       [class.dark:bg-slate-800]="!isOn(entry.day)"
       [class.dark:text-slate-200]="!isOn(entry.day)"
       [attr.aria-pressed]="isOn(entry.day)"
-      [attr.aria-label]="entry.nameKey | translate"
+      [attr.aria-label]="(entry.shortKey | translate) + ', ' + (entry.nameKey | translate)"
       (click)="toggle(entry.day)"
     >
       {{ entry.shortKey | translate }}

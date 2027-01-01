@@ -106,6 +106,7 @@ export const sleepDiary = {
     loading: 'Indlæser søvndagbog…',
     notFound: 'Linket er ugyldigt, tilbagekaldt eller udløbet.',
     loadError: 'Kunne ikke indlæse søvndagbogen.',
+    tableLabel: 'Søvndagbog, tabel',
     columns: {
       date: 'Dato',
       weekend: 'Weekend',

@@ -800,7 +800,9 @@ describe('ManageTasks', () => {
 
       setInputValue(subtaskTitleInput(compiled), 'Swimming kit');
       compiled
-        .querySelector<HTMLButtonElement>('form app-weekday-picker button[aria-label="Thursday"]')!
+        .querySelector<HTMLButtonElement>(
+          'form app-weekday-picker button[aria-label="Thu, Thursday"]',
+        )!
         .click();
       await settle(fixture);
       findButtonByText(compiled, 'Add item')!.click();
@@ -819,7 +821,9 @@ describe('ManageTasks', () => {
       lastButton(compiled, 'Edit').click();
       await settle(fixture);
       compiled
-        .querySelector<HTMLButtonElement>('li app-weekday-picker button[aria-label="Tuesday"]')!
+        .querySelector<HTMLButtonElement>(
+          'li app-weekday-picker button[aria-label="Tue, Tuesday"]',
+        )!
         .click();
       await settle(fixture);
       findButtonByText(compiled, 'Save')!.click();

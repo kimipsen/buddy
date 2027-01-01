@@ -109,12 +109,12 @@ describe('SuggestionPanel', () => {
 
     const input = compiled.querySelector<HTMLInputElement>('input[type="text"]')!;
     expect(input.value).toBe('Recorder');
-    const friday = compiled.querySelector<HTMLButtonElement>('button[aria-label="Friday"]')!;
+    const friday = compiled.querySelector<HTMLButtonElement>('button[aria-label="Fri, Friday"]')!;
     expect(friday.getAttribute('aria-pressed')).toBe('true');
 
     input.value = 'Recorder and music';
     input.dispatchEvent(new Event('input'));
-    compiled.querySelector<HTMLButtonElement>('button[aria-label="Monday"]')!.click();
+    compiled.querySelector<HTMLButtonElement>('button[aria-label="Mon, Monday"]')!.click();
     await settle(fixture);
     button('Add to list')!.click();
     await settle(fixture);

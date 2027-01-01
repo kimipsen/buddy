@@ -106,6 +106,7 @@ export const sleepDiary = {
     loading: 'Loading sleep diary…',
     notFound: 'This link is invalid, has been revoked or has expired.',
     loadError: 'Unable to load the sleep diary.',
+    tableLabel: 'Sleep diary table',
     columns: {
       date: 'Date',
       weekend: 'Weekend',

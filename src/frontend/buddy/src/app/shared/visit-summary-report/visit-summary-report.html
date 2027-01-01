@@ -70,7 +70,12 @@
       </p>
     </div>
 
-    <div class="relative mt-3 overflow-x-auto">
+    <div
+      class="relative mt-3 overflow-x-auto"
+      role="region"
+      tabindex="0"
+      aria-labelledby="visit-summary-overview"
+    >
       <table class="w-full min-w-[34rem] table-fixed border-separate border-spacing-1 text-xs">
         <thead>
           <tr>
@@ -191,7 +196,12 @@
       </div>
 
       @if (medicine.adherence.length > 0) {
-        <div class="relative mt-2 overflow-x-auto">
+        <div
+          class="relative mt-2 overflow-x-auto"
+          role="region"
+          tabindex="0"
+          aria-labelledby="visit-summary-medicine"
+        >
           <table class="w-full min-w-[30rem] text-left text-sm break-inside-avoid">
             <thead>
               <tr

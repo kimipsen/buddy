@@ -353,7 +353,8 @@
                     <span
                       class="flex flex-1 items-center gap-2 text-base font-semibold"
                       [class.line-through]="subtask.isCompleted"
-                      [class.text-slate-400]="subtask.isCompleted"
+                      [class.text-slate-500]="subtask.isCompleted"
+                      [class.dark:text-slate-400]="subtask.isCompleted"
                     >
                       <app-icon size="tile" [value]="subtask.icon" />
                       {{ subtask.title }}
@@ -480,7 +481,8 @@
                       <span
                         class="flex flex-1 items-center gap-2 text-base font-semibold"
                         [class.line-through]="subtask.isCompleted"
-                        [class.text-slate-400]="subtask.isCompleted"
+                        [class.text-slate-500]="subtask.isCompleted"
+                        [class.dark:text-slate-400]="subtask.isCompleted"
                       >
                         <app-icon size="tile" [value]="subtask.icon" />
                         {{ subtask.title }}
@@ -539,7 +541,8 @@
                 <span
                   class="flex items-center gap-2 text-lg font-semibold"
                   [class.line-through]="task.isCompleted"
-                  [class.text-slate-400]="task.isCompleted"
+                  [class.text-slate-500]="task.isCompleted"
+                  [class.dark:text-slate-400]="task.isCompleted"
                 >
                   <app-icon size="tile" [value]="task.icon" />
                   {{ task.title }}
@@ -570,7 +573,8 @@
               <span
                 class="flex items-center gap-2 text-lg font-semibold"
                 [class.line-through]="event.isPast"
-                [class.text-slate-400]="event.isPast"
+                [class.text-slate-500]="event.isPast"
+                [class.dark:text-slate-400]="event.isPast"
               >
                 <span
                   class="inline-block size-3 rounded-full"
