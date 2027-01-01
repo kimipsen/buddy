@@ -247,7 +247,9 @@ jobs:
       SHARDS: ${{ needs.setup.outputs.shard_count }}
       # Files per batch. 100 came from the sizing rule (strategy doc, "Sizing rule for --max-files"), but
       # on a GitHub runner a batch of 97 files didn't finish in 147 minutes; a batch that never fits in
-      # the budget would start over every night. Changing it moves batches between shards, and the files
+      # the budget would start over every night. A folder with more files than this is split into
+      # near-equal chunks (none above MAX_FILES; the chunks of one folder stay on one shard), so the
+      # value is the largest batch there is. Changing it moves batches between shards, and the files
       # that move are tested once more.
       MAX_FILES: 50
       # ran once in backend-instrumented-check
@@ -397,10 +399,14 @@ jobs:
             --filter 'FullyQualifiedName~buddy.IntegrationTests.Features.Guardians.CreateChild.'
 
       # Works through this shard's batches until the time budget is used up; the next run carries on
-      # from there. Exit 0 also when the budget stopped it; 1 when a batch failed or the first
-      # batch alone needs more than the budget (then lower MAX_FILES above). The script stops itself
-      # at --max-minutes, so the steps below still save and report what it finished; the step
-      # timeout is only a backstop.
+      # from there. A batch with others waiting behind it also has a cap of floor(0.75 * --max-minutes)
+      # (--max-batch-minutes): a batch that hits it is discarded (reason batch-budget, nothing saved),
+      # and the run goes on with the next batch. The next run tries a cut-off batch again after the
+      # others, without the cap (.backend-mutation-cut-off.json, saved with the progress). Exit 0 also
+      # when the budget or a cap stopped it after at least one batch finished; 1 when a batch failed,
+      # or when a batch was cut off by the cap or the budget and no batch finished in this run (then
+      # lower MAX_FILES above or raise --max-batch-minutes). The script stops itself at --max-minutes,
+      # so the steps below still save and report what it finished; the step timeout is only a backstop.
       - name: Run Stryker.NET in batches
         if: needs.setup.outputs.backend_mode == 'batch'
         timeout-minutes: 250
@@ -424,6 +430,7 @@ jobs:
           path: |
             src/backend/buddy.IntegrationTests/backend-mutation-results.json
             src/backend/buddy.IntegrationTests/.backend-mutation-progress
+            src/backend/buddy.IntegrationTests/.backend-mutation-cut-off.json
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true

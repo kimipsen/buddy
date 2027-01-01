@@ -9,17 +9,27 @@
 // (run it from src/backend/buddy.IntegrationTests, like run-stryker.sh).
 //
 // Usage: node mutation/batch.mjs [--shard I --shards N] [--max-files N] [--max-minutes N]
-//          [--min-batch-minutes N] [--concurrency N] [--rerun-changed] [--infra FILE]
+//          [--max-batch-minutes N] [--min-batch-minutes N] [--concurrency N] [--rerun-changed] [--infra FILE]
 //          [--status | --stale | --untested | --dry-run | --reset]
 //   --shard/--shards   run only shard I of N (batches are spread over shards by size); default 1 of 1
 //   --max-files        files per batch, default DEFAULT_MAX_FILES (lib/plan.mjs). To lower it for a
 //                      night, change the constant there or pass the flag; docs/testing.md says the same.
 //   --max-minutes      time budget (CI passes 230); a batch is only started when --min-batch-minutes
 //                      (default 20) are left, and the Stryker child gets the rest as a hard timeout
+//   --max-batch-minutes  hard limit of one batch, default floor(0.75 * --max-minutes), clamped to the
+//                      deadline. It applies only when other batches wait behind this one in the queue
+//                      (after the covered files are dropped) and at least --min-batch-minutes would be
+//                      left for them. A batch that hits it is discarded (reason `batch-budget`, nothing
+//                      saved) and the run goes on with the next batch. A batch that was cut off in an
+//                      earlier run goes to the back of the queue and has no cap: see --cut-off-file.
 //   --rerun-changed    also queue files whose fingerprint changed (the CI mode); without it a covered
 //                      file stays covered until --reset
 //   --infra FILE       KEY=value lines (mutation/infra.sh up writes them) exported to every Stryker run
 //   --status/--stale/--untested/--dry-run/--reset   report or reset instead of testing
+//   --cut-off-file     JSON list of the batch keys that the cap or the budget cut off and that have not
+//                      finished since, the latest last; default .backend-mutation-cut-off.json. They run
+//                      after the other batches, in this order, each with all the budget that is left, so
+//                      one slow batch can't hold up the rest and still gets a full budget in the end.
 //   --progress-file, --results-file, --reports-dir, --source-root, --test-root, --tools-json
 //                      locations; the defaults are right for a run from buddy.IntegrationTests
 // Environment: BATCH_STRYKER_RUNNER replaces run-stryker.sh (the tests use a stub),
@@ -35,8 +45,13 @@
 // written (no batch, no results, no progress). The --max-minutes clock starts after the check, and the
 // child run-stryker.sh runs get STRYKER_SKIP_INSTRUMENTED_CHECK=1 so none of them repeats it. With that
 // variable already set to 1, batch.mjs skips the check too (the nightly shards: a job before them ran it).
-// Exit: 0 done (or stopped by the budget), 1 a batch failed or the first batch alone needs more than
-// the budget, 143 SIGTERM (a cancelled run, also during the check); batches finished before that are on disk.
+// Exit: 0 done, or stopped by the budget or a batch cap after at least one batch finished; 1 a batch
+// failed, a re-check failed, the infrastructure was unhealthy, or a batch was cut off by the shard
+// budget (`deadline`) or its cap (`batch-budget`) and no batch finished in this run (nothing was saved,
+// so the same would repeat; lower --max-files or --max-batch-minutes); 143 SIGTERM (a cancelled run,
+// also during the check). Batches finished before that are on disk. batch-run.json keeps its shape;
+// `discarded` is the last discard reason ('batch-budget', 'deadline' or 'sigterm'; sigterm wins).
+// With GITHUB_ACTIONS=true a cut-off also prints a ::warning:: line.
 //
 // Findings of the real-run spike (CreateChild, Stryker.NET 5.2.0, 2026-12-29), which the code below relies on:
 //  - Report location: with `-O <dir>` on the command line Stryker writes `<dir>/reports/mutation-report.json`
@@ -62,7 +77,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { availableParallelism } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { classifyFiles, pruneProgress, readProgress, recordBatch, writeProgress } from './lib/progress.mjs';
+import { classifyFiles, pruneProgress, readCutOff, readProgress, recordBatch, writeCutOff, writeProgress } from './lib/progress.mjs';
 import { DEFAULT_MAX_FILES, assignShards, describeBatch, planAll } from './lib/plan.mjs';
 import { dropMissing, keepSpanKills, mergeRecheck, mergeResults, openSurvivors, readResults, reduceRecheck, reduceReport, unsettledSurvivors, writeResults } from './lib/results.mjs';
 
@@ -79,8 +94,8 @@ const NO_MUTANTS = 3;
 // arguments
 
 const VALUE_FLAGS = [
-  'shard', 'shards', 'max-files', 'max-minutes', 'min-batch-minutes', 'concurrency', 'infra',
-  'progress-file', 'results-file', 'reports-dir', 'source-root', 'test-root', 'tools-json',
+  'shard', 'shards', 'max-files', 'max-minutes', 'max-batch-minutes', 'min-batch-minutes', 'concurrency', 'infra',
+  'progress-file', 'cut-off-file', 'results-file', 'reports-dir', 'source-root', 'test-root', 'tools-json',
 ];
 const BOOL_FLAGS = ['rerun-changed', 'status', 'stale', 'untested', 'dry-run', 'reset'];
 
@@ -114,12 +129,16 @@ export function parseArgs(argv, cwd = process.cwd()) {
   const shard = raw.shard ? positive('shard', raw.shard) : 1;
   if (shard > shards) throw new Error(`--shard ${shard} is outside 1..${shards}`);
   const testRoot = resolve(cwd, raw['test-root'] ?? '.');
+  const maxMinutes = raw['max-minutes'] ? positiveNumber('max-minutes', raw['max-minutes']) : 230;
+  // a cap above the budget means no extra cap: the batch is cut off by the deadline first
+  const maxBatchMinutes = Math.min(raw['max-batch-minutes'] ? positiveNumber('max-batch-minutes', raw['max-batch-minutes']) : Math.floor(0.75 * maxMinutes), maxMinutes);
   return {
     mode: modes[0] ?? 'run',
     shard,
     shards,
     maxFiles: raw['max-files'] ? positive('max-files', raw['max-files']) : DEFAULT_MAX_FILES,
-    maxMinutes: raw['max-minutes'] ? positiveNumber('max-minutes', raw['max-minutes']) : 230,
+    maxMinutes,
+    maxBatchMinutes,
     minBatchMinutes: raw['min-batch-minutes'] ? positiveNumber('min-batch-minutes', raw['min-batch-minutes']) : 20,
     concurrency: raw.concurrency ? positive('concurrency', raw.concurrency) : Math.min(availableParallelism(), 4),
     rerunChanged: Boolean(raw['rerun-changed']),
@@ -128,6 +147,7 @@ export function parseArgs(argv, cwd = process.cwd()) {
     sourceRoot: resolve(cwd, raw['source-root'] ?? join(testRoot, '../buddy')),
     toolsJson: resolve(cwd, raw['tools-json'] ?? join(testRoot, '../dotnet-tools.json')),
     progressFile: resolve(cwd, raw['progress-file'] ?? join(testRoot, '.backend-mutation-progress')),
+    cutOffFile: resolve(cwd, raw['cut-off-file'] ?? join(testRoot, '.backend-mutation-cut-off.json')),
     resultsFile: resolve(cwd, raw['results-file'] ?? join(testRoot, 'backend-mutation-results.json')),
     reportsDir: resolve(cwd, raw['reports-dir'] ?? join(here, 'reports')),
   };
@@ -197,7 +217,8 @@ export async function killGroup(pid, graceMs = Number(process.env.BATCH_KILL_GRA
 
 /**
  * Runs the Stryker wrapper in its own process group and resolves with
- * { code, discarded: null | 'deadline' | 'sigterm', tail }. The group is killed at `timeoutMs`
+ * { code, discarded: null | 'deadline' | 'sigterm', tail } (the caller renames a `deadline` that was
+ * a batch cap to `batch-budget`). The group is killed at `timeoutMs`
  * or when `signal` aborts; either way the run is `discarded`.
  */
 export function runChild(command, args, { cwd, env, timeoutMs, signal, out = process.stdout }) {
@@ -302,7 +323,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
   let { progress, results } = state;
 
   if (opts.mode === 'reset') {
-    for (const f of [opts.progressFile, opts.resultsFile]) rmSync(f, { force: true });
+    for (const f of [opts.progressFile, opts.cutOffFile, opts.resultsFile]) rmSync(f, { force: true });
     log('progress and results removed; the next run tests everything');
     return { exitCode: 0, batches: [], failed: [], discarded: null, skipped: 0, files: 0 };
   }
@@ -320,9 +341,13 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
   const due = new Set(sorted.due.map((f) => f.path));
   const fingerprintOf = new Map(plan.files.map((f) => [f.path, f.fingerprint]));
   const shard = assignShards(plan.batches, opts.shards)[opts.shard - 1];
-  const queue = shard.batches
+  const dueBatches = shard.batches
     .map((b) => ({ ...b, files: b.files.filter((f) => due.has(f)) }))
     .filter((b) => b.files.length);
+  // batches cut off earlier run last, the latest one at the very end; keys with nothing due are dropped
+  let cutOffKeys = readCutOff(opts.cutOffFile).filter((key) => dueBatches.some((b) => b.key === key));
+  const retries = new Set(cutOffKeys);
+  const queue = [...dueBatches.filter((b) => !retries.has(b.key)), ...cutOffKeys.map((key) => dueBatches.find((b) => b.key === key))];
   log(`shard ${opts.shard}/${opts.shards}: ${shard.batches.length} batch(es), ${queue.length} with files to test (${queue.reduce((n, b) => n + b.files.length, 0)} file(s)); ${plan.files.length} mutable file(s) in all`);
 
   if (opts.mode === 'dry-run') {
@@ -338,6 +363,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
   let discarded = null;
   let exitCode = 0;
   let index = 0;
+  let limitAt = deadline;
 
   // Shared-infrastructure health (--infra only): a dead Keycloak or Postgres turns every later mutant into
   // a false "Killed", so a batch is only trusted when the check passes after its last run. Every batch but
@@ -391,7 +417,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     // unknown and read as `off` (every mutant is tested, so NoCoverage is exact)
     const coverage = readCoverage(cfg);
     label = `${label} [coverage ${coverage}]`;
-    const remaining = deadline - Date.now();
+    const remaining = limitAt - Date.now();
     const res = await runChild(runner, ['-f', cfg, '-O', dir], {
       cwd: opts.testRoot,
       env: { ...childEnv, STRYKER_LOG: join(dir, 'stryker.log'), STRYKER_SKIP_INSTRUMENTED_CHECK: '1' },
@@ -399,7 +425,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
       signal,
       out,
     });
-    if (res.discarded) return { discarded: res.discarded, tail: res.tail, coverage };
+    if (res.discarded) return { discarded: res.discarded === 'deadline' && limitAt < deadline ? 'batch-budget' : res.discarded, tail: res.tail, coverage };
     const reportFile = join(dir, REPORT_REL);
     if (res.code === NO_MUTANTS && !existsSync(reportFile)) return { report: { files: {} }, tail: res.tail, coverage };
     if (res.code !== 0 && res.code !== NO_MUTANTS) return { failure: `${label} exited with status ${res.code}`, tail: res.tail, coverage };
@@ -436,25 +462,33 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     const desc = describeBatch(batch, plan.selections, plan.rechecks);
     for (const line of desc.lines) log(line);
     const began = Date.now();
+    // infra restart time above is not charged to the cap; no cap when the time it frees is too short to use
+    const capAt = began + opts.maxBatchMinutes * 60000;
+    const capped = batch !== queue.at(-1) && !retries.has(batch.key) && deadline - capAt >= opts.minBatchMinutes * 60000;
+    limitAt = capped ? capAt : deadline;
     const row = { key: batch.key, dir, files: batch.files.length, minutes: 0, status: 'finished', reason: '', tail: [], counts: null, recheck: null, recheckInconclusive: 0, coverage: { first: null, recheck: null } };
     rows.push(row);
 
     const settle = (patch) => {
       Object.assign(row, patch, { minutes: minutes(Date.now() - began) });
     };
-    // the next run starts with the same batch, so a first batch that doesn't fit would repeat forever
+    // sigterm stays authoritative: a later batch-budget discard never replaces it
     const discard = (res) => {
       settle({ status: 'discarded', reason: res.discarded, tail: res.tail });
-      discarded = res.discarded;
-      if (res.discarded === 'deadline' && rows.length === 1) {
-        exitCode = 1;
-        log(`batch ${batch.key} needs more than the budget (${opts.maxMinutes} min); lower --max-files`);
+      if (discarded !== 'sigterm') discarded = res.discarded;
+      if (res.discarded === 'batch-budget' || res.discarded === 'deadline') {
+        cutOffKeys = [...cutOffKeys.filter((key) => key !== batch.key), batch.key];
+        writeCutOff(opts.cutOffFile, cutOffKeys);
+        const line = `batch ${batch.key} (${batch.files.length} file(s)) was cut off by ${res.discarded === 'batch-budget' ? `its cap (--max-batch-minutes ${opts.maxBatchMinutes}); it is tried again in the next run, after the other batches` : `the time budget (${opts.maxMinutes} min)`}`;
+        log(line);
+        if (env.GITHUB_ACTIONS === 'true') log(`::warning::${line}`);
       }
     };
     const patterns = batch.files;
     const first = await strykerRun(dir, patterns, desc.filter, `batch ${batch.key}`);
     if (first.discarded) {
       discard(first);
+      if (first.discarded === 'batch-budget') continue;
       break;
     }
     if (first.failure) {
@@ -473,6 +507,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
       const rechecked = await recheck({ batch, entries, report: first.report, desc, by, dir, strykerRun, files });
       if (rechecked.discarded) {
         discard(rechecked);
+        if (rechecked.discarded === 'batch-budget') continue;
         break;
       }
       if (rechecked.failure) {
@@ -502,13 +537,25 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
     writeResults(opts.resultsFile, results);
     progress = recordBatch(progress, files);
     writeProgress(opts.progressFile, progress);
+    if (cutOffKeys.includes(batch.key)) {
+      cutOffKeys = cutOffKeys.filter((key) => key !== batch.key);
+      writeCutOff(opts.cutOffFile, cutOffKeys);
+    }
     settle({ counts: sumCounts(entries) });
     log(`batch ${batch.key} done in ${row.minutes} min: ${JSON.stringify(row.counts)}; re-check: ${row.recheck}`);
   }
 
-  if (discarded === 'sigterm') exitCode = 143;
   const failed = rows.filter((r) => r.status === 'failed');
-  const skipped = queue.length - rows.filter((r) => r.status === 'finished').length - failed.length;
+  const discardedRows = rows.filter((r) => r.status === 'discarded');
+  const cutOff = discardedRows.find((r) => r.reason === 'deadline' || r.reason === 'batch-budget');
+  const saved = rows.some((r) => r.status === 'finished');
+  if (cutOff && !saved && exitCode === 0 && discarded !== 'sigterm') {
+    exitCode = 1;
+    const viaCap = discardedRows.some((r) => r.reason === 'batch-budget');
+    log(`no batch finished: ${cutOff.key} (${cutOff.files} file(s)) was cut off by the ${viaCap ? 'batch cap' : 'time budget'} and nothing was saved tonight; ${cutOff.files > 1 ? 'lower --max-files to split it into smaller batches' : 'the file alone needs more than the budget'}${viaCap ? ' or raise --max-batch-minutes' : ''}`);
+  }
+  if (discarded === 'sigterm') exitCode = 143;
+  const skipped = queue.length - rows.filter((r) => r.status === 'finished').length - failed.length - discardedRows.length;
   mkdirSync(opts.reportsDir, { recursive: true });
   const summary = { shard: opts.shard, shards: opts.shards, finishedAt: stamp(), exitCode, discarded, skipped, batches: rows };
   writeFileSync(join(opts.reportsDir, 'batch-run.json'), `${JSON.stringify(summary, null, 2)}\n`);
@@ -518,7 +565,7 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, log = 
   }
   const notVerified = rows.reduce((n, r) => n + (r.counts?.notVerified ?? 0), 0);
   const inconclusive = rows.reduce((n, r) => n + r.recheckInconclusive, 0);
-  log(`done: ${rows.filter((r) => r.status === 'finished').length} batch(es) finished, ${failed.length} failed, ${discarded ? `1 discarded (${discarded}), ` : ''}${Math.max(skipped, 0)} not started, ${minutes(Date.now() - startedAt)} min${notVerified > 0 ? `, ${notVerified} not verified` : ''}${inconclusive > 0 ? `, ${inconclusive} re-check inconclusive` : ''}`);
+  log(`done: ${rows.filter((r) => r.status === 'finished').length} batch(es) finished, ${failed.length} failed, ${discardedRows.length ? `${discardedRows.length} discarded (${[...new Set(discardedRows.map((r) => r.reason))].join(', ')}), ` : ''}${Math.max(skipped, 0)} not started, ${minutes(Date.now() - startedAt)} min${notVerified > 0 ? `, ${notVerified} not verified` : ''}${inconclusive > 0 ? `, ${inconclusive} re-check inconclusive` : ''}`);
   return { exitCode, batches: rows, failed, discarded, skipped, files: plan.files.length };
 }
 

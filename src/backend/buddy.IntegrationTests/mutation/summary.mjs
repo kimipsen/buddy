@@ -92,6 +92,12 @@ export function collectBatches(runs) {
   );
 }
 
+/** A batch that the cap or the budget cut off is not broken: the next night tries it again. */
+const CUT_OFF = 'was cut off by the batch cap (or the shard budget); it will be tried again tomorrow';
+function reasonText(b) {
+  return b.reason === 'batch-budget' || b.reason === 'deadline' ? `${b.reason}: ${CUT_OFF}` : b.reason;
+}
+
 function coveredLine(agg) {
   const of = agg.filesTotal === null ? '' : ` of ${num(agg.filesTotal)}`;
   const parts = [`**Files covered:** ${num(agg.filesCovered)}${of}`];
@@ -137,7 +143,7 @@ export function renderSummary(agg, runs = [], { title = 'Backend mutation testin
     out.push('### Failed and discarded batches', '');
     out.push(table(
       ['Shard', 'Batch', 'Status', 'Reason', 'Minutes'],
-      notFinished.map((b) => [b.shard, b.key, b.status, b.reason, b.minutes ?? 0]),
+      notFinished.map((b) => [b.shard, b.key, b.status, reasonText(b), b.minutes ?? 0]),
     ), '');
     for (const b of notFinished) {
       const tail = (b.tail ?? []).join('\n');

@@ -63,6 +63,24 @@ export function writeProgress(file, progress) {
   writeFileAtomic(file, serializeProgress(progress));
 }
 
+/**
+ * Reads the keys of the batches that were cut off and have not finished since, the latest last. A
+ * missing file is an empty list. So is a damaged one: it only decides the order of the batches.
+ */
+export function readCutOff(file) {
+  try {
+    const keys = JSON.parse(readFileSync(file, 'utf8'));
+    return Array.isArray(keys) ? [...new Set(keys.filter((key) => typeof key === 'string'))] : [];
+  } catch (err) {
+    if (err.code === 'ENOENT' || err instanceof SyntaxError) return [];
+    throw err;
+  }
+}
+
+export function writeCutOff(file, keys) {
+  writeFileAtomic(file, `${JSON.stringify(keys, null, 2)}\n`);
+}
+
 /** Returns progress without the entries whose path is no longer a mutable file (renamed, deleted). */
 export function pruneProgress(progress, existingPaths) {
   const keep = new Set(existingPaths);
