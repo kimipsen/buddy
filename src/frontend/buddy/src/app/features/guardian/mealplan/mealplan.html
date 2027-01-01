@@ -31,7 +31,7 @@
       @if (features.enabled('mealplanAiAssistant')) {
         <a
           routerLink="/guardian/mealplan/ai-assistant"
-          class="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          class="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800"
         >
           {{ 'mealplan.aiAssistant.entryButton' | translate }}
         </a>
@@ -126,7 +126,7 @@
           </select>
           <button
             type="submit"
-            class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50"
+            class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800 disabled:opacity-50"
             [disabled]="sharing.busy() || !shareTargetGroupId()"
           >
             {{ 'mealplan.sharing.shareButton' | translate }}

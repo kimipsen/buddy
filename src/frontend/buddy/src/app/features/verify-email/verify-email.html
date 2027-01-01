@@ -8,7 +8,7 @@
       </h2>
       <button
         type="button"
-        class="mt-6 flex h-11 w-full items-center justify-center rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+        class="mt-6 flex h-11 w-full items-center justify-center rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800"
         (click)="goToApp()"
       >
         {{ 'verifyEmail.goToAppButton' | translate }}
@@ -19,7 +19,7 @@
       @if (isAuthenticated()) {
         <button
           type="button"
-          class="mt-6 flex h-11 w-full items-center justify-center rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50"
+          class="mt-6 flex h-11 w-full items-center justify-center rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800 disabled:opacity-50"
           [disabled]="verifying.busy()"
           (click)="verify()"
         >
@@ -39,7 +39,7 @@
         </p>
         <button
           type="button"
-          class="mt-6 flex h-11 w-full items-center justify-center rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          class="mt-6 flex h-11 w-full items-center justify-center rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800"
           (click)="logInToVerify()"
         >
           {{ 'verifyEmail.logInButton' | translate }}

@@ -78,7 +78,7 @@
           </select>
           <button
             type="button"
-            class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50"
+            class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800 disabled:opacity-50"
             [disabled]="shareState().status === 'busy' || !shareTargetGroupId()"
             (click)="shareWithGroup()"
           >
@@ -275,7 +275,7 @@
 
       <button
         type="submit"
-        class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50"
+        class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800 disabled:opacity-50"
         [disabled]="
           createState().status === 'busy' ||
           !newName().trim() ||
