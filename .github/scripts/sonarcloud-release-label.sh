@@ -9,6 +9,10 @@
 # and says how to add the label by hand. A VERSION event with the same name on any analysis of the
 # branch means "already labelled": exit 0 and no second label. Pre-releases (v1.9.0-rc.1) are skipped.
 #
+# An analysis holds one VERSION event. SonarCloud puts one named "not provided" on the newest analysis,
+# which at a release is usually the release itself: that event is renamed (update_event). Without one
+# the label is added (create_event). An analysis that already has another real version is left alone.
+#
 # Environment (the workflow sets only the first three):
 #   TAG             the pushed tag                              default $GITHUB_REF_NAME
 #   SONAR_TOKEN     user token with Administer on the project   none; never printed, never in argv
@@ -173,7 +177,7 @@ parse_page() {
   jq -c '[.analyses[]? | {
     key: (.key // ""),
     revision: (.revision // ""),
-    events: [.events[]? | {category: (.category // ""), name: (.name // "")}]
+    events: [.events[]? | {key: (.key // ""), category: (.category // ""), name: (.name // "")}]
   }]' "$body_file"
 }
 
@@ -185,6 +189,13 @@ parse_paging() {
 labelled_key() {
   jq -r --arg v "$1" \
     'first(.[] | select(any(.events[]; .category == "VERSION" and .name == $v)) | .key) // empty' \
+    <<< "$analyses"
+}
+
+# "<event key><tab><name>" of the VERSION event on the analysis with key $1, or nothing.
+version_event_of() {
+  jq -r --arg k "$1" \
+    'first(.[] | select(.key == $k) | .events[] | select(.category == "VERSION") | "\(.key)\t\(.name)") // empty' \
     <<< "$analyses"
 }
 
@@ -351,9 +362,21 @@ if [[ -n "$existing" ]]; then
   already_labelled "$existing"
 fi
 
-http POST /api/project_analyses/create_event \
-  --data-urlencode "analysis=$chosen_key" --data-urlencode "category=VERSION" \
-  --data-urlencode "name=$version"
+# The name SonarCloud gives the version of an analysis that was sent without one.
+placeholder="not provided"
+event="$(version_event_of "$chosen_key")"
+event_key="${event%%$'\t'*}"
+event_name="${event#*$'\t'}"
+if [[ -z "$event" ]]; then
+  http POST /api/project_analyses/create_event \
+    --data-urlencode "analysis=$chosen_key" --data-urlencode "category=VERSION" \
+    --data-urlencode "name=$version"
+elif [[ "$event_name" == "$placeholder" ]]; then
+  http POST /api/project_analyses/update_event \
+    --data-urlencode "event=$event_key" --data-urlencode "name=$version"
+else
+  fail "The analysis of ${chosen_revision:0:7} already has the version label ${event_name:0:80}, and an analysis can only have one. $version was not added."
+fi
 if ! is_success; then
   fail "SonarCloud did not add the version label ($(describe)). The token needs the Administer permission on $project. Add the label by hand: SonarCloud -> Activity -> the analysis of ${chosen_revision:0:7} -> its menu -> Add version $version."
 fi

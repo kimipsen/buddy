@@ -140,6 +140,9 @@ release tag `vX.Y.Z` is pushed: the tag `v1.9.0` adds the label `1.9.0`.
   script waits up to 15 minutes for it to appear. If it hasn't by the last check, it uses the
   oldest later analysis of `master` whose commit contains the tagged commit. If there is neither,
   the run fails and the message says how to add the label by hand.
+- **One version per analysis.** SonarCloud names the version of the newest analysis "not provided".
+  At a release that is usually the release's own analysis, so the script renames that label; an
+  analysis without one gets a new label. It never changes the label of another release.
 - **Pre-releases are skipped.** A tag such as `v1.9.0-rc.1` ends the run successfully without a
   label, so it doesn't reset "new code".
 - **Safe to run again.** If an analysis of the branch already has a version label with that
@@ -154,7 +157,7 @@ release tag `vX.Y.Z` is pushed: the tag `v1.9.0` adds the label `1.9.0`.
 - **When a run fails.** Read the error in the run's log and summary. Then run the workflow again
   from Actions > SonarCloud release label > Run workflow with the tag (for example `v1.9.0`), or
   add the label by hand: SonarCloud > Activity > the analysis of the release commit > its menu >
-  Add version.
+  Add version, or the pencil next to "not provided" if it has that label.
 - **Smoke check after merging.** Add the secret, then run the workflow by hand for a tag that is
   already labelled, such as `v1.8.2`. A green run saying the version "is already a version label"
   proves that the secret exists, that SonarCloud accepts the token and that the analysis search

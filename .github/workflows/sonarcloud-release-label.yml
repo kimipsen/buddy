@@ -28,11 +28,12 @@ jobs:
       group: sonarcloud-release-label-${{ inputs.tag || github.ref_name }}
       cancel-in-progress: false
     steps:
+      # Not the tag's own files: a tag older than this workflow doesn't have the script. Full history
+      # includes every tag and branch, which is what the script looks the release up in.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-          ref: refs/tags/${{ inputs.tag || github.ref_name }}
 
       # The values reach the script through env, never through the run text.
       - name: Label the release

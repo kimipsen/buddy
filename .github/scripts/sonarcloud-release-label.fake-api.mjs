@@ -15,7 +15,9 @@
 //                 or an event with `fromRound: N` is visible from the Nth fetch round on. A fetch
 //                 round is a request for page 1, so paging does not shift N.
 //   search        {pageSize, overstateTotal, ignorePage, failRounds: [n], failStatus, alwaysStatus}
-//   createEvent   {status, body, echoAuth}             echoAuth puts the Authorization header in the body
+//   createEvent   {status, body, echoAuth}             echoAuth puts the Authorization header in the body.
+//                 Without a status of its own it answers 400 for an analysis that has a VERSION event.
+//   updateEvent   {status, body}                       answers 404 for an event that does not exist
 //
 // Log line: {method, path, query, form, round, auth, leak}.
 import { createServer } from 'node:http';
@@ -101,13 +103,26 @@ const server = createServer((req, res) => {
       return send(res, 200, searchBody(query));
     }
     if (url.pathname === '/api/project_analyses/create_event' && req.method === 'POST') {
-      const c = scenario.createEvent ?? { status: 200, body: { event: { key: 'E1' } } };
+      const c = scenario.createEvent ?? {};
+      const target = (scenario.analyses ?? []).find((a) => a.key === form.analysis);
+      const taken = (target?.events ?? []).filter(visible).some((e) => e.category === 'VERSION');
+      if (c.status === undefined && taken) {
+        return send(res, 400, { errors: [{ msg: 'A version event already exists on this analysis' }] });
+      }
       const body = { ...(c.body ?? {}) };
       if (c.echoAuth) {
         body.errors = [...(body.errors ?? []), { msg: `bad credentials ${authHeader}` }];
         body.debug = authHeader;
       }
       return send(res, c.status ?? 200, body);
+    }
+    if (url.pathname === '/api/project_analyses/update_event' && req.method === 'POST') {
+      const u = scenario.updateEvent ?? {};
+      const known = (scenario.analyses ?? []).flatMap((a) => a.events ?? []).filter(visible);
+      if (u.status === undefined && !known.some((e) => e.key === form.event)) {
+        return send(res, 404, { errors: [{ msg: 'Event not found' }] });
+      }
+      return send(res, u.status ?? 200, u.body ?? { event: { key: form.event, name: form.name } });
     }
     return send(res, 404, { errors: [{ msg: 'not found' }] });
   });

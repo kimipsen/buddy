@@ -74,8 +74,7 @@ scen() {
     jq -n --argjson a "$analyses" --argjson x "$extra" --arg t "$FAKE_TOKEN" \
       '{token: $t, project: "kimipsen_buddy", branch: "master",
         validate: {status: 200, body: {valid: true}},
-        analyses: $a,
-        createEvent: {status: 200, body: {event: {key: "E1", category: "VERSION"}}}} * $x'
+        analyses: $a} * $x'
   } > "$f"
 }
 
@@ -194,6 +193,13 @@ created() { # created <analysis> <name>: exactly one create_event with these val
       [.[] | select(.path == "/api/project_analyses/create_event")]
       | length == 1 and .[0].method == "POST" and .[0].auth == true
         and .[0].form.analysis == $a and .[0].form.category == "VERSION" and .[0].form.name == $v' "$rd/log"
+}
+updated() { # updated <event key> <name>: exactly one update_event with these values, and no create_event
+  jq -e -s --arg e "$1" --arg v "$2" '
+      ([.[] | select(.path == "/api/project_analyses/create_event")] | length == 0)
+      and ([.[] | select(.path == "/api/project_analyses/update_event")]
+           | length == 1 and .[0].method == "POST" and .[0].auth == true
+             and .[0].form.event == $e and .[0].form.name == $v)' "$rd/log"
 }
 validated_first() {
   jq -e -s '[.[].path] | .[0] == "/api/authentication/validate"
@@ -323,11 +329,50 @@ expect "no create_event" calls_is /api/project_analyses/create_event 0
 expect "diagnostic line" diag_line
 finish
 
-begin "5  already labelled: another version name does not block"
-scen "$root/labelled3.json" "$(arr "$(an A2 "$C2" "$(ver 1.8.2)")" "$(an A1 "$C1")")"
+begin "5  already labelled: an older release's label on another analysis does not block"
+scen "$root/labelled3.json" "$(arr "$(an A2 "$C2")" "$(an A1 "$C1" "$(ver 1.8.2)")")"
 run v1.9.0 "$root/labelled3.json"
 expect "exit 0" st 0
 expect "created on A2" created A2 1.9.0
+finish
+
+begin "5b placeholder: the release is the newest analysis, its \"not provided\" is renamed"
+scen "$root/placeholder.json" "$(arr "$(an A2 "$C2" "$(ver "not provided")")" "$(an A1 "$C1" "$(ver 1.8.2)")")"
+run v1.9.0 "$root/placeholder.json"
+expect "exit 0" st 0
+expect "update_event on the placeholder, no create_event" updated "EV-not provided" 1.9.0
+expect "labelled line" has "labelled analysis A2 (${C2:0:7}) as version 1.9.0"
+finish
+
+begin "5b placeholder: on a newer analysis it is left alone"
+scen "$root/placeholder2.json" "$(arr "$(an A3 "$C3" "$(ver "not provided")")" "$(an A2 "$C2")" "$(an A1 "$C1")")"
+run v1.9.0 "$root/placeholder2.json"
+expect "exit 0" st 0
+expect "created on A2" created A2 1.9.0
+expect "no update_event" calls_is /api/project_analyses/update_event 0
+finish
+
+begin "5b placeholder: it moves to a newer analysis between the first fetch and the write"
+scen "$root/placeholder3.json" "$(arr "$(an A3 "$C3" "$(ver "not provided")" 2)" "$(an A2 "$C2")" "$(an A1 "$C1")")"
+run v1.9.0 "$root/placeholder3.json"
+expect "exit 0" st 0
+expect "created on A2" created A2 1.9.0
+finish
+
+begin "5b placeholder: update_event rejected with 403"
+scen "$root/placeholder4.json" "$(arr "$(an A2 "$C2" "$(ver "not provided")")")" '{"updateEvent": {"status": 403, "body": {"errors": [{"msg": "Insufficient privileges"}]}}}'
+run v1.9.0 "$root/placeholder4.json"
+expect "exit 1" st 1
+expect "status and API message" error_has "HTTP 403: Insufficient privileges"
+finish
+
+begin "5c another release's label on the same analysis is never overwritten"
+scen "$root/other.json" "$(arr "$(an A2 "$C2" "$(ver 1.8.2)")" "$(an A1 "$C1")")"
+run v1.9.0 "$root/other.json"
+expect "exit 1" st 1
+expect "names the label that is there" error_has "already has the version label 1.8.2"
+expect "no create_event" calls_is /api/project_analyses/create_event 0
+expect "no update_event" calls_is /api/project_analyses/update_event 0
 finish
 
 begin "5  already labelled: appears between the first fetch and the write (re-check)"
