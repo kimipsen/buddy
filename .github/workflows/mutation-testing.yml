@@ -671,6 +671,9 @@ jobs:
               skip)
                 skipped=$((skipped + 1))
                 ;;
+              defer)
+                deferred=$((deferred + 1))
+                ;;
               *)
                 failures+=("unknown action '$type' for $key")
                 ;;

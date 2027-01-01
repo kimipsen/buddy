@@ -180,3 +180,16 @@ test('frontend-tests.yml runs on changes to the mutation workflow, in both filte
   assert.ok(pr.includes(entry));
   assert.ok(push.includes(entry));
 });
+
+test('the backend-issues shell loop has its own branch for every action type planSync can return', () => {
+  const update = step(job('backend-issues'), 'Update backend findings issues');
+  const caseAt = update.indexOf('case "$type" in');
+  assert.ok(caseAt >= 0, 'case "$type" in not found');
+  const block = update.slice(caseAt, update.indexOf('esac', caseAt));
+  const labels = [...block.matchAll(/^ {14}([a-z+*]+)\)\s*$/gm)].map((m) => m[1]);
+  // Hard-coded: mutation-issue.mjs documents these types in a comment above planSync but does not export them.
+  for (const type of ['create', 'edit', 'reopen+edit', 'close', 'skip', 'defer']) {
+    assert.ok(labels.includes(type), `no '${type})' branch; found: ${labels.join(', ')}`);
+  }
+  assert.ok(labels.indexOf('defer') < labels.indexOf('*'), 'defer must not be left to the *) fallback');
+});
