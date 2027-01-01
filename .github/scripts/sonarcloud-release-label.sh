@@ -24,6 +24,8 @@
 #   SONAR_BRANCH    branch whose analyses count                 default master
 #   WAIT_SECONDS    wait for the analysis of the tagged commit  default 900
 #   POLL_SECONDS    pause between polls                         default 30
+#   RETRY_SECONDS   pause before a request that must succeed is tried again (4 tries)
+#                                                               default 15
 #   MAX_PAGES       upper bound on search pages per fetch       default 50
 #   GITHUB_STEP_SUMMARY  the usual GitHub Actions file          default /dev/null
 #
@@ -47,6 +49,7 @@ project="${SONAR_PROJECT:-kimipsen_buddy}"
 branch="${SONAR_BRANCH:-master}"
 wait_seconds="${WAIT_SECONDS:-900}"
 poll_seconds="${POLL_SECONDS:-30}"
+retry_seconds="${RETRY_SECONDS:-15}"
 max_pages="${MAX_PAGES:-50}"
 summary_file="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
@@ -113,6 +116,7 @@ fi
 
 [[ "$wait_seconds" =~ ^[0-9]+$ ]] || fail "WAIT_SECONDS must be a whole number"
 [[ "$poll_seconds" =~ ^[0-9]+$ ]] || fail "POLL_SECONDS must be a whole number"
+[[ "$retry_seconds" =~ ^[0-9]+$ ]] || fail "RETRY_SECONDS must be a whole number"
 [[ "$max_pages" =~ ^[0-9]+$ ]] || fail "MAX_PAGES must be a whole number"
 ((poll_seconds >= 1)) || fail "POLL_SECONDS must be at least 1"
 ((max_pages >= 1)) || fail "MAX_PAGES must be at least 1"
@@ -165,6 +169,7 @@ describe() {
 }
 
 is_success() { [[ "$http_code" =~ ^2[0-9][0-9]$ ]]; }
+max_tries=4
 is_retryable() { [[ "$http_code" == 000 || "$http_code" == 429 || "$http_code" =~ ^5[0-9][0-9]$ ]]; }
 
 # ---------------------------------------------------------------------------------------------
@@ -218,7 +223,17 @@ short_revisions() {
 # ---------------------------------------------------------------------------------------------
 # Token check before any wait (D6): project_analyses/search is public, so it proves nothing.
 # ---------------------------------------------------------------------------------------------
-http GET /api/authentication/validate
+for ((try = 1; try <= max_tries; try++)); do
+  http GET /api/authentication/validate
+  if ! is_retryable; then
+    break
+  fi
+  if ((try == max_tries)); then
+    fail "SonarCloud could not be reached to check SONAR_TOKEN ($(describe)). The token itself may be fine; run the workflow again later."
+  fi
+  echo "token check failed ($(describe)); trying again in ${retry_seconds}s"
+  sleep "$retry_seconds"
+done
 if ! is_success || ! jq -e '.valid == true' "$body_file" > /dev/null 2>&1; then
   fail "SonarCloud did not accept SONAR_TOKEN ($(describe)). Check that the secret holds a valid user token."
 fi
@@ -246,7 +261,10 @@ fetch_analyses() {
     if ! page="$(parse_page)"; then
       fail "SonarCloud answered the analysis search with something that is not the expected JSON."
     fi
-    all="$(jq -c -n --argjson a "$all" --argjson b "$page" '$a + $b')"
+    # Through stdin: one argument can hold 128 KiB, which about 1,300 analyses fill.
+    if ! all="$(printf '%s\n%s\n' "$all" "$page" | jq -c -s 'add')"; then
+      fail "Could not combine the pages of the analysis search."
+    fi
     n="$(jq 'length' <<< "$page")"
     if ((n == 0)); then
       break
@@ -264,6 +282,21 @@ fetch_analyses() {
     p=$((p + 1))
   done
   analyses="$all"
+}
+
+# fetch_analyses for the moments with no later poll to fall back on: retries a passing error.
+fetch_analyses_now() {
+  local try
+  for ((try = 1; try <= max_tries; try++)); do
+    if fetch_analyses; then
+      return 0
+    fi
+    if ((try < max_tries)); then
+      echo "search failed ($last_error); trying again in ${retry_seconds}s"
+      sleep "$retry_seconds"
+    fi
+  done
+  return 1
 }
 
 fetched_branch=0
@@ -316,7 +349,11 @@ existing=""
 exact=""
 
 for ((attempt = 1; attempt <= attempts; attempt++)); do
-  if fetch_analyses; then
+  fetch=fetch_analyses
+  if ((attempt == attempts)); then
+    fetch=fetch_analyses_now
+  fi
+  if "$fetch"; then
     searched="$(count_analyses)"
     considered="$(short_revisions)"
     exact="$(exact_key "$tag_sha")"
@@ -354,7 +391,7 @@ fi
 # ---------------------------------------------------------------------------------------------
 # Label (D4): look again right before writing, so a concurrent run cannot add it twice.
 # ---------------------------------------------------------------------------------------------
-if ! fetch_analyses; then
+if ! fetch_analyses_now; then
   fail "Could not check for an existing label before writing it ($last_error). Run the workflow again."
 fi
 existing="$(labelled_key "$version")"

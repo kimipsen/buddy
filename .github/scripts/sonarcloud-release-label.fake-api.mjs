@@ -10,7 +10,8 @@
 //   token         the fake token; the log says whether Authorization equals "Bearer <token>" and
 //                 whether the token appears anywhere in the URL or body
 //   project,branch  what `search` must be asked for; anything else answers an empty list
-//   validate      {status, body}                       for GET /api/authentication/validate
+//   validate      {status, body, failTimes}            for GET /api/authentication/validate; the first
+//                 failTimes requests answer 503
 //   analyses      newest first; {key, revision?, date, events: [{key, category, name}]}. An analysis
 //                 or an event with `fromRound: N` is visible from the Nth fetch round on. A fetch
 //                 round is a request for page 1, so paging does not shift N.
@@ -37,6 +38,7 @@ const scenario = JSON.parse(text);
 const token = scenario.token ?? '';
 const search = scenario.search ?? {};
 let round = 0;
+let validations = 0;
 
 const visible = (o) => !o.fromRound || o.fromRound <= round;
 const strip = ({ fromRound, ...rest }) => rest;
@@ -91,6 +93,10 @@ const server = createServer((req, res) => {
 
     if (url.pathname === '/api/authentication/validate' && req.method === 'GET') {
       const v = scenario.validate ?? { status: 200, body: { valid: true } };
+      validations += 1;
+      if (validations <= (v.failTimes ?? 0)) {
+        return send(res, 503, { errors: [{ msg: 'maintenance' }] });
+      }
       return send(res, v.status ?? 200, v.body ?? { valid: true });
     }
     if (isSearch && req.method === 'GET') {

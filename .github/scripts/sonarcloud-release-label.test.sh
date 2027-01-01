@@ -123,7 +123,7 @@ run() {
   local vars=(
     "PATH=$root/shim:$PATH" "HOME=$rd" "GIT_CONFIG_GLOBAL=/dev/null" "GIT_CONFIG_SYSTEM=/dev/null"
     "CURL_ARGV_FILE=$rd/argv" "GITHUB_STEP_SUMMARY=$rd/summary"
-    "SONAR_HOST_URL=http://127.0.0.1:$(cat "$rd/port")" "WAIT_SECONDS=2" "POLL_SECONDS=1" "TAG=$tag"
+    "SONAR_HOST_URL=http://127.0.0.1:$(cat "$rd/port")" "WAIT_SECONDS=2" "POLL_SECONDS=1" "RETRY_SECONDS=0" "TAG=$tag"
   )
   local extra=()
   for arg in "$@"; do
@@ -491,6 +491,15 @@ expect "manual route" error_has "Activity"
 expect "never past page 3" logq 'all(.[] | select(.path == "/api/project_analyses/search"); (.query.p | tonumber) <= 3)'
 finish
 
+begin "9  paging: 2,000 analyses, more than one argument can hold"
+jq -n --arg t "$FAKE_TOKEN" --arg c2 "$C2" '{token: $t, search: {pageSize: 500}, analyses:
+  ([range(1999) | {key: "00000000-0000-0000-0000-\(. + 100000)", revision: "1234567890abcdef1234567890abcdef12345678", events: []}]
+   + [{key: "A2", revision: $c2, events: []}])}' > "$root/many.json"
+run v1.9.0 "$root/many.json" WAIT_SECONDS=0
+expect "exit 0" st 0
+expect "created on A2" created A2 1.9.0
+finish
+
 # === 10. tag shape ===========================================================================
 begin "10 tag shape: latest"
 run latest "$root/exact.json"
@@ -542,6 +551,36 @@ run v1.9.0 "$root/retry.json"
 expect "exit 0" st 0
 expect "created on A2" created A2 1.9.0
 expect "the failure was reported" has "search failed"
+finish
+
+begin "13 search errors: a 500 in the only attempt is retried"
+scen "$root/retry2.json" "$history" '{"search": {"failRounds": [1, 2], "failStatus": 500}}'
+run v1.9.0 "$root/retry2.json" WAIT_SECONDS=0
+expect "exit 0" st 0
+expect "created on A2" created A2 1.9.0
+finish
+
+begin "13 search errors: a 502 in the check right before writing is retried"
+scen "$root/retry3.json" "$history" '{"search": {"failRounds": [2], "failStatus": 502}}'
+run v1.9.0 "$root/retry3.json"
+expect "exit 0" st 0
+expect "created on A2" created A2 1.9.0
+finish
+
+begin "13 token check: a 503 is retried"
+scen "$root/validate503.json" "$history" '{"validate": {"failTimes": 2}}'
+run v1.9.0 "$root/validate503.json"
+expect "exit 0" st 0
+expect "created on A2" created A2 1.9.0
+finish
+
+begin "13 token check: a lasting 503 does not blame the token"
+scen "$root/validate503b.json" "$history" '{"validate": {"failTimes": 99}}'
+run v1.9.0 "$root/validate503b.json"
+expect "exit 1" st 1
+expect "says it could not be reached" error_has "could not be reached"
+expect "does not say the token was refused" hasnt "did not accept"
+expect "gives up after four tries" calls_is /api/authentication/validate 4
 finish
 
 for code in 401 403; do
