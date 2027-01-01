@@ -126,6 +126,48 @@ Both deploy paths can run these images instead of building: `task deploy:pull` o
 ([deploy/README.md](../deploy/README.md), step 4) and `BUDDY_IMAGE_VERSION` in
 `deploy/azure/.env` ([deploy/README-azure.md](../deploy/README-azure.md), step 3).
 
+## SonarCloud version label
+
+SonarCloud only knows a version if it is added to an analysis. A version label makes "new code"
+start at the release instead of at an older date, and shows in SonarCloud's activity list which
+analysis belongs to which release.
+[`sonarcloud-release-label.yml`](../.github/workflows/sonarcloud-release-label.yml) adds it when a
+release tag `vX.Y.Z` is pushed: the tag `v1.9.0` adds the label `1.9.0`.
+
+- **Separate workflow.** It is not part of `publish-images.yml`, so a SonarCloud problem can't stop
+  a release. Its `GITHUB_TOKEN` only has `contents: read`, and it only runs in `kimipsen/buddy`.
+- **Which analysis.** The analysis of branch `master` whose revision is the tagged commit. The
+  script waits up to 15 minutes for it to appear. If it hasn't by the last check, it uses the
+  oldest later analysis of `master` whose commit contains the tagged commit. If there is neither,
+  the run fails and the message says how to add the label by hand.
+- **One version per analysis.** SonarCloud names the version of the newest analysis "not provided".
+  At a release that is usually the release's own analysis, so the script renames that label; an
+  analysis without one gets a new label. It never changes the label of another release.
+- **Pre-releases are skipped.** A tag such as `v1.9.0-rc.1` ends the run successfully without a
+  label, so it doesn't reset "new code".
+- **Safe to run again.** If an analysis of the branch already has a version label with that
+  name, the run ends successfully and adds no second one. The script checks again right before
+  it writes, so two runs at once don't add it twice.
+- **The `SONAR_TOKEN` secret.** The maintainer creates it; agents and the workflow never do.
+  Create a SonarCloud user token (My Account > Security) for a user who has the Administer
+  permission on the project `kimipsen_buddy`, and store it as the repository secret `SONAR_TOKEN`
+  (Settings > Secrets and variables > Actions). Only this workflow uses it, and the script never
+  prints it. To rotate it, create a new token, replace the secret and revoke the old token. Without
+  the secret, the run fails with a message that says so.
+- **When a run fails.** Read the error in the run's log and summary. Then run the workflow again
+  from Actions > SonarCloud release label > Run workflow with the tag (for example `v1.9.0`), or
+  add the label by hand: SonarCloud > Activity > the analysis of the release commit > its menu >
+  Add version, or the pencil next to "not provided" if it has that label.
+- **Smoke check after merging.** Add the secret, then run the workflow by hand for a tag that is
+  already labelled, such as `v1.8.2`. A green run saying the version "is already a version label"
+  proves that the secret exists, that SonarCloud accepts the token and that the analysis search
+  works. It does not prove that the token has the Administer permission, because nothing is
+  written. That is only proved by the next release getting its label.
+- **Tests.** `bash .github/scripts/sonarcloud-release-label.test.sh` runs the script against a
+  local stub of the SonarCloud API, with no network, token or secret.
+  [`sonarcloud-release-label-tests.yml`](../.github/workflows/sonarcloud-release-label-tests.yml)
+  runs it when a pull request changes the script or the workflows.
+
 ## Finding out about new releases
 
 A running installation never checks for updates. The operator watches the repository's
