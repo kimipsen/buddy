@@ -11,4 +11,6 @@
 // See docs/frontend/accessibility.md#blocking.
 import type { Blocking } from './report.ts';
 
-export const BLOCKING: Blocking = [];
+// Every screen is clean: two identical full runs (CI runs 53205662375 and 53206972775, on commit
+// e616e12a) had 0 errors on all 236 screen variants.
+export const BLOCKING: Blocking = 'all';

@@ -292,7 +292,10 @@ test.describe('names in the list', () => {
         buildScreens().map((screen) => screen.name),
       ),
     ).toEqual([]);
-    expect(BLOCKING).toEqual([]);
+  });
+
+  test('the real list is not empty', () => {
+    expect(BLOCKING === 'all' || BLOCKING.length > 0).toBe(true);
   });
 
   test('the known skips are the expected skips', () => {
@@ -399,8 +402,11 @@ test.describe('gate.ts', () => {
   });
 
   test('uses blocking.ts when no list is given', () => {
-    expect(gate(json(broken)).code).toBe(0);
-    expect(gate(json(broken)).out).toContain('Blocking: 0 clean screens, 0 failing groups');
+    const run = gate(json(broken));
+
+    expect(run.code === 1).toBe(blockingErrors(broken, BLOCKING).failed);
+    expect(run.code).toBe(BLOCKING === 'all' || BLOCKING.includes('a') ? 1 : 0);
+    expect(run.out).toContain('Blocking: ');
   });
 
   test('fails a name in the list that is no screen', () => {

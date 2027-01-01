@@ -704,8 +704,12 @@ describe('accessibility report: blocking', () => {
     expect(unknownBlocking(['a', 'typo'], screens)).toEqual(['typo']);
   });
 
-  it('never fails while the list is empty, and names only real screens', () => {
-    expect(blockingErrors(run(finding()), BLOCKING).failed).toBe(false);
+  it('is not empty, fails on an error on a listed screen, and names only real screens', () => {
+    expect(BLOCKING === 'all' || BLOCKING.length > 0).toBe(true);
+    expect(blockingErrors(run(), BLOCKING).failed).toBe(false);
+    expect(blockingErrors(run(finding()), BLOCKING).failed).toBe(
+      BLOCKING === 'all' || BLOCKING.includes('a'),
+    );
     expect(
       unknownBlocking(
         BLOCKING,
