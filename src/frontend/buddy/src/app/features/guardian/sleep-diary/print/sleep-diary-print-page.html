@@ -57,13 +57,17 @@
       class="mx-auto my-8 w-full max-w-[297mm] bg-white p-4 shadow-sm dark:bg-slate-900 sm:p-[10mm] print:m-0 print:max-w-none print:bg-white print:p-0 print:text-black print:shadow-none"
     >
       <header class="mb-4">
-        <p class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 print:text-black">
+        <p
+          class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 print:text-black"
+        >
           {{ 'sleepDiary.shared.eyebrow' | translate }}
         </p>
         <h1 class="text-xl font-semibold">
           {{ 'sleepDiary.shared.title' | translate: { name: childName() } }}
         </h1>
-        <p class="text-sm text-slate-600 dark:text-slate-300 print:text-black">{{ periodLabel() }}</p>
+        <p class="text-sm text-slate-600 dark:text-slate-300 print:text-black">
+          {{ periodLabel() }}
+        </p>
       </header>
       <app-sleep-diary-sheet
         [days]="period.days"
