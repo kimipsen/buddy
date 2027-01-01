@@ -79,7 +79,7 @@
               >
                 {{ day.label }}
                 @if (isPastDay(day.date)) {
-                  <span class="ml-1 text-xs font-medium text-slate-400">{{
+                  <span class="ml-1 text-xs font-medium text-slate-500 dark:text-slate-400">{{
                     'mealplan.assign.pastDay' | translate
                   }}</span>
                 }
@@ -109,7 +109,7 @@
                         @if (!readOnly() && !isPastDay(day.date)) {
                           <div
                             cdkDragHandle
-                            class="pointer-events-auto absolute inset-y-0 right-1.5 flex cursor-grab items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                            class="pointer-events-auto absolute inset-y-0 right-1.5 flex cursor-grab items-center text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
                             [title]="'mealplan.assign.dragHint' | translate"
                           >
                             <span aria-hidden="true">⠿</span>
@@ -147,7 +147,7 @@
           <h4 class="text-sm font-semibold text-slate-700 dark:text-slate-300">
             {{ day.label }}
             @if (isPastDay(day.date)) {
-              <span class="ml-1 text-xs font-medium text-slate-400">{{
+              <span class="ml-1 text-xs font-medium text-slate-500 dark:text-slate-400">{{
                 'mealplan.assign.pastDay' | translate
               }}</span>
             }

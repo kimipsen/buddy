@@ -17,12 +17,13 @@
           class="flex min-h-[6rem] flex-col items-stretch gap-1 bg-white dark:bg-slate-900 p-1.5 text-left transition hover:bg-slate-50 dark:hover:bg-slate-800"
           [class.bg-slate-50]="!day.isCurrentMonth"
           [class.dark:bg-slate-800]="!day.isCurrentMonth"
-          [class.text-slate-400]="!day.isCurrentMonth"
+          [class.text-slate-500]="!day.isCurrentMonth"
+          [class.dark:text-slate-400]="!day.isCurrentMonth"
           (click)="selectDay(day.date)"
         >
           <span
             class="inline-flex size-6 items-center justify-center self-start rounded-full text-xs font-semibold"
-            [class.bg-emerald-600]="day.date === today()"
+            [class.bg-emerald-700]="day.date === today()"
             [class.text-white]="day.date === today()"
           >
             {{ day.label }}

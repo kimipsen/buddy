@@ -979,7 +979,7 @@ describe('ManageTasks', () => {
       findButtonByText(compiled, 'Edit subtasks')!.click();
       await settle(fixture);
 
-      const durations = Array.from(compiled.querySelectorAll('span.text-slate-400'))
+      const durations = Array.from(compiled.querySelectorAll('span.text-slate-500'))
         .map((span) => span.textContent?.trim() ?? '')
         .filter((text) => text.startsWith('·'));
       expect(durations).toEqual(['· 35m', '· 1h', '· 1h 30m']);

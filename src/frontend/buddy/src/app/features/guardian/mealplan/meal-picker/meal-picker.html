@@ -74,13 +74,13 @@
       }
 
       @if (showEatingOutHint()) {
-        <li class="px-3 py-1.5 text-xs text-slate-400 dark:text-slate-500">
+        <li class="px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400">
           {{ 'mealplan.eatingOut.pickerEmptyHint' | translate }}
         </li>
       }
 
       @if (filteredMeals().length === 0) {
-        <li class="px-3 py-1.5 text-sm text-slate-400">
+        <li class="px-3 py-1.5 text-sm text-slate-500 dark:text-slate-400">
           {{ 'mealplan.picker.noMatches' | translate }}
         </li>
       }

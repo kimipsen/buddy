@@ -1452,7 +1452,7 @@ export async function seedDemoFamily(): Promise<DemoFamily> {
       ],
     });
     await api.put(`/print-templates/${template.id}/colors`, {
-      colors: [{ guardianId: jonas.id, color: '#f97316' }],
+      colors: [{ guardianId: jonas.id, color: '#c2410c' }],
     });
     await api.put(`/print-templates/${template.id}/babysitter-colors`, {
       colors: [{ guardianId: me.id, babysitterId: maja.id, color: '#a855f7' }],

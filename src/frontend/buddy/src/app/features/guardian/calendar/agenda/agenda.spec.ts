@@ -1812,8 +1812,8 @@ describe('CalendarAgenda', () => {
 
     const padding = findButtonByText(grid as HTMLElement, '27')!;
     const inMonth = findButtonByText(grid as HTMLElement, '10')!;
-    expect(padding.classList).toContain('text-slate-400');
-    expect(inMonth.classList).not.toContain('text-slate-400');
+    expect(padding.classList).toContain('text-slate-500');
+    expect(inMonth.classList).not.toContain('text-slate-500');
   });
 
   it('labels each day of the week view with its short weekday, month and day', async () => {

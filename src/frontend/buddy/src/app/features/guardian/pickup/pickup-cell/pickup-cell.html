@@ -43,7 +43,9 @@
         }
       </select>
       @if (siblings().length === 0) {
-        <p class="text-xs text-slate-400">{{ 'pickup.cell.noSiblings' | translate }}</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400">
+          {{ 'pickup.cell.noSiblings' | translate }}
+        </p>
       }
     }
 
@@ -102,7 +104,7 @@
         </p>
       }
       @if (babysitters().length === 0 && features.enabled('babysitters')) {
-        <p class="text-xs text-slate-400">
+        <p class="text-xs text-slate-500 dark:text-slate-400">
           {{ 'pickup.cell.noBabysitters' | translate }}
           <a
             routerLink="/guardian/babysitters"
@@ -195,7 +197,7 @@
 } @else {
   <button
     type="button"
-    class="w-full rounded-lg border border-dashed border-slate-300 dark:border-slate-600 px-2 py-1.5 text-left text-sm text-slate-400 hover:border-slate-400 dark:hover:border-slate-500 hover:text-slate-600 dark:hover:text-slate-300 disabled:opacity-50"
+    class="w-full rounded-lg border border-dashed border-slate-300 dark:border-slate-600 px-2 py-1.5 text-left text-sm text-slate-500 dark:text-slate-400 hover:border-slate-400 dark:hover:border-slate-500 hover:text-slate-600 dark:hover:text-slate-300 disabled:opacity-50"
     [disabled]="disabled() || saving()"
     (click)="startEditing()"
   >
