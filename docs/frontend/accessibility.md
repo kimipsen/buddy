@@ -207,11 +207,37 @@ Mailpit) fails the check.
 
 ## Findings
 
-Findings at the time of the pull request, from a local run of `task test:a11y` (grouped, taken from
-`report.md`). Fixing them is [#380](https://github.com/kimipsen/buddy/issues/380).
+The state on 2027-01-01, from the check's [CI run on pull request #433](https://github.com/kimipsen/buddy/actions/runs/53169054637) (axe-core
+4.14.1): 236 screens checked (59 in four variants), 199 errors, 1605 to judge, 8 skipped (the two
+Keycloak screens above), none failed or missing. An element that has the same problem on several
+screens counts once. Fixing them is [#380](https://github.com/kimipsen/buddy/issues/380); for the state today, run the check.
 
-_Not yet recorded._ The devcontainer stack (Postgres, Keycloak, Mailpit) was not reachable when this
-was written, so `task test:a11y` has not run against the real app. After the first run, replace
-this paragraph with the dated Errors and To judge tables from `report.md` and the counts (screens
-checked, errors, to judge, skipped). The first CI run's `a11y-report` artifact holds the same
-report.
+### Errors
+
+| Rule                                                                                                                                                                          | Impact  | Elements | Screens | Where                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | -------- | ------- | ---------------------------------------------------- |
+| [color-contrast](https://dequeuniversity.com/rules/axe/4.14/color-contrast): Elements must meet minimum color contrast ratio thresholds                                       | serious | 178      | 47      | see the [full list](accessibility-findings.md)       |
+| [label-content-name-mismatch](https://dequeuniversity.com/rules/axe/4.14/label-content-name-mismatch): Elements must have their visible text as part of their accessible name | serious | 8        | 2       | `guardian-task-library`, `overlay-house-rule-editor` |
+| [target-size](https://dequeuniversity.com/rules/axe/4.14/target-size): All touch targets must be 24px large, or leave sufficient space                                        | serious | 7        | 2       | `guardian-dashboard`, `guardian-task-library`        |
+| [scrollable-region-focusable](https://dequeuniversity.com/rules/axe/4.14/scrollable-region-focusable): Scrollable region must have keyboard access                            | serious | 6        | 6       | see the [full list](accessibility-findings.md)       |
+
+Every error with its element and screens is in [accessibility-findings.md](accessibility-findings.md).
+The screens with the most are `guardian-calendar` (32), `child-calendar` (27), `guardian-task-library` (17), `guardian-dashboard` (13), `guardian-sleep-diary` (12), `guardian-night-duty` (10), `guardian-feelings` (10), `guardian-medicine-effects` (9).
+
+### To judge
+
+| Rule                                                                                                                                                                          | Impact   | Elements | Screens | Where                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | -------- | ------- | ----------------------------------------------------------- |
+| [region](https://dequeuniversity.com/rules/axe/4.14/region): All page content should be contained by landmarks                                                                | moderate | 966      | 33      | see the report                                              |
+| [color-contrast](https://dequeuniversity.com/rules/axe/4.14/color-contrast): Elements must meet minimum color contrast ratio thresholds                                       | serious  | 424      | 38      | see the report                                              |
+| [label-content-name-mismatch](https://dequeuniversity.com/rules/axe/4.14/label-content-name-mismatch): Elements must have their visible text as part of their accessible name | serious  | 203      | 8       | see the report                                              |
+| [tabindex](https://dequeuniversity.com/rules/axe/4.14/tabindex): Elements should not have tabindex greater than zero                                                          | serious  | 4        | 1       | `keycloak-login`                                            |
+| [aria-valid-attr-value](https://dequeuniversity.com/rules/axe/4.14/aria-valid-attr-value): ARIA attributes must conform to valid values                                       | critical | 2        | 1       | `keycloak-login`                                            |
+| [heading-order](https://dequeuniversity.com/rules/axe/4.14/heading-order): Heading levels should only increase by one                                                         | moderate | 2        | 2       | `guardian-house-rules-print-group`, `guardian-task-library` |
+| [bypass](https://dequeuniversity.com/rules/axe/4.14/bypass): Page must have means to bypass repeated blocks                                                                   | serious  | 1        | 1       | `guardian-print-sheet`                                      |
+| [empty-table-header](https://dequeuniversity.com/rules/axe/4.14/empty-table-header): Table header text should not be empty                                                    | minor    | 1        | 2       | `guardian-mealplan`, `guardian-pickup`                      |
+| [landmark-one-main](https://dequeuniversity.com/rules/axe/4.14/landmark-one-main): Document should have one main landmark                                                     | moderate | 1        | 33      | see the report                                              |
+| [page-has-heading-one](https://dequeuniversity.com/rules/axe/4.14/page-has-heading-one): Page should contain a level-one heading                                              | moderate | 1        | 3       | `guardian-print-sheet`, `invite-group`, `invite-guardian`   |
+
+Most `region` rows have one cause, the missing `main` landmark (`landmark-one-main`). The elements are
+in `report.md` of a run.

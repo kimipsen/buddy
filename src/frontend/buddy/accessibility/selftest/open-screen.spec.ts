@@ -28,6 +28,7 @@ function options(projectName: string, extra: Partial<Parameters<typeof openAndCh
     demo: DEMO,
     theme: 'light' as const,
     project: viewport(projectName),
+    // Well over 500 ms: that is how long a page must be quiet before it counts as idle.
     timeout: 2_000,
     ...extra,
   };
@@ -75,7 +76,7 @@ test('a waitFor text that never shows rejects', async ({ page }, testInfo) => {
     openAndCheck(
       page,
       pageScreen('/', { waitFor: 'Text that is not on the page' }),
-      options(testInfo.project.name, { timeout: 500 }),
+      options(testInfo.project.name),
     ),
   ).rejects.toThrow(/Text that is not on the page/);
 });
@@ -203,7 +204,7 @@ test('a missing overlay trigger is a failure', async ({ page }, testInfo) => {
     openAndCheck(
       page,
       overlayScreen('/', { steps: { desktop: steps, phone: steps } }),
-      options(testInfo.project.name, { timeout: 500 }),
+      options(testInfo.project.name),
     ),
   ).rejects.toThrow(/no visible button named "Menu"/);
 });
@@ -236,7 +237,7 @@ test('a trigger that opens nothing is a failure', async ({ page }, testInfo) => 
     openAndCheck(
       page,
       overlayScreen('/', { steps: { desktop: MENU, phone: MENU } }),
-      options(testInfo.project.name, { timeout: 500 }),
+      options(testInfo.project.name),
     ),
   ).rejects.toThrow(/did not open "#dlg"/);
 });
