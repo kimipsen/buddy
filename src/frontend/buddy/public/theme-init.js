@@ -4,8 +4,8 @@
 // key in sync with THEME_STORAGE_KEY in src/app/core/theme-storage.ts.
 (function () {
   try {
-    var mode = localStorage.getItem('buddy_theme_mode');
-    var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const mode = localStorage.getItem('buddy_theme_mode');
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
     if (mode === 'dark' || (mode !== 'light' && prefersDark)) {
       document.documentElement.classList.add('dark');
     }

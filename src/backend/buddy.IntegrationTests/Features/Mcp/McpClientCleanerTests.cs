@@ -149,7 +149,7 @@ public sealed class McpClientCleanerTests
 
         var summary = Assert.Single(_logs.Entries, entry => entry.EventId == 15003);
         Assert.Equal(LogLevel.Information, summary.Level);
-        Assert.Equal(false, summary.Property("DryRun"));
+        Assert.False((bool)summary.Property("DryRun")!);
         Assert.Equal(2, summary.Property("Candidates"));
         Assert.Equal(1, summary.Property("Deleted"));
         Assert.Equal(1, summary.Property("Stamped"));
@@ -270,7 +270,7 @@ public sealed class McpClientCleanerTests
         Assert.Equal([client.ClientId], second.WouldDelete);
         Assert.Empty(_registry.Deleted);
         var summary = _logs.Entries.Last(entry => entry.EventId == 15003);
-        Assert.Equal(true, summary.Property("DryRun"));
+        Assert.True((bool)summary.Property("DryRun")!);
         Assert.Contains(client.ClientId, (string)summary.Property("WouldDeleteClientIds")!);
 
         // The same state with DryRun off deletes.

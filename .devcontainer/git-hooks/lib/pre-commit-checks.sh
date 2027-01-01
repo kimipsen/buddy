@@ -26,9 +26,11 @@ pre_commit_run() {
       src/backend/*.cs) backend+=("$file") ;;
       "$LOAD_TESTS_DIR"/*.ts | "$LOAD_TESTS_DIR"/*.mjs | "$LOAD_TESTS_DIR"/*.json | "$LOAD_TESTS_DIR"/*.yml)
         load_tests+=("${file#"$LOAD_TESTS_DIR"/}") ;;
+      *) ;;
     esac
     case "$file" in
       "$I18N_DIR"/*) i18n_changed=1 ;;
+      *) ;;
     esac
   done
 
@@ -57,6 +59,7 @@ check_frontend() {
   for file in "$@"; do
     case "$file" in
       *.ts | *.html) lintable+=("$file") ;;
+      *) ;;
     esac
   done
 
