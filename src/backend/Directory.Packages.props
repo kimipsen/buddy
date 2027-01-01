@@ -10,7 +10,7 @@
     <PackageVersion Include="FluentValidation" Version="12.2.0" />
     <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="12.2.0" />
     <PackageVersion Include="Ical.Net" Version="5.2.4" />
-    <PackageVersion Include="MailKit" Version="5.2.0" />
+    <PackageVersion Include="MailKit" Version="5.2.1" />
     <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
     <PackageVersion Include="MinVer" Version="8.0.0" />
     <PackageVersion Include="Marten" Version="10.7.0" />
@@ -22,8 +22,8 @@
     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.22.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.22.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.22.0" />
-    <PackageVersion Include="WolverineFx" Version="7.4.3" />
-    <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="7.4.3" />
+    <PackageVersion Include="WolverineFx" Version="7.4.4" />
+    <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="7.4.4" />
   </ItemGroup>
   <ItemGroup Label="Transitive security pins">
     <!-- MailKit -> MimeKit pulls in 10.0.0: CVE-2026-84008 and CVE-2026-70162 (GHSA-846f-f764-76mx,
