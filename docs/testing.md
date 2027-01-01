@@ -342,6 +342,9 @@ the new code in the pull request:
 - At most 3% of the lines are duplicated.
 - All security hotspots are reviewed.
 
+The gate also asks for 80% coverage on new code. That condition is not applied
+here, because the project sends SonarCloud no coverage data.
+
 Open the check's Details page on the pull request to see which condition
 failed and which findings caused it. The gate's conditions are set in
 SonarCloud; this page does not change them.
@@ -352,8 +355,8 @@ classify findings, and
 known false positives.
 
 **A false alarm.** Don't suppress it in the code: no `// NOSONAR` and no
-`#pragma warning disable`. Ask the maintainer to mark the issue as a false
-positive or "won't fix" in SonarCloud, or to review the security hotspot.
+`#pragma warning disable`. Ask the maintainer to mark the issue as "False
+positive" or "Accept" in SonarCloud, or to review the security hotspot.
 The check passes after the next analysis of the pull request.
 
 **SonarCloud is down.** If the check never reports, the maintainer switches
