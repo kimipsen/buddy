@@ -251,8 +251,10 @@ for the start cost and the survivor re-check.
   finished, but none of the eight feature batches of more than 75 files did before the time ran out: `Features/Mealplans/Mealie` (97 files, 623
   mutants) was still running after 147 minutes, and `Features/FlashCards` (86 files) has 1,166 mutants. A
   batch that never fits would start over every night. With 50 files there are 78 batches instead of 63.
-  A folder is still never split, so `Features/Mealplans/AiAssistant` (79 files) and
-  `Features/Mealplans/Mealie` (62 files) stay larger.
+  A folder was still never split then, so `Features/Mealplans/AiAssistant` (79 files) and
+  `Features/Mealplans/Mealie` (62 files) stayed larger, and the AiAssistant batch was cut off by the
+  budget every night (#430). Since #430 a folder over the cap is split into near-equal chunks:
+  AiAssistant into 40 + 39 files and Mealie into 31 + 31, so no batch is above 50 files.
 - **Default concurrency** = `min(nproc, 4)`: 4 on the runner. Eight processes would need about 10.6 GB
   for the containers alone (4 took about 5.3 GB), and the measured speed-up from 2 to 4 is only 35 to
   26 s per mutant.
@@ -674,9 +676,10 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
   generated files and without the committed Wolverine code in `Internal/Generated`: 1,612 files and
   about 8.0 testable mutants each.
 - **Batches.** The use-case folders of a feature are joined in sorted order up to `--max-files`
-  (default 50). A
-  folder is never split, a folder over the cap is a batch alone, and a file whose tests fall back to
-  the whole suite is a batch alone. Batches are spread over the shards by size in steps of 25 files.
+  (default 50). A folder over the cap is split into `k = ceil(n / cap)` chunks of near-equal size (79
+  files, cap 50: 40 + 39), named `<folder> [i/k]`, and each chunk is a batch alone; no batch is above
+  the cap, and the chunks of one folder stay on one shard. A file whose tests fall back to the whole
+  suite is a batch alone. Batches are spread over the shards by size in steps of 25 files.
 - **Test selection.** First pass: the first folder from the file's own up to its feature that has
   tests (the namespaces are read from the test sources), else the whole suite. This is passed as a
   `test-case-filter` by `scoped-config.mjs --test-filter`, which also sets `coverage-analysis: off` (see
@@ -685,8 +688,8 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
   outside the narrow selection. Those mutants run again, on their own spans (`--mutate
 "<file>{a..b}"`, character offsets, verified on 5.2.0), against the feature's tests plus
   `SnapshotTests` and `EventShapeTests`; shared code gets the whole suite. If spans stop working, the
-  files are re-run whole and only the earlier survivors take the new status. A batch that fails or
-  runs out of time is discarded and not recorded as done.
+  files are re-run whole and only the earlier survivors take the new status. A batch that fails, hits
+  `--max-batch-minutes` or runs out of time is discarded and not recorded as done.
 - **Progress.** `.backend-mutation-progress` (path and fingerprint of each finished file) and
   `backend-mutation-results.json` (counts and survivors per file), kept per shard as an artifact
   between nights. Stryker.NET has no incremental file like StrykerJS, hence the own store.
@@ -699,6 +702,121 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
 - **Score.** (killed + timeout) / (killed + timeout + survived + no coverage); compile errors,
   ignored mutants and not verified mutants (`NoCoverage` of a `perTest` run, kept apart as a cautious
   reading, see the coverage section above) are not counted. `Timeout` counts as detected but proves little.
+
+**Batch cap and exit rule (#430).** One batch that never fits keeps a shard red every night and, when
+it comes first, starves the batches behind it. Three rules stop that:
+
+- `--max-batch-minutes` (default `floor(0.75 * --max-minutes)`, clamped to the deadline) is the hard limit
+  of one batch. It applies only when other batches wait behind it and at least `--min-batch-minutes`
+  would be left for them. A batch that hits it is discarded with reason `batch-budget` (nothing saved, as
+  for `deadline`) and the run goes on with the next batch. `batch-run.json` keeps its shape;
+  `discarded` is the last reason, and `sigterm` wins.
+- Order: the batches that were cut off and have not finished since are kept in
+  `.backend-mutation-cut-off.json`, saved with the shard's progress. The next run puts them after the
+  other batches, the latest cut-off last, and gives each all the budget that is left. Without this a
+  batch of 172 to 230 minutes would be cut off every night while it held up the others; on 2027-01-01
+  three finished batches took that long (`Features/Mealplans` 195 minutes, `Features/Calendars` 185,
+  `Features/Mealplans/Mealie` 182).
+- Exit rule: 0 when at least one batch finished in this run, also when another was cut off by the cap
+  or the budget; 1 when a batch failed, or when a batch was cut off (`batch-budget` or `deadline`) and
+  no batch finished, because nothing was saved and the same would repeat tomorrow. The summary shows a
+  cut-off batch in "Failed and discarded batches" as "was cut off by the batch cap (or the shard
+  budget); it will be tried again tomorrow", also on a green night; the "No batch finished" notice
+  appears only when no batch finished.
+
+Rejected follow-up: saving the first pass of a cut-off batch (the survivors found before the
+re-check) so that the next night starts from it. The first pass without the re-check would record
+survivors that the re-check may kill, which is the false signal the re-check exists to remove, and
+the progress file has no "half done" state. Splitting the folder into chunks fixes the cause.
+
+### Findings issues (issue #431)
+
+The nightly run keeps one rolling GitHub issue per backend feature that has surviving mutants, so the
+survivors are found without opening a job summary. The `backend-issues` job of
+`.github/workflows/mutation-testing.yml` builds and syncs them; `src/backend/buddy.IntegrationTests/mutation/issues.mjs`
+decides everything and the workflow step only executes its plan. The grouping, body, marker and plan
+engine is the frontend's `scripts/mutation-issue.mjs` (see [testing](../../testing.md#nightly-mutation-testing)),
+with a backend scope on top.
+
+- **Input.** The job downloads the `backend-mutation-progress-*` artifacts of the run, merges the
+  shards' `backend-mutation-results.json` files (newest `testedAt` per file, the same merge as
+  `backend-summary`) and runs after failed shards too, because their saved progress still counts. It is a
+  separate job from `backend-summary`, which stays read-only. Without any results file it leaves the
+  issues alone.
+- **Grouping by feature.** A group is the feature folder of a file (`Features/Guardians`,
+  `Common/Aggregates`; files directly under `buddy` are `(root)`), about 39 groups over the whole
+  backend. Unlike the frontend, a group is not split into hash slots of at most 5 files: it is one issue
+  per feature, and a body over the limit is cut instead (below). A group exists only while it has open
+  survivors. The title is
+  `Backend mutation testing findings (<feature>)`.
+- **The `backend/` key and the scope marker.** The group key is `backend/<feature>`, written to the
+  body, after the header, as `<!-- mutation-group: backend/<feature> -->`, next to
+  `<!-- mutation-scope: backend -->`. Both issue sets share the label `mutation-testing`, so the marker is
+  what keeps them apart: the backend plan (scope `backend`) only looks at issues that carry the scope
+  marker or a `backend/` key, and the frontend sync ignores them. Nothing reacts to the label itself.
+- **Lifecycle.** Per group, each night: no issue yet, **create**; an open issue, **edit** (rewrite the
+  body with the new findings and score; it is skipped only when the body is identical, as on a re-run of
+  the same commit, so ticked boxes are not kept and a fixed mutant just disappears); no findings left,
+  **close** with a comment naming the commit; findings back, **reopen** the newest closed issue of the group
+  and rewrite it, also when someone closed it by hand. Of several open issues with one key the lowest
+  number is kept and the others are left alone. An issue is never closed or rewritten while a file it lists
+  is untested or stale (below); it is skipped.
+- **Cap of 25 new issues per run.** The cap is part of the plan: `planSync` takes `maxCreates` (`--max-creates`
+  in the CLI, 25 from `MAX_CREATES` in the workflow) and plans the creations beyond it as `defer`, in key
+  order, so the cap is unit-tested and the shell only counts them. The deferred groups are created on the
+  next nights; a first run over the whole backend plans about 39 creates, 25 live and the rest deferred.
+  It is independent of the frontend's cap of 25: that one is a shell counter in `frontend-merge`, a different
+  job that plans a different issue set, so neither run can use up or starve the other's creations. Edits,
+  reopens and closes are not capped. Both jobs write to the repository in the same run, so creations are
+  spaced 2 seconds apart and a rate-limit or abuse error is retried once after 60 seconds; an issue that
+  still fails is listed at the end of the step and retried the next night.
+- **Dry run.** The sync writes only on the default branch, from the first night on. A manual run with the
+  `dry_run` input prints the plan instead, one line per action (`create backend/Features/X: no issue for
+  this group yet`), to the step summary under "Backend findings issues (dry run, nothing was changed)".
+- **Suppressing a mutant.** The findings show Stryker.NET's display names (`Block removal mutation`), but
+  a `// Stryker disable once` comment takes the short one (`Block`) and is silently ignored otherwise, so
+  every body says so.
+- **Outdated files.** A file whose source, first-pass tests or Stryker version changed after its recorded
+  result has a different fingerprint and is _stale_. Its old line numbers no longer fit, so its survivors
+  are not listed; the issue names the file and its old count in a note ("file(s) changed since their last
+  mutation run and are waiting to be re-run"). A stale file that had open survivors is listed in the manifest, and
+  an open issue that lists one is not closed (its "no findings" would be a guess), though it is still
+  edited when the group has other findings.
+- **Untested files.** A mutable file without any entry (first nights, or progress lost after 30
+  days) says nothing about its mutants. An open issue that lists one is neither rewritten nor closed
+  until it has results. The counts are in the build step's output line (`N untested, M stale`).
+- **Failed shards.** Shards that died before saving add nothing, so their files stay untested or stale and
+  the guards above keep their issues as they are. If no shard saved anything, the job stops before
+  writing. `issues.mjs` also exits 2 when the merged store has no entries, so a night on which every
+  shard died closes no issue.
+- **Body limit and the artifact.** A body is cut at 60,000 characters (`--max-chars`, GitHub allows 65,536):
+  the trailing findings of the largest file are dropped and the body points at
+  `backend-mutation-findings.md`. The `backend-mutation-findings` artifact of the run holds that file with the
+  complete, uncut list of every feature, the bodies and `manifest.json`.
+- **Step summary.** The live step ends with "Created c, edited e, reopened r, closed x, unchanged u,
+  deferred d (creation cap 25 per run), failed f." and a link per changed issue; a failed call fails the
+  step after the others ran.
+- **Command line** (from `buddy.IntegrationTests`, `node mutation/issues.mjs ...`):
+
+  | Option                         | Mode  | Meaning                                                                            |
+  | ------------------------------ | ----- | ---------------------------------------------------------------------------------- |
+  | `--results FILE...`            | build | The shards' `backend-mutation-results.json` files; build mode is the default.      |
+  | `--out-dir DIR`                | both  | Where the bodies and `manifest.json` are written (build) or read (plan). Required. |
+  | `--out FILE`                   | build | Also writes the uncut list of every feature (`backend-mutation-findings.md`).      |
+  | `--max-chars N`                | build | Body limit, default 60000.                                                         |
+  | `--plan-sync issues.json`      | plan  | The open and closed `mutation-testing` issues (`gh api`); prints the plan as JSON. |
+  | `--dry-run`                    | plan  | One line per action instead of JSON.                                               |
+  | `--max-creates N`              | plan  | Cap on `create` actions, the rest become `defer`; default unlimited.               |
+  | `--source-root`, `--test-root` | both  | The `buddy` and `buddy.IntegrationTests` folders; defaults fit the repository.     |
+  | `--tools-json FILE`            | both  | `dotnet-tools.json`, for the Stryker version in the fingerprint.                   |
+
+  Locally, `--results` on a shard's results file writes the bodies without touching GitHub; the plan needs
+  an issues file, which `gh api --paginate "repos/<repo>/issues?labels=mutation-testing&state=all"`
+  produces.
+
+**Follow-up (not done).** The create, edit, reopen and close loop is a shell executor inside the workflow, and the
+frontend's `frontend-merge` job has its own copy. One shared script, tested with a fake `gh`, would remove the
+duplicate; it is left out of #431 so that the frontend's job stays untouched.
 
 **Status of the analysis.** Slices 1 to 8 are implemented. The numbers are local (a 16 CPU machine);
 a GitHub runner has 4 vCPU, so the first nightly job summaries will add the CI table, and until

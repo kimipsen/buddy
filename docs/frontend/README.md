@@ -498,8 +498,17 @@ Children have a read-only calendar agenda; event and task creation remains a gua
 The child home keeps routines in separate, scannable sections rather than merging them into a
 full calendar timeline. Theme selection (light/dark/system) is persisted per browser.
 
+## Accessibility
+
+The [accessibility check](accessibility.md) runs axe-core against every page, overlay and Keycloak
+screen with demo data (`task test:a11y`) and explains how to check a page by hand with the WAVE
+browser extension. Its design is in [Automatic accessibility check](analysis/accessibility-check.md).
+
 ## Design analysis
 
+- [Automatic accessibility check](analysis/accessibility-check.md) — implemented axe-core check of
+  every screen, light and dark, desktop and phone, with a grouped report and a sharded CI workflow;
+  see also [the guide](accessibility.md)
 - [Guardian onboarding](analysis/guardian-onboarding.md) -- implemented first-login
   setup guide for guardians with no groups or children, with resumable progress
 - [Visual specification](analysis/visual-specification.md) — proposed data-type-to-component

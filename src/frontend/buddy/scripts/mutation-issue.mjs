@@ -55,6 +55,29 @@ export const DEFAULT_MAX_CHARS = 60000;
 export const LABEL = 'mutation-testing';
 export const TITLE_PREFIX = 'Frontend mutation testing findings';
 
+export const BACKEND_KEY_PREFIX = 'backend/';
+
+// A scope says whose issues a body belongs to (frontend or backend), so the two
+// nightly syncs share one engine but never touch each other's issues. The
+// frontend scope reproduces the original output byte for byte: no key prefix,
+// no scope marker, the original header line and cut note.
+function frontendHeaderLine(group, ctx) {
+  const findings = group.sections.reduce((sum, s) => sum + s.items.length, 0);
+  return (
+    `Group \`${group.key}\` of ${ctx.groupCount} findings issues ` +
+    `(${group.sections.length} file(s), ${findings} finding(s) in this issue).`
+  );
+}
+
+export const FRONTEND_SCOPE = {
+  name: 'frontend',
+  titlePrefix: TITLE_PREFIX,
+  keyPrefix: '',
+  scopeMarker: null,
+  cutNote: "`mutation-findings.md` in the run's `frontend-mutation-report` artifact.",
+  headerLine: frontendHeaderLine,
+};
+
 const FINDINGS = new Set(['Survived', 'NoCoverage']);
 const APP_PREFIX = 'src/app/';
 
@@ -146,8 +169,11 @@ export function sanitizeKey(key) {
   return key.replace(/-{2,}/g, '-').replaceAll('>', '_');
 }
 
+// `key` is the full marker key, scope prefix included (`backend/Features/X`).
 export const groupMarker = (key) => `<!-- mutation-group: ${sanitizeKey(key)} -->`;
-export const groupTitle = (key) => `${TITLE_PREFIX} (${key})`;
+// The title shows the key without the scope prefix.
+export const groupTitle = (key, scope = FRONTEND_SCOPE) =>
+  `${scope.titlePrefix} (${key.startsWith(scope.keyPrefix) ? key.slice(scope.keyPrefix.length) : key})`;
 
 export function groupSlug(key) {
   return key.replace(/[^A-Za-z0-9._-]+/g, '-');
@@ -172,28 +198,38 @@ function code(text) {
   return `${fence}${pad}${s}${pad}${fence}`;
 }
 
-function renderItem(m, links) {
-  const line = m.location.start.line;
+// One finding as a checklist line. `links` ({ server, repo, sha, prefix, path })
+// turns the line number into a link to the file at that commit.
+export function renderFinding({ line, mutator, status, original, replacement }, links) {
   const where = links
     ? `[L${line}](${links.server}/${links.repo}/blob/${links.sha}/${links.prefix}${links.path}#L${line})`
     : `L${line}`;
-  const tag = m.status === 'NoCoverage' ? ' *(no coverage)*' : '';
-  return `- [ ] ${where}: \`${m.mutatorName}\`${tag}: ${code(m.original)} → ${code(m.replacement ?? '')}`;
+  const tag = status === 'NoCoverage' ? ' *(no coverage)*' : '';
+  return `- [ ] ${where}: \`${mutator}\`${tag}: ${code(original)} → ${code(replacement ?? '')}`;
+}
+
+function renderItem(m, links) {
+  return renderFinding(
+    {
+      line: m.location.start.line,
+      mutator: m.mutatorName,
+      status: m.status,
+      original: m.original,
+      replacement: m.replacement,
+    },
+    links,
+  );
 }
 
 // `shown` findings of the file are listed; the rest is pointed at in the note.
-function renderSection({ path, items }, shown = items.length) {
+function renderSection({ path, items }, shown = items.length, scope = FRONTEND_SCOPE) {
   const cut = items.length - shown;
   const more = cut === 1 ? 'finding of this file is' : 'findings of this file are';
-  const note =
-    cut > 0
-      ? `\n> ${cut} more ${more} in ` +
-        "`mutation-findings.md` in the run's `frontend-mutation-report` artifact.\n"
-      : '';
+  const note = cut > 0 ? `\n> ${cut} more ${more} in ${scope.cutNote}\n` : '';
   return `### \`${path}\` (${items.length})\n\n${items.slice(0, shown).join('\n')}\n${note}`;
 }
 
-function outdatedNote(outdated) {
+export function outdatedNote(outdated) {
   if (outdated.length === 0) return '';
   // Plain bullets, never checkboxes: these files are re-run on a later night.
   return (
@@ -208,13 +244,15 @@ function outdatedNote(outdated) {
 // group's files and their findings. `group.sections` are rendered lines
 // ({ path, items, shown }).
 export function buildGroupStable(group) {
-  const sections = group.sections.map((s) => renderSection(s, s.shown ?? s.items.length));
-  return `${groupMarker(group.key)}\n\n${sections.join('\n')}`;
+  const scope = group.scope ?? FRONTEND_SCOPE;
+  const sections = group.sections.map((s) => renderSection(s, s.shown ?? s.items.length, scope));
+  const scopeLine = scope.scopeMarker ? `${scope.scopeMarker}\n` : '';
+  return `${scopeLine}${groupMarker(group.key)}\n\n${sections.join('\n')}`;
 }
 
 // Header part: changes every run and when other groups change.
 export function buildGroupHeader(group, ctx) {
-  const findings = group.sections.reduce((sum, s) => sum + s.items.length, 0);
+  const scope = group.scope ?? FRONTEND_SCOPE;
   return [
     ctx.scoreLine,
     '',
@@ -222,8 +260,7 @@ export function buildGroupHeader(group, ctx) {
     '',
     ctx.howTo,
     '',
-    `Group \`${group.key}\` of ${ctx.groupCount} findings issues ` +
-      `(${group.sections.length} file(s), ${findings} finding(s) in this issue).`,
+    scope.headerLine(group, ctx),
     '',
     outdatedNote(group.outdated ?? []),
   ].join('\n');
@@ -231,6 +268,7 @@ export function buildGroupHeader(group, ctx) {
 
 // Drops trailing findings of the largest file until the body fits maxChars.
 export function buildGroupBody(group, ctx, maxChars = DEFAULT_MAX_CHARS) {
+  const scope = group.scope ?? FRONTEND_SCOPE;
   const sections = group.sections.map((s) => ({ ...s, shown: s.items.length }));
   const build = () => {
     const g = { ...group, sections };
@@ -242,7 +280,7 @@ export function buildGroupBody(group, ctx, maxChars = DEFAULT_MAX_CHARS) {
     let targetSize = -1;
     for (const s of sections) {
       if (s.shown === 0) continue;
-      const size = renderSection(s, s.shown).length;
+      const size = renderSection(s, s.shown, scope).length;
       // Sections are sorted by path, so ties go to the first path.
       if (size > targetSize) {
         target = s;
@@ -378,7 +416,7 @@ export function writeOutDir(groups, dir) {
 }
 
 const MARKER_RE = /<!-- mutation-group: ([^\r\n]+?) -->/;
-const normalizeNewlines = (text) => (text ?? '').replaceAll('\r\n', '\n');
+const normalizeNewlines = (text) => String(text ?? '').replaceAll('\r\n', '\n');
 
 // Key inside the hidden marker of an issue body, or null when there is none
 // (legacy issue) or it is malformed or foreign.
@@ -394,86 +432,122 @@ export function filesListedIn(body) {
   return [...normalizeNewlines(body).matchAll(LISTED_FILE_RE)].map((m) => m[1] ?? m[2]);
 }
 
+export const SCOPE_MARKER_RE = /<!-- mutation-scope: ([^\r\n]+?) -->/;
+
+// Which sync owns an issue body: the name in its scope marker, else `backend`
+// when the group key has the `backend/` prefix (either signal is enough, so a
+// hand edit that removes one leaves the other), else `frontend`: every issue
+// from before the scope marker existed is a frontend issue. Never throws.
+export function scopeOf(body) {
+  const text = normalizeNewlines(body);
+  const scope = SCOPE_MARKER_RE.exec(text);
+  if (scope) return scope[1];
+  return markerKeyOf(text)?.startsWith(BACKEND_KEY_PREFIX) ? 'backend' : 'frontend';
+}
+
+const isOpen = (issue) => String(issue.state).toLowerCase() === 'open';
+const byNumber = (a, b) => a.number - b.number;
+const newestFirst = (a, b) =>
+  String(b.createdAt).localeCompare(String(a.createdAt)) || b.number - a.number;
+
+// The open and closed issues of this scope that carry a well-formed group marker.
+function markedIssues(existingIssues, scope) {
+  const marked = [];
+  for (const issue of existingIssues ?? []) {
+    if (!issue || 'pull_request' in issue) continue;
+    const key = markerKeyOf(issue.body);
+    if (key === null || scopeOf(issue.body) !== scope) continue;
+    marked.push({ ...issue, markerKey: key, open: isOpen(issue) });
+  }
+  return marked;
+}
+
+function countListed(issue, paths) {
+  return filesListedIn(issue.body).filter((path) => paths.has(path)).length;
+}
+
+// Action for a group whose issue is already open: edit it unless it is up to
+// date or lists files without results.
+function actionForOpenIssue(base, issue, group, untested) {
+  const same =
+    normalizeNewlines(issue.body) === normalizeNewlines(group.body) && issue.title === group.title;
+  const count = countListed(issue, untested);
+  const reason = same
+    ? 'issue is up to date'
+    : count > 0 && `${count} listed file(s) not tested yet`;
+  return reason
+    ? { ...base, type: 'skip', number: issue.number, reason }
+    : { ...base, type: 'edit', number: issue.number, reason: 'refresh findings' };
+}
+
+function actionForGroup(group, own, untested, creating) {
+  const base = { key: group.key, title: group.title, file: group.file };
+  const open = own.filter((i) => i.open).sort(byNumber);
+  if (open.length > 0) return actionForOpenIssue(base, open[0], group, untested);
+  const closed = own.filter((i) => !i.open).sort(newestFirst);
+  if (closed.length > 0) {
+    return { ...base, type: 'reopen+edit', number: closed[0].number, reason: 'findings are back' };
+  }
+  return creating()
+    ? { ...base, type: 'create', reason: 'no issue for this group yet' }
+    : { ...base, type: 'defer', reason: 'creation cap reached' };
+}
+
+// An open issue without a group: close it, unless it lists a file the run knows
+// nothing about (untested) or one whose findings are out of date (stale).
+function actionForGoneIssue(issue, untested, staleFiles) {
+  const base = { key: issue.markerKey, number: issue.number };
+  const notTested = countListed(issue, untested);
+  if (notTested > 0) {
+    return { ...base, type: 'skip', reason: `${notTested} listed file(s) not tested yet` };
+  }
+  const outdated = countListed(issue, staleFiles);
+  if (outdated > 0) {
+    return {
+      ...base,
+      type: 'skip',
+      reason: `${outdated} listed file(s) changed since their last test`,
+    };
+  }
+  return { ...base, type: 'close', reason: 'no findings left in this group' };
+}
+
 // Decides what the nightly run does with the rolling issues.
 // manifest: { groups: [{ key, title, body, file? }] } (groups with findings only).
 // existingIssues: [{ number, title, state, body, createdAt }], open and closed.
-// Returns actions: { type: 'create' | 'edit' | 'reopen+edit' | 'close' | 'skip',
+// Returns actions: { type: 'create' | 'edit' | 'reopen+edit' | 'close' | 'skip' | 'defer',
 //                    key, number?, title?, file?, reason }.
 // Matching is by the sanitised marker key, compared as a whole (`core` never
 // matches `core.12`). Open beats closed; of several open issues the lowest
 // number wins and the others are left alone; of several closed issues the
-// newest is reopened. Issues without a marker (legacy) are never touched.
+// newest is reopened. Issues without a marker (legacy), pull requests and
+// issues of another scope (`scopeOf`) are never touched.
 // An open issue listing a file in `untested` is skipped rather than edited or
 // closed: the run knows nothing about that file, so its findings still stand.
-export function planSync(manifest, existingIssues, untested = new Set()) {
-  const waiting = (issue) => {
-    const count = filesListedIn(issue.body).filter((path) => untested.has(path)).length;
-    return count > 0 ? `${count} listed file(s) not tested yet` : null;
-  };
-  const marked = indexExistingIssues(existingIssues);
+// An open issue listing a file in `staleFiles` is never closed (skipped): the
+// file changed since its last test, so "no findings" would be a guess. It is
+// still edited when its group exists.
+// options.maxCreates caps the `create` actions; the rest become `defer`.
+export function planSync(
+  manifest,
+  existingIssues,
+  untested = new Set(),
+  { scope = 'frontend', maxCreates = Infinity, staleFiles = new Set() } = {},
+) {
+  const marked = markedIssues(existingIssues, scope);
+  let created = 0;
+  const creating = () => created++ < maxCreates;
   const wanted = new Set();
   const actions = [];
   for (const group of manifest.groups) {
     const markerKey = sanitizeKey(group.key);
     wanted.add(markerKey);
-    actions.push(planForGroup(group, marked, waiting));
+    const own = marked.filter((i) => i.markerKey === markerKey);
+    actions.push(actionForGroup(group, own, untested, creating));
   }
-  actions.push(...planStaleClosures(marked, wanted, waiting));
+  const gone = marked.filter((i) => i.open && !wanted.has(i.markerKey)).sort(byNumber);
+  for (const issue of gone) actions.push(actionForGoneIssue(issue, untested, staleFiles));
   return actions;
-}
-
-// The issues that carry a marker, with their marker key and open flag. Pull requests and legacy
-// issues without a marker are left out.
-function indexExistingIssues(existingIssues) {
-  const marked = [];
-  for (const issue of existingIssues ?? []) {
-    if (!issue || 'pull_request' in issue) continue;
-    const key = markerKeyOf(issue.body);
-    if (key === null) continue;
-    marked.push({ ...issue, markerKey: key, open: String(issue.state).toLowerCase() === 'open' });
-  }
-  return marked;
-}
-
-// The action for one group of the manifest.
-function planForGroup(group, marked, waiting) {
-  const markerKey = sanitizeKey(group.key);
-  const own = marked.filter((i) => i.markerKey === markerKey);
-  const open = own.filter((i) => i.open).sort((a, b) => a.number - b.number);
-  const closed = own
-    .filter((i) => !i.open)
-    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.number - a.number);
-  const base = { key: group.key, title: group.title, file: group.file };
-  if (open.length > 0) {
-    const issue = open[0];
-    const same =
-      normalizeNewlines(issue.body) === normalizeNewlines(group.body) &&
-      issue.title === group.title;
-    const reason = same ? 'issue is up to date' : waiting(issue);
-    return reason
-      ? { ...base, type: 'skip', number: issue.number, reason }
-      : { ...base, type: 'edit', number: issue.number, reason: 'refresh findings' };
-  }
-  if (closed.length > 0) {
-    return { ...base, type: 'reopen+edit', number: closed[0].number, reason: 'findings are back' };
-  }
-  return { ...base, type: 'create', reason: 'no issue for this group yet' };
-}
-
-// Open issues whose group has no findings any more: closed, or skipped while files are untested.
-function planStaleClosures(marked, wanted, waiting) {
-  const stale = marked
-    .filter((i) => i.open && !wanted.has(i.markerKey))
-    .sort((a, b) => a.number - b.number);
-  return stale.map((issue) => {
-    const reason = waiting(issue);
-    return {
-      type: reason ? 'skip' : 'close',
-      key: issue.markerKey,
-      number: issue.number,
-      reason: reason ?? 'no findings left in this group',
-    };
-  });
 }
 
 const issueRef = (number) => (number ? ` #${number}` : '');

@@ -14,6 +14,7 @@
 //                  "r4", line 3) in each such file, besides the usual ones
 //   STUB_RECHECK_NOCOVERAGE  span patterns report the survivor itself as NoCoverage
 //   STUB_HANG_RECHECK  a call with span patterns never ends
+//   STUB_DELAY_MS  every call waits this long before it writes its report (slow, but it ends)
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
@@ -33,6 +34,7 @@ if (touches(env.STUB_FAIL)) {
   process.exit(1);
 }
 if (touches(env.STUB_EMPTY)) process.exit(3);
+if (env.STUB_DELAY_MS) await new Promise((r) => setTimeout(r, Number(env.STUB_DELAY_MS)));
 if (touches(env.STUB_HANG) || (env.STUB_HANG_RECHECK && patterns.some((p) => p.includes('{')))) {
   const child = spawn('sleep', ['300'], { stdio: 'ignore' });
   writeFileSync(env.STUB_PIDS, `${process.pid} ${child.pid}`);

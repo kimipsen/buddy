@@ -46,10 +46,66 @@ function step(jobText, label) {
 
 const ifLine = (text) => (text.match(/^ {4,8}if: (.*)$/m) ?? [])[1] ?? '';
 
-test('only frontend-merge may write issues; the test job and setup may not', () => {
+test('only frontend-merge and backend-issues may write issues; no other job may', () => {
   assert.match(job('frontend-merge'), /issues: write/);
-  assert.doesNotMatch(job('frontend'), /issues: write/);
-  assert.doesNotMatch(job('setup'), /issues: write/);
+  assert.match(job('backend-issues'), /issues: write/);
+  for (const name of [
+    'setup',
+    'frontend',
+    'backend',
+    'backend-summary',
+    'backend-instrumented-check',
+  ]) {
+    assert.doesNotMatch(job(name), /issues: write/, name);
+  }
+});
+
+test('backend-issues runs after failed shards but not when cancelled, and never for a frontend-only run', () => {
+  const text = job('backend-issues');
+  const cond = ifLine(text.split('\n').slice(0, 8).join('\n'));
+  assert.ok(cond.includes('!cancelled()'), cond);
+  assert.ok(!cond.includes('always()'), 'always() would make the job run after a cancel');
+  assert.ok(cond.includes("needs.setup.outputs.scope != 'frontend'"), cond);
+  assert.ok(cond.includes("needs.backend.result != 'skipped'"), cond);
+  assert.ok(cond.includes("needs.setup.outputs.backend_mode == 'batch'"), cond);
+  assert.match(text, /needs: \[setup, backend\]/);
+  assert.match(text, /actions: read/);
+  assert.match(text, /contents: read/);
+});
+
+test('backend-issues downloads the shards, uploads the findings and updates issues only on the default branch', () => {
+  const text = job('backend-issues');
+  assert.match(step(text, 'Download shard results'), /has_results/);
+  assert.match(step(text, 'Build findings list'), /node mutation\/issues\.mjs/);
+  assert.match(step(text, 'Upload findings'), /name: backend-mutation-findings/);
+  // The file a shortened issue body points at.
+  assert.match(
+    step(text, 'Build findings list'),
+    /--out "\$RUNNER_TEMP\/backend-issues\/backend-mutation-findings\.md"/,
+  );
+  const update = step(text, 'Update backend findings issues');
+  assert.ok(
+    ifLine(update).includes('github.ref_name == github.event.repository.default_branch'),
+    ifLine(update),
+  );
+  // Live from the first night (#431): no variable or other switch has to be set first.
+  assert.doesNotMatch(update, /\bvars\./);
+  assert.match(update, /DRY_RUN: \$\{\{ inputs\.dry_run \}\}/);
+  assert.match(update, /MAX_CREATES: 25/);
+  assert.match(update, /--plan-sync/);
+  assert.match(update, /gh_retry\(\)/);
+  assert.match(update, /sleep 2/);
+  assert.match(update, /### Backend findings issues \(dry run, nothing was changed\)/);
+  assert.ok(
+    update.indexOf('--dry-run') < update.indexOf('gh issue create'),
+    '--dry-run comes before any write',
+  );
+  assert.match(text, /<!-- mutation-scope: backend -->/);
+});
+
+test('backend-summary stays read-only and the frontend sync does not read the backend job', () => {
+  assert.doesNotMatch(job('backend-summary'), /issues:/);
+  assert.doesNotMatch(job('frontend-merge'), /backend-issues|backend-mutation-findings/);
 });
 
 test('a failing shard never cancels the others', () => {
@@ -139,4 +195,20 @@ test('frontend-tests.yml runs on changes to the mutation workflow, in both filte
   );
   assert.ok(pr.includes(entry));
   assert.ok(push.includes(entry));
+});
+
+test('the backend-issues shell loop has its own branch for every action type planSync can return', () => {
+  const update = step(job('backend-issues'), 'Update backend findings issues');
+  const caseAt = update.indexOf('case "$type" in');
+  assert.ok(caseAt >= 0, 'case "$type" in not found');
+  const block = update.slice(caseAt, update.indexOf('esac', caseAt));
+  const labels = [...block.matchAll(/^ {14}([a-z+*]+)\)\s*$/gm)].map((m) => m[1]);
+  // Hard-coded: mutation-issue.mjs documents these types in a comment above planSync but does not export them.
+  for (const type of ['create', 'edit', 'reopen+edit', 'close', 'skip', 'defer']) {
+    assert.ok(labels.includes(type), `no '${type})' branch; found: ${labels.join(', ')}`);
+  }
+  assert.ok(
+    labels.indexOf('defer') < labels.indexOf('*'),
+    'defer must not be left to the *) fallback',
+  );
 });

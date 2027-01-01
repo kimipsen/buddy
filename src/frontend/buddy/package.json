@@ -12,6 +12,10 @@
     "test:e2e": "playwright test",
     "screenshots": "playwright test -c playwright.screenshots.config.ts",
     "api:types": "npx --yes openapi-typescript@7.13.0 ../../../docs/backend/openapi/buddy.json -o src/app/core/api/buddy-api.ts && prettier --write src/app/core/api/buddy-api.ts",
+    "a11y": "playwright test -c playwright.a11y.config.ts",
+    "a11y:selftest": "playwright test -c playwright.a11y-selftest.config.ts && npm run a11y:overlay-check",
+    "a11y:overlay-check": "node --test accessibility/overlay-check.test.mjs",
+    "a11y:report": "node accessibility/render-report.ts",
     "lint": "ng lint",
     "format:check": "prettier --check .",
     "format": "prettier --write ."
@@ -38,6 +42,7 @@
     "@angular/build": "^22.3.2",
     "@angular/cli": "^22.3.2",
     "@angular/compiler-cli": "^22.3.4",
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.66.1",
     "@stryker-mutator/core": "^10.3.0",

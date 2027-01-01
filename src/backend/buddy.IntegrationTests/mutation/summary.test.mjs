@@ -165,7 +165,7 @@ describe('renderSummary', () => {
     const md = renderSummary(aggregate(store), [{ shard: 1, batches: [finished, failed, discarded] }]);
     assert.match(md, /### Failed and discarded batches/);
     assert.match(md, /\| 1 \| Features\/Tasks \| failed \| batch Features\/Tasks exited with status 1 \| 6 \|/);
-    assert.match(md, /\| 1 \| Features\/Meals \| discarded \| deadline \| 40 \|/);
+    assert.match(md, /\| 1 \| Features\/Meals \| discarded \| deadline: was cut off by the batch cap \(or the shard budget\); it will be tried again tomorrow \| 40 \|/);
     assert.match(md, /<summary>Features\/Tasks: last log lines<\/summary>/);
     assert.match(md, /```\nline one\nBuild FAILED \| x\n```/);
     assert.ok(!md.includes('Features/Meals: last log lines'), 'no tail, no details block');
@@ -174,6 +174,24 @@ describe('renderSummary', () => {
   test('a run where nothing finished says so instead of looking green', () => {
     const md = renderSummary(aggregate(store), [{ shard: 1, skipped: 3, batches: [failed] }]);
     assert.match(md, /\*\*No batch finished in this run\*\* \(1 failed or discarded, 3 not started\)/);
+  });
+
+  test('a batch-budget or deadline discard on a green night says it was cut off and is tried again tomorrow', () => {
+    const batchBudget = { ...discarded, key: 'Features/AiAssistant', reason: 'batch-budget' };
+    const md = renderSummary(aggregate(store), [{ shard: 1, batches: [finished, batchBudget, discarded] }]);
+    const cut = 'was cut off by the batch cap (or the shard budget); it will be tried again tomorrow';
+    assert.match(md, new RegExp(`\\| 1 \\| Features/AiAssistant \\| discarded \\| batch-budget: ${cut.replace(/[()]/g, '\\$&')} \\| 40 \\|`));
+    assert.equal(md.split(cut).length - 1, 2, 'one per cut-off row, in the one table');
+    assert.equal(md.split('### Failed and discarded batches').length - 1, 1);
+  });
+
+  test('the no-batch-finished notice is absent when another batch finished, even with a batch-budget row', () => {
+    const batchBudget = { ...discarded, reason: 'batch-budget' };
+    const md = renderSummary(aggregate(store), [{ shard: 1, batches: [finished, batchBudget] }]);
+    assert.match(md, /batch-budget: was cut off by the batch cap/);
+    assert.ok(!md.includes('No batch finished'));
+    const none = renderSummary(aggregate(store), [{ shard: 1, batches: [batchBudget] }]);
+    assert.match(none, /\*\*No batch finished in this run\*\* \(1 failed or discarded, 0 not started\)/);
   });
 
   test('batches not started because of the budget are mentioned', () => {
