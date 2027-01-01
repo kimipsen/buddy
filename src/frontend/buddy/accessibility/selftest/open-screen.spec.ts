@@ -6,8 +6,10 @@ import {
   BROKEN,
   CLEAN,
   CLEAN_DARK,
+  DEAD_TRIGGER,
   DEMO,
   ORIGIN,
+  SLOW_OVERLAY,
   WITH_OVERLAY,
   overlayScreen,
   pageScreen,
@@ -223,4 +225,46 @@ test('an overlay skipped in the viewport reports its reason and is not opened', 
       /no desktop trigger/,
     );
   }
+});
+
+const MENU = [{ name: 'Open the menu', role: 'button', target: 'Menu' }] as const;
+
+test('a trigger that opens nothing is a failure', async ({ page }, testInfo) => {
+  await serve(page, DEAD_TRIGGER);
+
+  await expect(
+    openAndCheck(
+      page,
+      overlayScreen('/', { steps: { desktop: MENU, phone: MENU } }),
+      options(testInfo.project.name, { timeout: 500 }),
+    ),
+  ).rejects.toThrow(/did not open "#dlg"/);
+});
+
+test('a panel that is open before its trigger is used is a failure', async ({ page }, testInfo) => {
+  await serve(page, WITH_OVERLAY);
+
+  await expect(
+    openAndCheck(
+      page,
+      overlayScreen('/', { panel: 'h1', steps: { desktop: MENU, phone: MENU } }),
+      options(testInfo.project.name),
+    ),
+  ).rejects.toThrow(/visible before it is opened/);
+});
+
+test('an overlay is checked once it has loaded, without the page behind it', async ({
+  page,
+}, testInfo) => {
+  await serve(page, SLOW_OVERLAY);
+
+  const { findings } = await openAndCheck(
+    page,
+    overlayScreen('/', { loadingText: 'Loading things', steps: { desktop: MENU, phone: MENU } }),
+    options(testInfo.project.name, { timeout: 5_000 }),
+  );
+  const rules = findings.map((finding) => finding.rule);
+
+  expect(rules).toContain('label');
+  expect(rules).not.toContain('color-contrast');
 });

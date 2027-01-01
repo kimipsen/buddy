@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
 import { AXE_TAGS, checkPage } from '../check';
+import { summaryOf } from '../write-report';
 import { BROKEN, CLEAN, ORIGIN, TINY_TARGETS, serve } from './fixtures';
 
 // checkPage against small fixture pages: a known-bad page must report, a known-good one must not,
@@ -101,4 +102,13 @@ test('two adjacent tiny targets fail target-size, and the configured tags includ
     findings.map((finding) => finding.rule),
     `axe ${axe.version} reported no target-size finding`,
   ).toContain('target-size');
+});
+
+test('a job summary over the limit is cut at a line and says where the rest is', () => {
+  expect(summaryOf('one\ntwo\n', 100)).toBe('one\ntwo\n');
+
+  const cut = summaryOf('| å |\n'.repeat(50), 100);
+
+  expect(Buffer.byteLength(cut)).toBeLessThan(200);
+  expect(cut).toMatch(/^(\| å \|\n)+\n\*\*Cut off here: .*a11y-report/);
 });

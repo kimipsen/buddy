@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 import { THEME_STORAGE_KEY } from '../src/app/core/theme-storage';
 import { prepareContext } from '../screenshots/open-page';
@@ -12,7 +12,7 @@ import {
   openKeycloakSignIn,
   overlaySkipReason,
 } from './open-screen';
-import { buildScreens } from './screens';
+import { EXPECTED_SKIPS, buildScreens } from './screens';
 
 // One test per screen, theme and project: `<screen> [light]` and `<screen> [dark]`. The check never
 // asserts on findings: they are attached as JSON and summed up by the reporter (reporter.ts). A
@@ -20,13 +20,6 @@ import { buildScreens } from './screens';
 
 const demo = JSON.parse(process.env['BUDDY_DEMO_FAMILY'] ?? 'null') as DemoFamily | null;
 const THEMES: readonly Theme[] = ['light', 'dark'];
-
-// Why a Keycloak screen is skipped when the login form has no link to it; the text the
-// EXPECTED_SKIPS in screens.ts lists.
-const KEYCLOAK_SKIP_REASONS = {
-  register: 'registration is off in the realm (registrationAllowed=false)',
-  'reset-password': 'password reset is off in the realm (no forgot-password link)',
-} as const;
 
 test.beforeAll(() => {
   if (!demo) {
@@ -50,7 +43,13 @@ for (const screen of buildScreens()) {
       });
 
       const path = screen.page?.path ? screen.page.path(demo!) : screen.page?.route;
-      test.skip(path === null, 'No data to show this page with (see the demo seed warnings)');
+
+      // The seed only warns when it can't make something; here that is a page nobody checked.
+      if (path === null) {
+        throw new Error(
+          `${screen.name}: no demo data to show this page with (see the demo seed warnings)`,
+        );
+      }
 
       const overlaySkip = screen.kind === 'overlay' ? overlaySkipReason(screen, project) : null;
       test.skip(overlaySkip !== null, overlaySkip ?? '');
@@ -72,10 +71,19 @@ for (const screen of buildScreens()) {
         // to the screen and there is nothing to check.
         await openKeycloakSignIn(page, 15_000);
         const links = await page.locator(KEYCLOAK_LINKS[screen.keycloak]).count();
-        test.skip(links === 0, KEYCLOAK_SKIP_REASONS[screen.keycloak]);
+        const reason = EXPECTED_SKIPS[screen.name];
+
+        if (links === 0 && reason === undefined) {
+          throw new Error(`${screen.name}: the login form has no link to it`);
+        }
+
+        test.skip(links === 0, reason);
       }
 
       const { axe } = await openAndCheck(page, screen, { demo: demo!, theme, project });
+
+      // Proof that axe ran: without it "no findings" would mean nothing.
+      expect(axe.testEngine?.version, 'axe reported no version').toBeTruthy();
 
       await testInfo.attach(FINDINGS_ATTACHMENT, {
         body: JSON.stringify(axe),

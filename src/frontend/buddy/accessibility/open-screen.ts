@@ -11,7 +11,7 @@ import { KEYCLOAK_URL } from '../screenshots/demo-family';
 import { openPage } from '../screenshots/open-page';
 import type { DemoFamily } from '../screenshots/pages';
 import { type Analyze, checkPageWithResults } from './check';
-import type { OverlayStep, OverlayViewport } from './overlays';
+import type { Overlay, OverlayStep, OverlayViewport } from './overlays';
 import type { AxeResults, Finding } from './report';
 import type { Screen } from './screens';
 
@@ -95,7 +95,10 @@ async function openKeycloakScreen(page: Page, screen: Screen, timeout: number): 
 }
 
 async function runOverlayStep(page: Page, step: OverlayStep, timeout: number): Promise<void> {
-  const element = page.getByRole(step.role, { name: step.target }).first();
+  // Never a disabled one: a past day's field, say, comes first but can't open anything.
+  const element = page
+    .getByRole(step.role, { name: step.target, exact: step.exact ?? false, disabled: false })
+    .first();
 
   try {
     await element.waitFor({ state: 'visible', timeout });
@@ -112,9 +115,42 @@ async function runOverlayStep(page: Page, step: OverlayStep, timeout: number): P
   }
 }
 
+// Runs the steps and returns the selector of what they opened. The panel has to appear because of
+// the last step: a click that opens nothing would otherwise pass as a checked overlay.
+async function openOverlay(
+  page: Page,
+  overlay: Overlay,
+  steps: readonly OverlayStep[],
+  timeout: number,
+): Promise<string> {
+  const panel = page.locator(overlay.panel).filter({ visible: true });
+
+  for (const [index, step] of steps.entries()) {
+    if (index === steps.length - 1 && (await panel.count()) > 0) {
+      throw new Error(`${overlay.name}: "${overlay.panel}" is visible before it is opened`);
+    }
+
+    await runOverlayStep(page, step, timeout);
+  }
+
+  try {
+    await panel.first().waitFor({ state: 'visible', timeout });
+  } catch (error) {
+    throw new Error(`${overlay.name}: the steps did not open "${overlay.panel}"`, { cause: error });
+  }
+
+  // `networkidle` can't be used here: it stays reached until the next navigation.
+  if (overlay.loadingText !== undefined) {
+    await panel.getByText(overlay.loadingText).waitFor({ state: 'detached', timeout });
+  }
+
+  return overlay.panel;
+}
+
 // The variant the test asked for has to be the one on screen, or the "dark" result would be a
-// second light one. App pages carry the theme as a `dark` class on <html>; Keycloak follows the
-// browser's colour scheme.
+// second light one. App pages carry the theme as a `dark` class on <html>. Buddy's Keycloak theme
+// has no dark styles, so there only the browser's colour scheme can be verified and both results
+// describe the same light page.
 export async function verifyVariant(
   page: Page,
   screen: Pick<Screen, 'kind' | 'name'>,
@@ -198,15 +234,14 @@ export async function openAndCheck(
 
     await page.locator('app-loading-spinner').first().waitFor({ state: 'detached', timeout });
 
-    for (const step of steps) {
-      await runOverlayStep(page, step, timeout);
-    }
+    const include = screen.overlay
+      ? await openOverlay(page, screen.overlay, steps, timeout)
+      : undefined;
 
-    if (steps.length > 0) {
-      await page.waitForLoadState('networkidle', { timeout });
-    }
-
-    const { findings, axe } = await checkPageWithResults(page, { analyze: options.analyze });
+    const { findings, axe } = await checkPageWithResults(page, {
+      analyze: options.analyze,
+      include,
+    });
 
     const problems = [
       ...(await verifyVariant(page, screen, options.theme, options.project)),

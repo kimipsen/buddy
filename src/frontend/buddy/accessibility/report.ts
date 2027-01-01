@@ -21,6 +21,7 @@ export interface AxeRule {
   id: string;
   impact?: string | null;
   help?: string;
+  helpUrl?: string;
   tags?: readonly string[];
   nodes?: readonly AxeNode[];
 }
@@ -42,6 +43,8 @@ export interface Finding {
   impact: Impact | null;
   target: string;
   help: string;
+  // axe's page explaining the rule.
+  helpUrl: string;
 }
 
 export interface ScreenResult {
@@ -64,7 +67,8 @@ export interface GroupedFinding {
   impact: Impact | null;
   target: string;
   help: string;
-  // `screen (project)`, sorted.
+  helpUrl: string;
+  // `screen [variant]`, or `screen (project)` for a screen without a variant; sorted.
   screens: readonly string[];
 }
 
@@ -135,6 +139,7 @@ export function findingsFromAxe(results: AxeResults): Finding[] {
           impact: toImpact(rule.impact),
           target: targetToString(node.target),
           help: rule.help ?? '',
+          helpUrl: rule.helpUrl ?? '',
         });
       }
     }
@@ -249,18 +254,55 @@ export function toScreenResult(input: ResultInput, readFile?: ReadFile): ScreenR
 // ---- The report --------------------------------------------------------------------------------
 
 function compare(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
+  if (a === b) {
+    return 0;
+  }
+
+  return a < b ? -1 : 1;
 }
 
 function label(screen: string, project: string): string {
-  return `${screen} (${project})`;
+  // `login [desktop-light]` already names the project.
+  return screen.endsWith(']') ? screen : `${screen} (${project})`;
+}
+
+interface Group {
+  group: GroupedFinding;
+  screens: Set<string>;
+}
+
+function addFindings(groups: Map<string, Group>, result: ScreenResult): void {
+  const screen = label(result.screen, result.project);
+
+  for (const finding of result.findings) {
+    const key = [finding.classification, finding.rule, finding.target].join('\u0000');
+    const entry = groups.get(key);
+
+    if (!entry) {
+      groups.set(key, { group: { ...finding, screens: [] }, screens: new Set([screen]) });
+      continue;
+    }
+
+    entry.screens.add(screen);
+
+    if (impactRank(finding.impact) > impactRank(entry.group.impact)) {
+      entry.group = { ...entry.group, impact: finding.impact };
+    }
+  }
+}
+
+function byScreen(
+  a: { screen: string; project: string },
+  b: { screen: string; project: string },
+): number {
+  return compare(a.screen, b.screen) || compare(a.project, b.project);
 }
 
 export function buildReport(
   results: readonly ScreenResult[],
   expected?: readonly string[],
 ): Report {
-  const groups = new Map<string, { group: GroupedFinding; screens: Set<string> }>();
+  const groups = new Map<string, Group>();
   const skipped: SkippedScreen[] = [];
   const failed: FailedScreen[] = [];
   const versions = new Set<string>();
@@ -295,24 +337,7 @@ export function buildReport(
       screensChecked += 1;
     }
 
-    for (const finding of result.findings) {
-      const key = [finding.classification, finding.rule, finding.target].join('\u0000');
-      const entry = groups.get(key);
-
-      if (!entry) {
-        groups.set(key, {
-          group: { ...finding, screens: [] },
-          screens: new Set([label(result.screen, result.project)]),
-        });
-        continue;
-      }
-
-      entry.screens.add(label(result.screen, result.project));
-
-      if (impactRank(finding.impact) > impactRank(entry.group.impact)) {
-        entry.group = { ...entry.group, impact: finding.impact };
-      }
-    }
+    addFindings(groups, result);
   }
 
   const grouped = [...groups.values()]
@@ -324,22 +349,65 @@ export function buildReport(
         compare(a.target, b.target),
     );
 
+  skipped.sort(byScreen);
+  failed.sort(byScreen);
+
   const seen = new Set(results.map((result) => result.screen));
 
   return {
     axeVersion: [...versions].sort(compare).join(', ') || 'unknown',
     screensChecked,
     groups: grouped,
-    skipped: skipped.sort((a, b) => compare(a.screen, b.screen) || compare(a.project, b.project)),
-    failed: failed.sort((a, b) => compare(a.screen, b.screen) || compare(a.project, b.project)),
+    skipped,
+    failed,
     missing: (expected ?? []).filter((screen) => !seen.has(screen)).sort(compare),
   };
 }
 
 // ---- Output ------------------------------------------------------------------------------------
 
+// Plain text in a markdown table or list.
 function cell(value: string): string {
-  return value.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+  return value.replace(/\r?\n/g, ' ').replace(/[\\|]/g, (character) => `\\${character}`);
+}
+
+// A selector as a code span, so markdown leaves its backslashes and asterisks alone. A pipe would
+// end the table cell even there, so it becomes its CSS escape, which selects the same element.
+function codeCell(selector: string): string {
+  const text = selector.replace(/\r?\n/g, ' ').replace(/\\?\|/g, '\\7c ');
+
+  return text.includes('`') ? `\`\` ${text} \`\`` : `\`${text}\``;
+}
+
+function ruleCell(group: GroupedFinding): string {
+  const rule = group.helpUrl ? `[${cell(group.rule)}](${group.helpUrl})` : cell(group.rule);
+
+  return group.help ? `${rule}: ${cell(group.help)}` : rule;
+}
+
+const VARIANT_COUNT = 4;
+
+// `login [desktop-dark]`, `login [desktop-light]` -> `login (desktop-dark, desktop-light)`, and
+// just `login` when the finding is in all four variants.
+export function collapseVariants(screens: readonly string[]): string[] {
+  const variants = new Map<string, string[]>();
+  const collapsed: string[] = [];
+
+  for (const screen of screens) {
+    const match = /^([^[]+) \[([^\]]+)\]$/.exec(screen);
+
+    if (match) {
+      variants.set(match[1], [...(variants.get(match[1]) ?? []), match[2]]);
+    } else {
+      collapsed.push(screen);
+    }
+  }
+
+  for (const [screen, names] of variants) {
+    collapsed.push(names.length === VARIANT_COUNT ? screen : `${screen} (${names.join(', ')})`);
+  }
+
+  return collapsed;
 }
 
 export function toMarkdown(report: Report): string {
@@ -364,7 +432,7 @@ export function toMarkdown(report: Report): string {
 
     for (const group of groups) {
       lines.push(
-        `| ${cell(group.rule)} | ${group.impact ?? ''} | ${cell(group.target)} | ${cell(group.screens.join(', '))} |`,
+        `| ${ruleCell(group)} | ${group.impact ?? ''} | ${codeCell(group.target)} | ${cell(collapseVariants(group.screens).join(', '))} |`,
       );
     }
 
@@ -405,12 +473,12 @@ export function toMarkdown(report: Report): string {
 }
 
 function csvField(value: string): string {
-  return /[",\r\n]/.test(value) || value.includes('|') ? `"${value.replace(/"/g, '""')}"` : value;
+  return /[",\r\n]/.test(value) || value.includes('|') ? `"${value.replaceAll('"', '""')}"` : value;
 }
 
 export function toCsv(report: Report): string {
   const rows = [
-    ['classification', 'rule', 'impact', 'target', 'screens', 'help'],
+    ['classification', 'rule', 'impact', 'target', 'screens', 'help', 'help_url'],
     ...report.groups.map((group) => [
       group.classification,
       group.rule,
@@ -418,6 +486,7 @@ export function toCsv(report: Report): string {
       group.target,
       group.screens.join('; '),
       group.help,
+      group.helpUrl,
     ]),
   ];
 

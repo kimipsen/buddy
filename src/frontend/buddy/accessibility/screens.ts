@@ -28,16 +28,13 @@ export const KEYCLOAK_SCREENS: readonly { name: string; view: KeycloakView }[] =
   { name: 'keycloak-reset-password', view: 'reset-password' },
 ];
 
-// `screen (project)` that are expected to be skipped, with the reason. The check's skip must match
-// these reasons; any other skip, or a screen here that is no longer skipped, shows up as a change.
+// Screens (by name) that may be skipped, with the reason the report shows. Only these are ever
+// skipped, and only while the login form has no link to them; any other screen that can't be shown
+// fails.
 export const EXPECTED_SKIPS: Readonly<Record<string, string>> = {
-  'keycloak-register (desktop)':
+  'keycloak-register':
     'The realm has registrationAllowed=false, so the login form has no register link.',
-  'keycloak-register (phone)':
-    'The realm has registrationAllowed=false, so the login form has no register link.',
-  'keycloak-reset-password (desktop)':
-    'The realm has no password reset, so the login form has no forgot-password link.',
-  'keycloak-reset-password (phone)':
+  'keycloak-reset-password':
     'The realm has no password reset, so the login form has no forgot-password link.',
 };
 

@@ -46,8 +46,8 @@ does. One worker, because the screens share one demo family and the API's rate l
 **Decision: four variants per screen: light and dark, on desktop and phone. English only.**
 
 The test sets the app's theme in `localStorage` and `colorScheme`, and the check verifies the variant
-on the page (the `dark` class on `<html>`, or the media query for Keycloak) so a "dark" result is
-never a second light one. Transitions and animations are switched off while axe runs, or it reads
+on the page (the `dark` class on `<html>`) so a "dark" result is never a second light one. Keycloak is
+the exception: Buddy's login theme has no dark styles, so its two themes give the same result. Transitions and animations are switched off while axe runs, or it reads
 colours mid-fade.
 
 **Decision: WCAG 2.0, 2.1 and 2.2 level A and AA rules are errors; the rest is "to judge".**
@@ -64,10 +64,13 @@ Menus, dialogs and pickers aren't in a page's first render. `accessibility/overl
 with the steps that open them per viewport (a role and an accessible name to click, or a value to
 type). A step only opens things: a name that reads as confirm, save, delete or submit needs an
 explicit reason, so the check leaves the demo family as it found it. `npm run a11y:overlay-check`
-(part of `task test:frontend`) checks the list against the components that use `role="dialog"` or
-`aria-haspopup`, so a new overlay can't be forgotten. The Keycloak screens (sign in, register, reset
+(part of `task test:frontend`) checks the list against the components that use `role="dialog"`,
+`aria-haspopup` or `<app-backdrop>`, so a new overlay can't be forgotten. Each overlay names the
+panel it opens: the check fails when that doesn't appear, and runs axe on the panel alone, because
+the page behind it is already a screen of its own. The Keycloak screens (sign in, register, reset
 password) are reached from the app's sign-in page; a screen the realm has switched off is skipped with
-its reason (`EXPECTED_SKIPS` in `screens.ts`), and any other skip shows up as a change.
+its reason (`EXPECTED_SKIPS` in `screens.ts`). Nothing else is ever skipped: a page without demo data
+fails.
 
 **Decision: findings never fail the run; a gap does.**
 
@@ -85,12 +88,12 @@ artifact. Locally they land in `src/frontend/buddy/test-results/a11y/`.
 
 **Decision: four shards in CI, merged afterwards.**
 
-59 screens (49 pages, 7 overlays, 3 Keycloak screens) in four variants is the longest run of the
+61 screens (49 pages, 9 overlays, 3 Keycloak screens) in four variants is the longest run of the
 repo's frontend checks. The `check` job runs `--shard=N/4` with the `blob` reporter on four runners,
 each with its own stack; `report` merges the blobs with
 `playwright merge-reports --reporter ./accessibility/reporter.ts`; `selftest` needs no stack. The aim
-was 15 minutes at most. Record the per-shard runtime from the first CI runs and raise the shard
-count when one shard goes over.
+was 15 minutes at most; the first run (2027-01-01) took 5 to 6 minutes per shard and under 7 in all.
+The merge runs with `A11Y_FULL_RUN=1`, so the screens of a lost shard are listed as missing.
 
 **Decision: the check tests itself.**
 

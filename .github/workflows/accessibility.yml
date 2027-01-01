@@ -9,14 +9,15 @@ name: Accessibility check
 # Findings never fail the run, and the check is not a required status; it fails only when a shard
 # itself breaks (stack, seed, crash). `retries` stay 0 in playwright.a11y.config.ts.
 #
-# Per-shard runtime has to be recorded from the first CI runs; raise the shard count (the matrix
-# and `--shard=N/4` below) when one shard goes over.
+# The first run (2027-01-01) took 5 to 6 minutes per shard, stack included, and under 7 in all.
+# Raise the shard count (the matrix and `--shard=N/4` below) when one shard nears 15 minutes.
 on:
   pull_request:
     paths:
       - 'src/frontend/**'
       - 'themes/buddy/**'
       - '.devcontainer/keycloak/**'
+      - '.devcontainer/docker-compose.yml'
       - '.github/workflows/accessibility.yml'
   push:
     branches: [master]
@@ -24,6 +25,7 @@ on:
       - 'src/frontend/**'
       - 'themes/buddy/**'
       - '.devcontainer/keycloak/**'
+      - '.devcontainer/docker-compose.yml'
       - '.github/workflows/accessibility.yml'
   workflow_dispatch:
 
@@ -47,9 +49,9 @@ jobs:
     env:
       # The API that playwright.a11y.config.ts starts inherits these: the compose services
       # published on the runner, as ciBackendEnv in playwright.config.ts does for the e2e suite.
+      # ConnectionStrings__Postgres is set below, with the password made for the run.
       # The config adds Demo__Now, the rate-limit budget and the Mealie switches itself.
       ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__Postgres: Host=localhost;Port=5432;Database=postgres;Username=postgres;Password=postgres
       Authentication__Keycloak__Authority: http://localhost:9080/realms/buddy
       Authentication__Keycloak__ValidIssuer: http://localhost:9080/realms/buddy
       Authentication__KeycloakAdmin__TokenEndpoint: http://localhost:9080/realms/buddy/protocol/openid-connect/token
@@ -76,21 +78,17 @@ jobs:
           cache: 'npm'
           cache-dependency-path: src/frontend/buddy/package-lock.json
 
-      # Ephemeral, CI-only credentials, the same as e2e-tests.yml and docs-screenshots.yml.
+      # The template with a database password made for this run only. The Keycloak admin keeps the
+      # dev default that the demo seed (screenshots/demo-family.ts) signs in with.
       - name: Write devcontainer .env
         run: |
-          cat > .devcontainer/.env <<'EOF'
-          POSTGRES_USER=postgres
-          POSTGRES_PASSWORD=postgres
-          POSTGRES_DB=postgres
-          KEYCLOAK_ADMIN=admin
-          KEYCLOAK_ADMIN_PASSWORD=admin
-          KC_DB_USERNAME=postgres
-          KC_DB_PASSWORD=postgres
-          MAILPIT_ENABLE_AUTH=false
-          MAILPIT_USERNAME=mailpit
-          MAILPIT_PASSWORD=mailpit
-          EOF
+          db_secret="$(openssl rand -hex 16)"
+          echo "::add-mask::$db_secret"
+          sed -E \
+            -e "s/^(POSTGRES|KC_DB|MAILPIT)_(PASSWORD)=.*/\1_\2=$db_secret/" \
+            -e 's/^(KEYCLOAK_ADMIN)_(PASSWORD)=.*/\1_\2=admin/' \
+            .devcontainer/.env.example > .devcontainer/.env
+          echo "ConnectionStrings__Postgres=Host=localhost;Port=5432;Database=postgres;Username=postgres;Password=$db_secret" >> "$GITHUB_ENV"
 
       # The API runs on the bare runner, so Postgres must be published (see e2e-tests.yml).
       - name: Publish Postgres for the runner
@@ -120,7 +118,7 @@ jobs:
       # replaces the config's reporters: the grouped report is built from all shards in `report`.
       - name: Run the accessibility check (shard ${{ matrix.shard }}/4)
         working-directory: src/frontend/buddy
-        run: npx playwright test -c playwright.a11y.config.ts --shard=${{ matrix.shard }}/4 --reporter=blob
+        run: ./node_modules/.bin/playwright test -c playwright.a11y.config.ts --shard=${{ matrix.shard }}/4 --reporter=blob
         env:
           CI: 'true'
 
@@ -163,7 +161,10 @@ jobs:
       # to the job summary.
       - name: Merge the shard blobs into the report
         working-directory: src/frontend/buddy
-        run: npx playwright merge-reports --reporter ./accessibility/reporter.ts ./all-blobs
+        run: ./node_modules/.bin/playwright merge-reports --reporter ./accessibility/reporter.ts ./all-blobs
+        env:
+          # Every screen is expected, so those of a lost shard are listed as missing.
+          A11Y_FULL_RUN: '1'
 
       - name: Upload the report
         if: ${{ !cancelled() }}

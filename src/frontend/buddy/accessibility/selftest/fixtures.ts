@@ -7,7 +7,7 @@ import type { DemoFamily, ScreenshotPage } from '../../screenshots/pages';
 import type { Overlay } from '../overlays';
 import type { Screen } from '../screens';
 
-export const ORIGIN = 'http://selftest.local';
+export const ORIGIN = 'https://selftest.local';
 
 export const DEMO = {} as DemoFamily;
 
@@ -32,6 +32,18 @@ export const CLEAN_DARK = doc(
 // Two 10 px targets side by side: too small, and too close for the spacing exception.
 export const TINY_TARGETS = doc(
   '<h1>Fixture</h1><button aria-label="One" style="width:10px;height:10px;padding:0;margin:0"></button><button aria-label="Two" style="width:10px;height:10px;padding:0;margin:0"></button>',
+);
+
+// A menu button that does nothing.
+export const DEAD_TRIGGER = doc(
+  `<h1>Fixture</h1><button>Menu</button><div id="dlg" role="dialog" aria-label="Fixture dialog" hidden>Text</div>`,
+);
+
+// A page with low contrast text whose dialog first loads, then shows an unlabelled input.
+export const SLOW_OVERLAY = doc(
+  `<h1>Fixture</h1><p style="color:#ccc;background:#fff">Low contrast behind</p>
+   <button onclick="document.getElementById('dlg').hidden = false; setTimeout(() => { document.getElementById('dlg').innerHTML = '<input id=late>'; }, 400)">Menu</button>
+   <div id="dlg" role="dialog" aria-label="Fixture dialog" hidden><p>Loading things</p></div>`,
 );
 
 // A button that opens a dialog with a field, and a search box that has to be filled first.
@@ -75,13 +87,22 @@ export function pageScreen(route: string, extra: Partial<ScreenshotPage> = {}): 
   return { name: entry.name, kind: 'page', as: 'anonymous', page: entry };
 }
 
-export function overlayScreen(route: string, overlay: Pick<Overlay, 'steps'>): Screen {
+export function overlayScreen(
+  route: string,
+  overlay: Pick<Overlay, 'steps'> & Partial<Overlay>,
+): Screen {
   const base = pageScreen(route);
 
   return {
     ...base,
     name: 'overlay-fixture',
     kind: 'overlay',
-    overlay: { name: 'overlay-fixture', page: 'fixture', covers: 'app-fixture', ...overlay },
+    overlay: {
+      name: 'overlay-fixture',
+      page: 'fixture',
+      covers: 'app-fixture',
+      panel: '#dlg',
+      ...overlay,
+    },
   };
 }

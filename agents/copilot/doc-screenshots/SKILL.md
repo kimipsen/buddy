@@ -52,6 +52,6 @@ Every new route needs this. The coverage spec fails `task test` until it's done.
 ## Troubleshooting
 
 - **`waitFor` times out**: open `test-results/screenshots/<test>/error-context.md`. Its ARIA snapshot shows what actually rendered. Usually the text is in an input or option, or the seed didn't create the data.
-- **401s / login loops**: the browser must use `http://keycloak:8080`. `capture.spec.ts` rewrites `runtime-config.json` per request (the file on disk is never touched). Check `KEYCLOAK_URL` if you're running outside the devcontainer.
+- **401s / login loops**: the browser must use `http://keycloak:8080`. `open-page.ts` rewrites `runtime-config.json` per request (the file on disk is never touched). Check `KEYCLOAK_URL` if you're running outside the devcontainer.
 - **Seed fails with 4xx**: the error message includes the method, path and response body. Compare the request against the OpenAPI schema. A validation change in the backend usually means `demo-family.ts` needs the same change.
 - **Timing-dependent content**: events earlier today show as past (struck through), and weekend runs have no pickups "today". This is expected. The images reflect the moment they were taken.

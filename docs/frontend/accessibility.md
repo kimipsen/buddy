@@ -19,7 +19,8 @@ It does:
   and pickers are not in a page's first render, so axe would never see them otherwise).
 - open the Keycloak screens with Buddy's theme ([`themes/buddy/login`](../../themes/buddy/login)):
   sign in, register and reset password. A screen the realm has switched off (the dev realm has no
-  registration and no password reset) is skipped, and the report names it and why.
+  registration and no password reset) is skipped, and the report names it and why. The theme has no
+  dark styles, so its dark results repeat the light ones.
 - check each screen in four variants: light and dark theme, each on desktop (1280x800) and phone
   (iPhone 15 profile). The language is English.
 - count the WCAG 2.0, 2.1 and 2.2 level A and AA rules as **errors**, including contrast. axe's
@@ -77,7 +78,7 @@ The self-test (`task test:a11y:selftest`, or `npm run a11y:selftest` in `src/fro
 the check itself works, without the stack: a deliberate mistake (an input without a label and text
 with too little contrast) is reported; a clean page has no findings; a page that can't be opened, a
 `waitFor` text that never shows, a 429 or 5xx response, a wrong theme or viewport, a missing overlay
-trigger and an axe call that throws all fail instead of passing with nothing to report. It also runs
+trigger, a trigger that opens nothing and an axe call that throws all fail instead of passing with nothing to report. It also runs
 the overlay list check that `task test:frontend` runs.
 
 ### In CI
@@ -131,8 +132,9 @@ both.
 Every screen the automatic check covers, and the variants it is checked in. A tick means the screen is
 opened and checked in that variant (not that it has no findings), and a skip is named in the report.
 The table is generated from `SCREENSHOT_PAGES`, `OVERLAYS` and `KEYCLOAK_SCREENS`; when a page, an
-overlay or a Keycloak screen is added, add its row here too; nothing checks this table against
-`buildScreens()`, so compare the row count with the `screensChecked` total in `report.md`.
+overlay or a Keycloak screen is added, add its row here too. Nothing checks this table against
+`buildScreens()`; the number of screens checked in `report.md` should be four times the rows that
+aren't skipped (59 × 4 = 236).
 
 | Screen                                | Route or what opens it                                   | Signed in as | Desktop light | Desktop dark | Phone light | Phone dark |
 | ------------------------------------- | -------------------------------------------------------- | ------------ | ------------- | ------------ | ----------- | ---------- |
@@ -191,15 +193,17 @@ overlay or a Keycloak screen is added, add its row here too; nothing checks this
 | `overlay-icon-picker`                 | `app-icon-picker`, opened on `guardian-task-library`     | guardian     | ✓             | ✓            | ✓           | ✓          |
 | `overlay-house-rule-editor`           | `app-rule-editor`, opened on `guardian-house-rules`      | guardian     | ✓             | ✓            | ✓           | ✓          |
 | `overlay-night-duty-edit`             | `app-night-edit-dialog`, opened on `guardian-night-duty` | guardian     | ✓             | ✓            | ✓           | ✓          |
+| `overlay-task-picker`                 | `app-task-picker`, opened on `guardian-calendar-new`     | guardian     | ✓             | ✓            | ✓           | ✓          |
+| `overlay-meal-picker`                 | `app-meal-picker`, opened on `guardian-mealplan`         | guardian     | ✓             | ✓            | ✓           | ✓          |
 | `overlay-delete-account-confirmation` | `app-delete-account`, opened on `guardian-admin`         | guardian     | ✓             | ✓            | ✓           | ✓          |
 | `keycloak-login`                      | Keycloak sign-in form                                    | anonymous    | ✓             | ✓            | ✓           | ✓          |
 | `keycloak-register`                   | Keycloak registration form                               | anonymous    | skipped       | skipped      | skipped     | skipped    |
 | `keycloak-reset-password`             | Keycloak password reset form                             | anonymous    | skipped       | skipped      | skipped     | skipped    |
 
 `keycloak-register` and `keycloak-reset-password` are skipped because the dev realm has
-`registrationAllowed=false` and no password reset, so the sign-in form has no link to them. A page
-whose demo data is missing (for example no invitation token could be read from Mailpit) is skipped
-too, with that reason in the report.
+`registrationAllowed=false` and no password reset, so the sign-in form has no link to them. Nothing
+else is skipped: a page whose demo data is missing (for example no invitation token could be read from
+Mailpit) fails the check.
 
 ## Findings
 

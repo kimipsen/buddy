@@ -19,10 +19,14 @@ export const AXE_TAGS: readonly string[] = [
 ];
 
 // Runs axe against the page. Injected in the self-tests so the failure path can be exercised.
-export type Analyze = (page: Page) => Promise<AxeResults>;
+// `include` is the CSS selector of the part to check; the whole page without one.
+export type Analyze = (page: Page, include?: string) => Promise<AxeResults>;
 
-export const analyzeWithAxe: Analyze = async (page) =>
-  new AxeBuilder({ page }).withTags([...AXE_TAGS]).analyze();
+export const analyzeWithAxe: Analyze = async (page, include) => {
+  const builder = new AxeBuilder({ page }).withTags([...AXE_TAGS]);
+
+  return (include === undefined ? builder : builder.include(include)).analyze();
+};
 
 // Transitions and animations would let axe read colours mid-fade (a false contrast failure).
 const NO_MOTION_CSS =
@@ -30,6 +34,7 @@ const NO_MOTION_CSS =
 
 export interface CheckOptions {
   analyze?: Analyze;
+  include?: string;
 }
 
 export interface CheckResult {
@@ -43,14 +48,14 @@ export interface CheckResult {
 // result: a screen that could not be checked must not look clean.
 export async function checkPageWithResults(
   page: Page,
-  { analyze = analyzeWithAxe }: CheckOptions = {},
+  { analyze = analyzeWithAxe, include }: CheckOptions = {},
 ): Promise<CheckResult> {
   await page.addStyleTag({ content: NO_MOTION_CSS });
 
   let results: AxeResults;
 
   try {
-    results = await analyze(page);
+    results = await analyze(page, include);
   } catch (error) {
     throw new Error(`axe could not check the page: ${(error as Error).message}`, { cause: error });
   }

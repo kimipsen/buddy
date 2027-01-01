@@ -119,18 +119,17 @@ export default class A11yReporter implements Reporter {
     }
 
     // A run narrowed with -g (or a file or project filter) has fewer tests than a full one; then
-    // the screens it left out are not "missing".
-    const expected = expectedScreens();
-    const report = buildReport(results, tests.length === expected.length ? expected : undefined);
+    // the screens it left out are not "missing". A merge of CI shards has fewer when a shard was
+    // lost, and then they are: the workflow says so with A11Y_FULL_RUN=1.
+    const all = expectedScreens();
+    const full = process.env['A11Y_FULL_RUN'] === '1' || tests.length === all.length;
+    const expected = full ? all : undefined;
+    const report = buildReport(results, expected);
 
     mkdirSync(OUTPUT_DIR, { recursive: true });
     writeFileSync(
       join(OUTPUT_DIR, 'results.json'),
-      JSON.stringify(
-        { expected: tests.length === expected.length ? expected : null, results },
-        null,
-        2,
-      ) + '\n',
+      JSON.stringify({ expected: expected ?? null, results }, null, 2) + '\n',
     );
     writeOutputs(report);
   }

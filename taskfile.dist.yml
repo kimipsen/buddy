@@ -61,11 +61,12 @@ tasks:
       - until curl -sf http://localhost:9925/api/app/about >/dev/null; do sleep 2; done
 
   test:frontend:
-    desc: Run frontend tests (unit specs, then the overlay honesty check of the accessibility check)
+    desc: Run frontend tests (the overlay honesty check of the accessibility check, then the unit specs)
     dir: src/frontend/buddy
     cmds:
-      - npm test
+      # First: `npm test` stays in watch mode in a terminal.
       - npm run a11y:overlay-check
+      - npm test
 
   test:a11y:
     desc: >-

@@ -7,6 +7,7 @@ import {
   ScreenResult,
   buildReport,
   classify,
+  collapseVariants,
   findingsFromAxe,
   toCsv,
   toMarkdown,
@@ -22,6 +23,7 @@ function finding(overrides: Partial<Finding> = {}): Finding {
     impact: 'serious',
     target: '#a',
     help: 'Contrast',
+    helpUrl: 'https://rules.test/contrast',
     ...overrides,
   };
 }
@@ -37,6 +39,7 @@ const AXE: AxeResults = {
       id: 'color-contrast',
       impact: 'serious',
       help: 'Contrast',
+      helpUrl: 'https://rules.test/contrast',
       tags: ['cat.color', 'wcag2aa', 'wcag143'],
       nodes: [{ target: ['#a'] }, { target: [['iframe', '#b']] }],
     },
@@ -78,6 +81,7 @@ describe('accessibility report: classification', () => {
         impact: 'moderate',
         target: 'html',
         help: '',
+        helpUrl: '',
       }),
       finding({
         classification: 'to-judge',
@@ -85,6 +89,7 @@ describe('accessibility report: classification', () => {
         impact: null,
         target: '#c',
         help: '',
+        helpUrl: '',
       }),
     ]);
   });
@@ -296,6 +301,7 @@ describe('accessibility report: output', () => {
             impact: null,
             target: 'html',
             help: '',
+            helpUrl: '',
           }),
         ],
       }),
@@ -316,13 +322,13 @@ describe('accessibility report: output', () => {
         '',
         '| Rule | Impact | Target | Screens |',
         '| --- | --- | --- | --- |',
-        '| color-contrast | serious | a[title="x\\|y"] | login (desktop) |',
+        '| [color-contrast](https://rules.test/contrast): Say "hi", ok | serious | `a[title="x\\7c y"]` | login (desktop) |',
         '',
         '## To judge',
         '',
         '| Rule | Impact | Target | Screens |',
         '| --- | --- | --- | --- |',
-        '| region |  | html | login (desktop) |',
+        '| region |  | `html` | login (desktop) |',
         '',
         '## Failed',
         '',
@@ -338,6 +344,34 @@ describe('accessibility report: output', () => {
         '',
       ].join('\n'),
     );
+  });
+
+  it('keeps the backslashes of a selector and escapes those of an error', () => {
+    const markdown = toMarkdown(
+      buildReport([
+        result({ findings: [finding({ target: '.dark\\:p-1 > *' })] }),
+        result({ screen: 'x', status: 'failed', failure: 'C:\\a|b' }),
+      ]),
+    );
+
+    expect(markdown).toContain('| `.dark\\:p-1 > *` |');
+    expect(markdown).toContain('C:\\\\a\\|b');
+  });
+
+  it('names a screen once when a finding is in all its variants', () => {
+    const all = ['desktop-dark', 'desktop-light', 'phone-dark', 'phone-light'];
+
+    expect(
+      collapseVariants([...all.map((v) => `login [${v}]`), 'help [phone-dark]', 'x (phone)']),
+    ).toEqual(['x (phone)', 'login', 'help (phone-dark)']);
+  });
+
+  it('does not repeat the project of a screen that names its variant', () => {
+    const report = buildReport([
+      result({ screen: 'login [phone-dark]', project: 'phone', findings: [finding()] }),
+    ]);
+
+    expect(report.groups[0]?.screens).toEqual(['login [phone-dark]']);
   });
 
   it('renders "None." for empty sections', () => {
@@ -374,9 +408,9 @@ describe('accessibility report: output', () => {
   it('renders the csv for a fixed input, escaping quotes and separators', () => {
     expect(toCsv(report)).toBe(
       [
-        'classification,rule,impact,target,screens,help',
-        'error,color-contrast,serious,"a[title=""x|y""]",login (desktop),"Say ""hi"", ok"',
-        'to-judge,region,,html,login (desktop),',
+        'classification,rule,impact,target,screens,help,help_url',
+        'error,color-contrast,serious,"a[title=""x|y""]",login (desktop),"Say ""hi"", ok",https://rules.test/contrast',
+        'to-judge,region,,html,login (desktop),,',
         '',
       ].join('\n'),
     );
@@ -427,10 +461,8 @@ describe('accessibility screens', () => {
 
   it('has a fixed expected-skip list for the Keycloak links the realm does not show', () => {
     expect(Object.keys(EXPECTED_SKIPS).sort()).toEqual([
-      'keycloak-register (desktop)',
-      'keycloak-register (phone)',
-      'keycloak-reset-password (desktop)',
-      'keycloak-reset-password (phone)',
+      'keycloak-register',
+      'keycloak-reset-password',
     ]);
 
     for (const reason of Object.values(EXPECTED_SKIPS)) {
@@ -442,7 +474,7 @@ describe('accessibility screens', () => {
     const names = new Set(buildScreens().map((screen) => screen.name));
 
     for (const key of Object.keys(EXPECTED_SKIPS)) {
-      expect(names.has(key.replace(/ \(.*\)$/, '')), key).toBe(true);
+      expect(names.has(key), key).toBe(true);
     }
   });
 });
@@ -464,8 +496,16 @@ describe('accessibility overlays', () => {
       'app-icon-picker',
       'app-rule-editor',
       'app-night-edit-dialog',
+      'app-task-picker',
+      'app-meal-picker',
       'app-delete-account',
     ]);
+  });
+
+  it('looks for what opens inside the component it covers', () => {
+    for (const overlay of OVERLAYS) {
+      expect(overlay.panel.startsWith(`${overlay.covers} `), overlay.name).toBe(true);
+    }
   });
 
   it('gives every viewport steps or a skip reason', () => {

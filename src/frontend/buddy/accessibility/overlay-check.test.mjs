@@ -19,8 +19,10 @@ const APP = join(ROOT, 'src', 'app');
 // reviewer can accept (for example "only rendered for a role the demo family lacks").
 const NOT_CHECKED = {};
 
-// A dialog or a menu/popup trigger in a template.
-const OVERLAY_MARKER = /role\s*=\s*["']dialog["']|role:\s*['"]dialog['"]|aria-haspopup/;
+// A dialog, a menu/popup trigger, or the backdrop every menu, dialog and picker closes on (some
+// pickers have neither of the other two).
+const OVERLAY_MARKER =
+  /role\s*=\s*["']dialog["']|role:\s*['"]dialog['"]|aria-haspopup|<app-backdrop/;
 
 function walk(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
