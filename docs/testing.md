@@ -431,6 +431,14 @@ pass over the backend takes several nights. A manual run can also pick
   23 minutes when last measured, skipped while the stamp matches). Before
   #366 those false kills inflated every backend score; see the strategy doc,
   "Marten queries and Stryker (#366)".
+- **Findings issues.** Like the frontend, the backend keeps rolling GitHub
+  issues of its surviving mutants, one per feature, titled **Backend mutation
+  testing findings (`<feature>`)** (same label, told apart by a scope marker).
+  The nightly `backend-issues` job creates, rewrites, closes and reopens them
+  and creates at most 25 per run. It only writes on the default branch while
+  the repository variable `BACKEND_MUTATION_ISSUES` is `true`; otherwise (or with
+  `dry_run`) it prints the plan to the job summary. See the
+  [strategy doc](backend/analysis/mutation-testing-strategy.md#findings-issues-issue-431).
 - **Numbers.** The sizing in the
   [strategy doc](backend/analysis/mutation-testing-strategy.md) (gates G1 and
   G2, 8 shards) rests on local measurements made before #366. The batch size

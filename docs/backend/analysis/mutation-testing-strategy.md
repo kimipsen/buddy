@@ -729,6 +729,97 @@ re-check) so that the next night starts from it. The first pass without the re-c
 survivors that the re-check may kill, which is the false signal the re-check exists to remove, and
 the progress file has no "half done" state. Splitting the folder into chunks fixes the cause.
 
+### Findings issues (issue #431)
+
+The nightly run keeps one rolling GitHub issue per backend feature that has surviving mutants, so the
+survivors are found without opening a job summary. The `backend-issues` job of
+`.github/workflows/mutation-testing.yml` builds and syncs them; `src/backend/buddy.IntegrationTests/mutation/issues.mjs`
+decides everything and the workflow step only executes its plan. The grouping, body, marker and plan
+engine is the frontend's `scripts/mutation-issue.mjs` (see [testing](../../testing.md#nightly-mutation-testing)),
+with a backend scope on top.
+
+- **Input.** The job downloads the `backend-mutation-progress-*` artifacts of the run, merges the
+  shards' `backend-mutation-results.json` files (newest `testedAt` per file, the same merge as
+  `backend-summary`) and runs after failed shards too, because their saved progress still counts. It is a
+  separate job from `backend-summary`, which stays read-only. Without any results file it leaves the
+  issues alone.
+- **Grouping by feature.** A group is the feature folder of a file (`Features/Guardians`,
+  `Common/Aggregates`; files directly under `buddy` are `(root)`), about 39 groups over the whole
+  backend. Unlike the frontend, a group is not split into hash slots of at most 5 files: it is one issue
+  per feature, and a body over the limit is cut instead (below). A group exists only while it has open
+  survivors. The title is
+  `Backend mutation testing findings (<feature>)`.
+- **The `backend/` key and the scope marker.** The group key is `backend/<feature>`, written to the
+  first line of the body as `<!-- mutation-group: backend/<feature> -->`, next to
+  `<!-- mutation-scope: backend -->`. Both issue sets share the label `mutation-testing`, so the marker is
+  what keeps them apart: the backend plan (scope `backend`) only looks at issues that carry the scope
+  marker or a `backend/` key, and the frontend sync ignores them. Nothing reacts to the label itself.
+- **Lifecycle.** Per group, each night: no issue yet, **create**; an open issue, **edit** (rewrite the
+  body with the new findings and score; it is skipped only when the body is identical, as on a re-run of
+  the same commit, so ticked boxes are not kept and a fixed mutant just disappears); no findings left,
+  **close** with a comment naming the commit; findings back, **reopen** the newest closed issue of the group
+  and rewrite it, also when someone closed it by hand. Of several open issues with one key the lowest
+  number is kept and the others are left alone. An issue is never closed or rewritten while a file it lists
+  is untested or stale (below); it is skipped.
+- **Cap of 25 new issues per run.** The cap is part of the plan: `planSync` takes `maxCreates` (`--max-creates`
+  in the CLI, 25 from `MAX_CREATES` in the workflow) and plans the creations beyond it as `defer`, in key
+  order, so the cap is unit-tested and the shell only counts them. The deferred groups are created on the
+  next nights; a first run over the whole backend plans about 39 creates, 25 live and the rest deferred.
+  It is independent of the frontend's cap of 25: that one is a shell counter in `frontend-merge`, a different
+  job that plans a different issue set, so neither run can use up or starve the other's creations. Edits,
+  reopens and closes are not capped. Both jobs write to the repository in the same run, so creations are
+  spaced 2 seconds apart and a rate-limit or abuse error is retried once after 60 seconds; an issue that
+  still fails is listed at the end of the step and retried the next night.
+- **Dry run and the `BACKEND_MUTATION_ISSUES` switch.** The sync writes only on the default branch and only
+  while the repository variable `BACKEND_MUTATION_ISSUES` is `true` (read live, so it can be turned on or
+  off without a commit; unset means off). Otherwise the step is a dry run: it prints the plan, one line per
+  action (`create backend/Features/X: no issue for this group yet`), to the step summary under "Backend
+  findings issues (dry run, variable BACKEND_MUTATION_ISSUES is not true; set it to true for live
+  sync)". A manual run with the `dry_run` input gives the same plan under "(dry run, nothing was
+  changed)", also when the variable is `true`. Off by default, so the first nights can be read before
+  the issues exist; the build step, the artifact and the summary run either way.
+- **Outdated files.** A file whose source, first-pass tests or Stryker version changed after its recorded
+  result has a different fingerprint and is _stale_. Its old line numbers no longer fit, so its survivors
+  are not listed; the issue names the file and its old count in a note ("file(s) changed since their last
+  mutation run and are waiting to be re-run"). A stale file that had open survivors is listed in the manifest, and
+  an open issue that lists one is not closed (its "no findings" would be a guess), though it is still
+  edited when the group has other findings.
+- **Untested files.** A mutable file without any entry (first nights, or progress lost after 30
+  days) says nothing about its mutants. An open issue that lists one is neither rewritten nor closed
+  until it has results. The counts are in the build step's output line (`N untested, M stale`).
+- **Failed shards.** Shards that died before saving add nothing, so their files stay untested or stale and
+  the guards above keep their issues as they are. If no shard saved anything, the job stops before
+  writing. `issues.mjs` also exits 2 when the merged store has no entries, so a night on which every
+  shard died closes no issue.
+- **Body limit and the artifact.** A body is cut at 60,000 characters (`--max-chars`, GitHub allows 65,536):
+  the trailing findings of the largest file are dropped and the body points at
+  `mutation-findings.md`. The `backend-mutation-findings` artifact of the run holds that file with the
+  complete, uncut list of every feature, the bodies and `manifest.json`.
+- **Step summary.** The live step ends with "Created c, edited e, reopened r, closed x, unchanged u,
+  deferred d (creation cap 25 per run), failed f." and a link per changed issue; a failed call fails the
+  step after the others ran.
+- **Command line** (from `buddy.IntegrationTests`, `node mutation/issues.mjs ...`):
+
+  | Option                         | Mode  | Meaning                                                                            |
+  | ------------------------------ | ----- | ---------------------------------------------------------------------------------- |
+  | `--results FILE...`            | build | The shards' `backend-mutation-results.json` files; build mode is the default.      |
+  | `--out-dir DIR`                | both  | Where the bodies and `manifest.json` are written (build) or read (plan). Required. |
+  | `--out FILE`                   | build | Also writes the uncut list of every feature (`backend-mutation-findings.md`).      |
+  | `--max-chars N`                | build | Body limit, default 60000.                                                         |
+  | `--plan-sync issues.json`      | plan  | The open and closed `mutation-testing` issues (`gh api`); prints the plan as JSON. |
+  | `--dry-run`                    | plan  | One line per action instead of JSON.                                               |
+  | `--max-creates N`              | plan  | Cap on `create` actions, the rest become `defer`; default unlimited.               |
+  | `--source-root`, `--test-root` | both  | The `buddy` and `buddy.IntegrationTests` folders; defaults fit the repository.     |
+  | `--tools-json FILE`            | both  | `dotnet-tools.json`, for the Stryker version in the fingerprint.                   |
+
+  Locally, `--results` on a shard's results file writes the bodies without touching GitHub; the plan needs
+  an issues file, which `gh api --paginate "repos/<repo>/issues?labels=mutation-testing&state=all"`
+  produces.
+
+**Follow-up (not done).** The create, edit, reopen and close loop is a shell executor inside the workflow, and the
+frontend's `frontend-merge` job has its own copy. One shared script, tested with a fake `gh`, would remove the
+duplicate; it is left out of #431 so that the frontend's job stays untouched.
+
 **Status of the analysis.** Slices 1 to 8 are implemented. The numbers are local (a 16 CPU machine);
 a GitHub runner has 4 vCPU, so the first nightly job summaries will add the CI table, and until
 then they drive G1, G2 and the defaults (8 shards, concurrency 4; the 50 files come from the first run on GitHub). The nightly run
