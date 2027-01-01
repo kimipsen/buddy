@@ -151,7 +151,10 @@ public sealed class KeycloakClientRegistry(
     private async Task<List<JsonNode>> GetAllPagesAsync(KeycloakAdminOptions admin, string token, string collection, string operation, CancellationToken cancellationToken)
     {
         var all = new List<JsonNode>();
-        for (var first = 0; ; first += PageSize)
+        var first = 0;
+        int received;
+
+        do
         {
             using var request = Authorized(HttpMethod.Get, $"{admin.AdminBaseUrl}/{collection}?first={first}&max={PageSize}", token);
             using var response = await httpClient.SendAsync(request, cancellationToken);
@@ -160,11 +163,12 @@ public sealed class KeycloakClientRegistry(
             var page = await response.Content.ReadFromJsonAsync<JsonArray>(cancellationToken) ?? [];
             all.AddRange(page.Where(item => item is not null).Select(item => item!));
 
-            if (page.Count < PageSize)
-            {
-                return all;
-            }
+            received = page.Count;
+            first += PageSize;
         }
+        while (received >= PageSize);
+
+        return all;
     }
 
     private static HttpRequestMessage Authorized(HttpMethod method, string url, string token)
