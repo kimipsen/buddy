@@ -45,6 +45,8 @@ const e2eBackendEnv = {
 
 export default defineConfig({
   testDir: './e2e',
+  // Its own folder: Playwright empties it at every start, and the accessibility report is next to it.
+  outputDir: './test-results/e2e',
   globalSetup: require.resolve('./e2e/support/global-setup'),
   globalTeardown: require.resolve('./e2e/support/global-teardown'),
   fullyParallel: true,

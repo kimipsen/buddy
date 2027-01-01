@@ -10,6 +10,9 @@
     "src/**/*.spec.ts",
     "src/test-setup.ts",
     "src/testing/**/*.ts",
-    "screenshots/pages.ts"
+    "screenshots/pages.ts",
+    "accessibility/report.ts",
+    "accessibility/screens.ts",
+    "accessibility/overlays.ts"
   ]
 }

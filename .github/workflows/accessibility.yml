@@ -1,0 +1,213 @@
+name: Accessibility check
+
+# Automatic accessibility check of every page (issue #379): axe-core (WCAG 2.2 AA) against each
+# screen of the seeded demo family, desktop and phone, light and dark. The `check` job runs the
+# screens in four shards, each on its own runner with its own stack; `report` merges the shard
+# blobs into one grouped report (JSON, CSV, markdown); `selftest` runs the check's own helpers
+# without a stack.
+#
+# Findings never fail the run, and the check is not a required status; it fails only when a shard
+# itself breaks (stack, seed, crash). `retries` stay 0 in playwright.a11y.config.ts.
+#
+# The first run (2027-01-01) took 5 to 6 minutes per shard, stack included, and under 7 in all.
+# Raise the shard count (the matrix and `--shard=N/4` below) when one shard nears 15 minutes.
+on:
+  pull_request:
+    paths:
+      - 'src/frontend/**'
+      - 'themes/buddy/**'
+      - '.devcontainer/keycloak/**'
+      - '.devcontainer/docker-compose.yml'
+      - '.github/workflows/accessibility.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'src/frontend/**'
+      - 'themes/buddy/**'
+      - '.devcontainer/keycloak/**'
+      - '.devcontainer/docker-compose.yml'
+      - '.github/workflows/accessibility.yml'
+  workflow_dispatch:
+
+# Least privilege for the GITHUB_TOKEN; no job here needs more.
+permissions:
+  contents: read
+
+# One run per ref; a newer push to a pull request cancels the older run, a run on master finishes.
+concurrency:
+  group: accessibility-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      # The API that playwright.a11y.config.ts starts inherits these: the compose services
+      # published on the runner, as ciBackendEnv in playwright.config.ts does for the e2e suite.
+      # ConnectionStrings__Postgres is set below, with the password made for the run.
+      # The config adds Demo__Now, the rate-limit budget and the Mealie switches itself.
+      ASPNETCORE_ENVIRONMENT: Development
+      Authentication__Keycloak__Authority: http://localhost:9080/realms/buddy
+      Authentication__Keycloak__ValidIssuer: http://localhost:9080/realms/buddy
+      Authentication__KeycloakAdmin__TokenEndpoint: http://localhost:9080/realms/buddy/protocol/openid-connect/token
+      Authentication__KeycloakAdmin__AdminBaseUrl: http://localhost:9080/admin/realms/buddy
+      Authentication__KeycloakAdmin__ClientSecret: buddy-admin-cli-dev-secret
+      Cors__AllowedOrigins__0: http://localhost:4300
+      Mail__Host: localhost
+      Mail__Port: '2025'
+      # The demo seed (screenshots/demo-family.ts) reaches the same services from the runner.
+      KEYCLOAK_URL: http://localhost:9080
+      MAILPIT_BASE_URL: http://localhost:9025
+      MEALIE_URL: http://localhost:9925
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Same SDK as the devcontainer, pinned in global.json at the repo root.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/frontend/buddy/.nvmrc
+          cache: 'npm'
+          cache-dependency-path: src/frontend/buddy/package-lock.json
+
+      # The template with a database password made for this run only. The Keycloak admin keeps the
+      # dev default that the demo seed (screenshots/demo-family.ts) signs in with.
+      - name: Write devcontainer .env
+        run: |
+          db_secret="$(openssl rand -hex 16)"
+          echo "::add-mask::$db_secret"
+          sed -E \
+            -e "s/^(POSTGRES|KC_DB|MAILPIT)_(PASSWORD)=.*/\1_\2=$db_secret/" \
+            -e 's/^(KEYCLOAK_ADMIN)_(PASSWORD)=.*/\1_\2=admin/' \
+            .devcontainer/.env.example > .devcontainer/.env
+          echo "ConnectionStrings__Postgres=Host=localhost;Port=5432;Database=postgres;Username=postgres;Password=$db_secret" >> "$GITHUB_ENV"
+
+      # The API runs on the bare runner, so Postgres must be published (see e2e-tests.yml).
+      - name: Publish Postgres for the runner
+        run: |
+          cat > .devcontainer/docker-compose.ci.yml <<'EOF'
+          services:
+            db:
+              ports:
+                - 5432:5432
+          EOF
+
+      - name: Start db, Keycloak, Mailpit and Mealie
+        run: docker compose -f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose.ci.yml up -d --wait db keycloak mailpit mealie
+
+      - name: Install frontend dependencies
+        working-directory: src/frontend/buddy
+        # No install scripts: the prebuilt esbuild, watcher and lmdb binaries come from optional
+        # platform packages, and Playwright downloads its browser below.
+        run: npm ci --ignore-scripts
+
+      - name: Install Playwright browsers
+        working-directory: src/frontend/buddy
+        # The locked Playwright (node_modules/.bin), not whatever `npx` would resolve or download.
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+
+      # The config starts the API on the demo clock and the Angular dev server. `--reporter=blob`
+      # replaces the config's reporters: the grouped report is built from all shards in `report`.
+      - name: Run the accessibility check (shard ${{ matrix.shard }}/4)
+        working-directory: src/frontend/buddy
+        run: ./node_modules/.bin/playwright test -c playwright.a11y.config.ts --shard=${{ matrix.shard }}/4 --reporter=blob
+        env:
+          CI: 'true'
+
+      - name: Upload the shard blob
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: a11y-blob-${{ matrix.shard }}
+          path: src/frontend/buddy/blob-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+  report:
+    needs: check
+    # Runs when a shard failed too, so the findings of the shards that finished are still reported.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/frontend/buddy/.nvmrc
+          cache: 'npm'
+          cache-dependency-path: src/frontend/buddy/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: src/frontend/buddy
+        run: npm ci --ignore-scripts
+
+      - name: Download the shard blobs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: a11y-blob-*
+          merge-multiple: true
+          path: src/frontend/buddy/all-blobs
+
+      # The custom reporter writes test-results/a11y/report.{json,csv,md} and appends the markdown
+      # to the job summary.
+      - name: Merge the shard blobs into the report
+        working-directory: src/frontend/buddy
+        run: ./node_modules/.bin/playwright merge-reports --reporter ./accessibility/reporter.ts ./all-blobs
+        env:
+          # Every screen is expected, so those of a lost shard are listed as missing.
+          A11Y_FULL_RUN: '1'
+
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: a11y-report
+          path: |
+            src/frontend/buddy/test-results/a11y/report.json
+            src/frontend/buddy/test-results/a11y/report.csv
+            src/frontend/buddy/test-results/a11y/report.md
+          if-no-files-found: warn
+          retention-days: 14
+
+      # Findings do not fail the run, but a shard that broke does.
+      - name: Fail when a shard failed
+        if: ${{ needs.check.result != 'success' }}
+        env:
+          CHECK_RESULT: ${{ needs.check.result }}
+        run: |
+          echo "The check job finished as '$CHECK_RESULT'; the report covers only the shards that ran."
+          exit 1
+
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/frontend/buddy/.nvmrc
+          cache: 'npm'
+          cache-dependency-path: src/frontend/buddy/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: src/frontend/buddy
+        run: npm ci --ignore-scripts
+
+      - name: Install Playwright browsers
+        working-directory: src/frontend/buddy
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+
+      # No stack: the self-tests run the check's helpers against small fixture pages.
+      - name: Run the self-tests
+        working-directory: src/frontend/buddy
+        run: npm run a11y:selftest

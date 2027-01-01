@@ -90,7 +90,8 @@
               "src/**/*.ts",
               "src/**/*.html",
               "e2e/**/*.ts",
-              "screenshots/**/*.ts"
+              "screenshots/**/*.ts",
+              "accessibility/**/*.ts"
             ]
           }
         }
