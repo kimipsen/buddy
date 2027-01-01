@@ -80,7 +80,10 @@ test('backend-issues downloads the shards, uploads the findings and updates issu
   assert.match(update, /--plan-sync/);
   assert.match(update, /gh_retry\(\)/);
   assert.match(update, /sleep 2/);
-  assert.match(update, /### Backend findings issues \(off, nothing was changed\)/);
+  assert.match(update, /variable BACKEND_MUTATION_ISSUES is not true/);
+  assert.match(update, /### Backend findings issues \(dry run, nothing was changed\)/);
+  assert.ok(update.indexOf('--dry-run') < update.indexOf('gh issue create'), '--dry-run comes before any write');
+  assert.ok(update.indexOf('"$LIVE" != "true"') < update.indexOf('gh issue create'), 'the switch is checked before any write');
   assert.match(text, /<!-- mutation-scope: backend -->/);
 });
 

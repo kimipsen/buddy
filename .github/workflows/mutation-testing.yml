@@ -568,7 +568,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           LABEL: mutation-testing
           DRY_RUN: ${{ inputs.dry_run }}
-          ISSUES_ENABLED: ${{ vars.BACKEND_MUTATION_ISSUES }}
+          LIVE: ${{ vars.BACKEND_MUTATION_ISSUES }}
           MAX_CREATES: 25
         run: |
           set -euo pipefail
@@ -576,23 +576,19 @@ jobs:
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
 
-          if [ "$DRY_RUN" != "true" ] && [ "$ISSUES_ENABLED" != "true" ]; then
-            {
-              echo "### Backend findings issues (off, nothing was changed)"
-              echo
-              echo "Set the repository variable BACKEND_MUTATION_ISSUES to true to create and update them, or run with dry_run to see the plan."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
           # Open and closed issues with the label, every page, pull requests dropped.
           gh api --paginate "repos/$GITHUB_REPOSITORY/issues?labels=$LABEL&state=all&per_page=100" |
             jq -s 'add // [] | map(select(has("pull_request") | not))' > "$work/issues.json"
 
-          if [ "$DRY_RUN" = "true" ]; then
+          # Without the switch the step is a dry run and says why.
+          if [ "$DRY_RUN" = "true" ] || [ "$LIVE" != "true" ]; then
             node mutation/issues.mjs --plan-sync "$work/issues.json" --out-dir "$out_dir" --dry-run --max-creates "$MAX_CREATES" > "$work/plan.txt"
             {
-              echo "### Backend findings issues (dry run, nothing was changed)"
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "### Backend findings issues (dry run, nothing was changed)"
+              else
+                echo "### Backend findings issues (dry run, variable BACKEND_MUTATION_ISSUES is not true; set it to true for live sync)"
+              fi
               echo
               echo '```'
               cat "$work/plan.txt"
