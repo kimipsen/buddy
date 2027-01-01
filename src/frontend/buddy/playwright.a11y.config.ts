@@ -12,6 +12,7 @@ import { DEMO_NOW } from './screenshots/demo-family';
 // never deletes the other's files.
 export default defineConfig({
   testDir: './accessibility',
+  globalSetup: require.resolve('./accessibility/global-setup'),
   // The self-tests have their own config (playwright.a11y-selftest.config.ts) and need no stack.
   testIgnore: '**/selftest/**',
   outputDir: './test-results/a11y-artifacts',
@@ -19,7 +20,8 @@ export default defineConfig({
   // One worker: the pages share one demo family and the API's rate limits.
   workers: 1,
   retries: 0,
-  reporter: [['list']],
+  // `list` for progress, and the grouped report in test-results/a11y/ (findings never fail the run).
+  reporter: [['list'], ['./accessibility/reporter.ts']],
   timeout: 60_000,
   expect: { timeout: 15_000 },
   use: {

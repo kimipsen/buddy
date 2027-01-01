@@ -65,7 +65,10 @@ export function overlaySkipReason(screen: Screen, project: OverlayViewport): str
   return steps !== undefined && 'skip' in steps ? steps.skip : null;
 }
 
-async function openKeycloakScreen(page: Page, screen: Screen, timeout: number): Promise<void> {
+// Opens the app's sign-in page, clicks its sign-in button and waits for Keycloak's sign-in form.
+// Exported so the per-screen spec can look for the registration and reset links before deciding to
+// skip a screen the realm doesn't offer.
+export async function openKeycloakSignIn(page: Page, timeout: number): Promise<void> {
   // Anonymous, at the real clock: Keycloak's own pages are not the app's and know nothing of the
   // demo day.
   await page.goto('/login');
@@ -73,15 +76,21 @@ async function openKeycloakScreen(page: Page, screen: Screen, timeout: number): 
   await page.waitForURL((url) => url.origin === new URL(KEYCLOAK_URL).origin, { timeout });
   // The sign-in form itself, before any link is looked up on it.
   await page.locator('#username, input[name="username"]').first().waitFor({ timeout });
+}
 
-  if (screen.keycloak === 'login') {
+export const KEYCLOAK_LINKS = {
+  register: 'a[href*="registration"]',
+  'reset-password': 'a[href*="reset-credentials"]',
+} as const;
+
+async function openKeycloakScreen(page: Page, screen: Screen, timeout: number): Promise<void> {
+  await openKeycloakSignIn(page, timeout);
+
+  if (screen.keycloak === undefined || screen.keycloak === 'login') {
     return;
   }
 
-  const link = page.locator(
-    screen.keycloak === 'register' ? 'a[href*="registration"]' : 'a[href*="reset-credentials"]',
-  );
-  await link.first().click({ timeout });
+  await page.locator(KEYCLOAK_LINKS[screen.keycloak]).first().click({ timeout });
   await page.waitForLoadState('load');
 }
 

@@ -15,7 +15,7 @@
     "a11y": "playwright test -c playwright.a11y.config.ts",
     "a11y:selftest": "playwright test -c playwright.a11y-selftest.config.ts && npm run a11y:overlay-check",
     "a11y:overlay-check": "node --test accessibility/overlay-check.test.mjs",
-    "a11y:report": "node accessibility/report.ts",
+    "a11y:report": "node accessibility/render-report.ts",
     "lint": "ng lint",
     "format:check": "prettier --check .",
     "format": "prettier --write ."
