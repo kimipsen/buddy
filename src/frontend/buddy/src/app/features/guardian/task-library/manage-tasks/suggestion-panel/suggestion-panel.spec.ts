@@ -166,7 +166,7 @@ describe('SuggestionPanel', () => {
   it('renders the heading without a name when no child name is given', async () => {
     const { compiled } = await setup([suggestion()], {}, { childName: undefined });
 
-    const heading = compiled.querySelector('h5')!;
+    const heading = compiled.querySelector('h4')!;
     expect(heading.textContent?.trim()).toBe('Suggested by');
     expect(compiled.textContent).not.toContain('Stryker was here!');
   });

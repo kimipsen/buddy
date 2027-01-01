@@ -2,6 +2,7 @@ export const common = {
   loading: 'Indlæser…',
   selectChildLabel: 'Vælg barn',
   colorLabel: 'Farve',
+  dayColumn: 'Dag',
   markdown: {
     modeLabel: 'Skriv eller forhåndsvis',
     tableHeaderDay: 'Dag',

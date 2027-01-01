@@ -59,7 +59,9 @@
           <tr>
             <th
               class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400"
-            ></th>
+            >
+              <span class="sr-only">{{ 'common.dayColumn' | translate }}</span>
+            </th>
             @for (slot of slots; track slot) {
               <th
                 class="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400"
