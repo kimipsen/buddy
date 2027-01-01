@@ -1,0 +1,425 @@
+// Pure report logic of the automatic accessibility check (issue #379): turns what the Playwright
+// check (and its reporter) collected per screen into one grouped, deterministic report.
+//
+// No imports on purpose, and no clock: src/app/accessibility-report.spec.ts imports this file, and
+// it must not pull in Node or Playwright code. Reading an attachment from disk goes through the
+// `readFile` callback the caller passes in.
+
+export type Classification = 'error' | 'to-judge';
+
+export type Impact = 'minor' | 'moderate' | 'serious' | 'critical';
+
+export type ScreenStatus = 'passed' | 'failed' | 'timedOut' | 'skipped' | 'interrupted';
+
+// The parts of an axe-core rule result this module reads.
+export interface AxeNode {
+  // Selector per element; an element in an iframe or shadow root is a list of selectors.
+  target: readonly (string | readonly string[])[];
+}
+
+export interface AxeRule {
+  id: string;
+  impact?: string | null;
+  help?: string;
+  tags?: readonly string[];
+  nodes?: readonly AxeNode[];
+}
+
+// What the check attaches to a screen's result: axe's own output. `passes` and `inapplicable` may
+// be present in it and are dropped here.
+export interface AxeResults {
+  testEngine?: { version?: string };
+  violations?: readonly AxeRule[];
+  incomplete?: readonly AxeRule[];
+  passes?: readonly AxeRule[];
+  inapplicable?: readonly AxeRule[];
+}
+
+// One element failing (or needing a human look at) one rule on one screen.
+export interface Finding {
+  classification: Classification;
+  rule: string;
+  impact: Impact | null;
+  target: string;
+  help: string;
+}
+
+export interface ScreenResult {
+  // The screen's name (page, overlay or Keycloak screen) from the `a11y-screen` annotation.
+  screen: string;
+  // The Playwright project (`desktop`, `phone`).
+  project: string;
+  status: ScreenStatus;
+  findings: readonly Finding[];
+  axeVersion?: string;
+  // Why the screen was skipped, from its skip annotation.
+  skipReason?: string;
+  // First error line of a failed or timed out screen.
+  failure?: string;
+}
+
+export interface GroupedFinding {
+  classification: Classification;
+  rule: string;
+  impact: Impact | null;
+  target: string;
+  help: string;
+  // `screen (project)`, sorted.
+  screens: readonly string[];
+}
+
+export interface SkippedScreen {
+  screen: string;
+  project: string;
+  reason: string;
+}
+
+export interface FailedScreen {
+  screen: string;
+  project: string;
+  status: 'failed' | 'timedOut' | 'interrupted';
+  error: string;
+}
+
+export interface Report {
+  axeVersion: string;
+  screensChecked: number;
+  groups: readonly GroupedFinding[];
+  skipped: readonly SkippedScreen[];
+  failed: readonly FailedScreen[];
+  // Expected screens no result exists for, sorted.
+  missing: readonly string[];
+}
+
+// ---- Classification ----------------------------------------------------------------------------
+
+const IMPACT_ORDER: readonly Impact[] = ['minor', 'moderate', 'serious', 'critical'];
+
+function toImpact(value: string | null | undefined): Impact | null {
+  return IMPACT_ORDER.find((impact) => impact === value) ?? null;
+}
+
+// No impact ranks below `minor`.
+function impactRank(impact: Impact | null): number {
+  return impact === null ? -1 : IMPACT_ORDER.indexOf(impact);
+}
+
+// A violation of a WCAG success criterion (any `wcag...` tag) is an error. A violation that only
+// carries `best-practice` (or no WCAG tag) and every `incomplete` result is left to a human.
+export function classify(
+  kind: 'violation' | 'incomplete',
+  tags: readonly string[] = [],
+): Classification {
+  if (kind === 'incomplete') {
+    return 'to-judge';
+  }
+
+  return tags.some((tag) => /^wcag\d/.test(tag)) ? 'error' : 'to-judge';
+}
+
+export function targetToString(target: AxeNode['target']): string {
+  return target.map((part) => (typeof part === 'string' ? part : part.join(' '))).join(' >> ');
+}
+
+// `passes` and `inapplicable` are dropped. One finding per element and rule, in axe's order.
+export function findingsFromAxe(results: AxeResults): Finding[] {
+  const findings: Finding[] = [];
+  const add = (kind: 'violation' | 'incomplete', rules: readonly AxeRule[] | undefined): void => {
+    for (const rule of rules ?? []) {
+      const classification = classify(kind, rule.tags);
+
+      for (const node of rule.nodes ?? []) {
+        findings.push({
+          classification,
+          rule: rule.id,
+          impact: toImpact(rule.impact),
+          target: targetToString(node.target),
+          help: rule.help ?? '',
+        });
+      }
+    }
+  };
+
+  add('violation', results.violations);
+  add('incomplete', results.incomplete);
+
+  return findings;
+}
+
+// ---- One screen's result -----------------------------------------------------------------------
+
+export const SCREEN_ANNOTATION = 'a11y-screen';
+export const FINDINGS_ATTACHMENT = 'a11y-findings';
+
+export interface ResultAnnotation {
+  type: string;
+  description?: string;
+}
+
+export interface ResultAttachment {
+  name: string;
+  contentType?: string;
+  body?: Uint8Array | string;
+  path?: string;
+}
+
+export interface ResultInput {
+  // Fallback when there is no `a11y-screen` annotation (the test title).
+  title?: string;
+  project: string;
+  status: ScreenStatus;
+  annotations?: readonly ResultAnnotation[];
+  attachments?: readonly ResultAttachment[];
+  errors?: readonly { message?: string }[];
+}
+
+// Reads a file's text; given by the caller because this module imports nothing.
+export type ReadFile = (path: string) => string;
+
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-9;]*m/g;
+
+function firstLine(message: string | undefined): string {
+  const line = (message ?? '')
+    .replace(ANSI, '')
+    .split('\n')
+    .map((part) => part.trim())
+    .find((part) => part.length > 0);
+
+  return line ?? 'No error message';
+}
+
+function attachmentText(
+  attachment: ResultAttachment,
+  readFile: ReadFile | undefined,
+): string | null {
+  if (attachment.body !== undefined) {
+    return typeof attachment.body === 'string'
+      ? attachment.body
+      : new TextDecoder().decode(attachment.body);
+  }
+
+  if (attachment.path !== undefined && readFile) {
+    return readFile(attachment.path);
+  }
+
+  return null;
+}
+
+export function toScreenResult(input: ResultInput, readFile?: ReadFile): ScreenResult {
+  const annotations = input.annotations ?? [];
+  const screen =
+    annotations.find((annotation) => annotation.type === SCREEN_ANNOTATION)?.description ??
+    input.title ??
+    'unknown';
+
+  const result: { -readonly [K in keyof ScreenResult]: ScreenResult[K] } = {
+    screen,
+    project: input.project,
+    status: input.status,
+    findings: [],
+  };
+
+  const attachment = (input.attachments ?? []).find((item) => item.name === FINDINGS_ATTACHMENT);
+  const text = attachment ? attachmentText(attachment, readFile) : null;
+
+  if (text) {
+    const axe = JSON.parse(text) as AxeResults;
+
+    result.findings = findingsFromAxe(axe);
+
+    if (axe.testEngine?.version) {
+      result.axeVersion = axe.testEngine.version;
+    }
+  }
+
+  if (input.status === 'skipped') {
+    const reason = annotations.find((annotation) => annotation.type === 'skip')?.description;
+
+    result.skipReason = reason && reason.length > 0 ? reason : 'No reason given';
+  }
+
+  if (input.status === 'failed' || input.status === 'timedOut' || input.status === 'interrupted') {
+    result.failure = firstLine(input.errors?.[0]?.message);
+  }
+
+  return result;
+}
+
+// ---- The report --------------------------------------------------------------------------------
+
+function compare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function label(screen: string, project: string): string {
+  return `${screen} (${project})`;
+}
+
+export function buildReport(
+  results: readonly ScreenResult[],
+  expected?: readonly string[],
+): Report {
+  const groups = new Map<string, { group: GroupedFinding; screens: Set<string> }>();
+  const skipped: SkippedScreen[] = [];
+  const failed: FailedScreen[] = [];
+  const versions = new Set<string>();
+  let screensChecked = 0;
+
+  for (const result of results) {
+    if (result.axeVersion) {
+      versions.add(result.axeVersion);
+    }
+
+    if (result.status === 'skipped') {
+      skipped.push({
+        screen: result.screen,
+        project: result.project,
+        reason: result.skipReason ?? 'No reason given',
+      });
+      continue;
+    }
+
+    if (
+      result.status === 'failed' ||
+      result.status === 'timedOut' ||
+      result.status === 'interrupted'
+    ) {
+      failed.push({
+        screen: result.screen,
+        project: result.project,
+        status: result.status,
+        error: result.failure ?? 'No error message',
+      });
+    } else {
+      screensChecked += 1;
+    }
+
+    for (const finding of result.findings) {
+      const key = [finding.classification, finding.rule, finding.target].join('\u0000');
+      const entry = groups.get(key);
+
+      if (!entry) {
+        groups.set(key, {
+          group: { ...finding, screens: [] },
+          screens: new Set([label(result.screen, result.project)]),
+        });
+        continue;
+      }
+
+      entry.screens.add(label(result.screen, result.project));
+
+      if (impactRank(finding.impact) > impactRank(entry.group.impact)) {
+        entry.group = { ...entry.group, impact: finding.impact };
+      }
+    }
+  }
+
+  const grouped = [...groups.values()]
+    .map(({ group, screens }) => ({ ...group, screens: [...screens].sort(compare) }))
+    .sort(
+      (a, b) =>
+        compare(a.classification, b.classification) ||
+        compare(a.rule, b.rule) ||
+        compare(a.target, b.target),
+    );
+
+  const seen = new Set(results.map((result) => result.screen));
+
+  return {
+    axeVersion: [...versions].sort(compare).join(', ') || 'unknown',
+    screensChecked,
+    groups: grouped,
+    skipped: skipped.sort((a, b) => compare(a.screen, b.screen) || compare(a.project, b.project)),
+    failed: failed.sort((a, b) => compare(a.screen, b.screen) || compare(a.project, b.project)),
+    missing: (expected ?? []).filter((screen) => !seen.has(screen)).sort(compare),
+  };
+}
+
+// ---- Output ------------------------------------------------------------------------------------
+
+function cell(value: string): string {
+  return value.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+}
+
+export function toMarkdown(report: Report): string {
+  const errors = report.groups.filter((group) => group.classification === 'error');
+  const toJudge = report.groups.filter((group) => group.classification === 'to-judge');
+  const lines: string[] = [
+    '# Accessibility report',
+    '',
+    `axe-core ${report.axeVersion} · ${report.screensChecked} screens checked · ${errors.length} errors · ${toJudge.length} to judge`,
+    '',
+  ];
+
+  const table = (title: string, groups: readonly GroupedFinding[]): void => {
+    lines.push(`## ${title}`, '');
+
+    if (groups.length === 0) {
+      lines.push('None.', '');
+      return;
+    }
+
+    lines.push('| Rule | Impact | Target | Screens |', '| --- | --- | --- | --- |');
+
+    for (const group of groups) {
+      lines.push(
+        `| ${cell(group.rule)} | ${group.impact ?? ''} | ${cell(group.target)} | ${cell(group.screens.join(', '))} |`,
+      );
+    }
+
+    lines.push('');
+  };
+
+  table('Errors', errors);
+  table('To judge', toJudge);
+
+  lines.push('## Failed', '');
+  lines.push(
+    ...(report.failed.length === 0
+      ? ['None.']
+      : report.failed.map(
+          (item) =>
+            `- ${cell(label(item.screen, item.project))} (${item.status}): ${cell(item.error)}`,
+        )),
+    '',
+  );
+
+  lines.push('## Skipped', '');
+  lines.push(
+    ...(report.skipped.length === 0
+      ? ['None.']
+      : report.skipped.map(
+          (item) => `- ${cell(label(item.screen, item.project))}: ${cell(item.reason)}`,
+        )),
+    '',
+  );
+
+  lines.push('## Missing', '');
+  lines.push(
+    ...(report.missing.length === 0 ? ['None.'] : report.missing.map((name) => `- ${cell(name)}`)),
+    '',
+  );
+
+  return lines.join('\n');
+}
+
+function csvField(value: string): string {
+  return /[",\r\n]/.test(value) || value.includes('|') ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+export function toCsv(report: Report): string {
+  const rows = [
+    ['classification', 'rule', 'impact', 'target', 'screens', 'help'],
+    ...report.groups.map((group) => [
+      group.classification,
+      group.rule,
+      group.impact ?? '',
+      group.target,
+      group.screens.join('; '),
+      group.help,
+    ]),
+  ];
+
+  return rows.map((row) => row.map(csvField).join(',')).join('\n') + '\n';
+}
