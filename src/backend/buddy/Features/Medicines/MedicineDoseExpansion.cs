@@ -51,30 +51,13 @@ public static class MedicineDoseExpansion
             {
                 if (includeStoppedHistory)
                 {
-                    occurrences.AddRange(schedule.DoseLog
-                        .Where(d => d.Key.Date >= from && d.Key.Date <= to && d.Value != DoseStatus.Pending)
-                        .Select(d => new MedicineDoseOccurrence(
-                            schedule.Id, schedule.Name, schedule.Dosage, schedule.Icon.Value, schedule.Color.Value,
-                            d.Key.Date, d.Key.Time, d.Value)));
+                    occurrences.AddRange(StoppedScheduleHistory(schedule, from, to));
                 }
 
                 continue;
             }
 
-            var rangeStart = schedule.StartDate > from ? schedule.StartDate : from;
-            var rangeEnd = schedule.EndDate is { } end && end < to ? end : to;
-
-            for (var date = rangeStart; date <= rangeEnd; date = date.AddDays(1))
-            {
-                foreach (var time in schedule.Times)
-                {
-                    var status = schedule.DoseLog.GetValueOrDefault((date, time), DoseStatus.Pending);
-
-                    occurrences.Add(new MedicineDoseOccurrence(
-                        schedule.Id, schedule.Name, schedule.Dosage, schedule.Icon.Value, schedule.Color.Value,
-                        date, time, status));
-                }
-            }
+            occurrences.AddRange(ActiveScheduleOccurrences(schedule, from, to));
         }
 
         occurrences.Sort((a, b) =>
@@ -82,6 +65,34 @@ public static class MedicineDoseExpansion
             var byDate = a.Date.CompareTo(b.Date);
             return byDate != 0 ? byDate : a.Time.CompareTo(b.Time);
         });
+
+        return occurrences;
+    }
+
+    private static IEnumerable<MedicineDoseOccurrence> StoppedScheduleHistory(MedicineSchedule schedule, DateOnly from, DateOnly to) =>
+        schedule.DoseLog
+            .Where(d => d.Key.Date >= from && d.Key.Date <= to && d.Value != DoseStatus.Pending)
+            .Select(d => new MedicineDoseOccurrence(
+                schedule.Id, schedule.Name, schedule.Dosage, schedule.Icon.Value, schedule.Color.Value,
+                d.Key.Date, d.Key.Time, d.Value));
+
+    private static List<MedicineDoseOccurrence> ActiveScheduleOccurrences(MedicineSchedule schedule, DateOnly from, DateOnly to)
+    {
+        var occurrences = new List<MedicineDoseOccurrence>();
+        var rangeStart = schedule.StartDate > from ? schedule.StartDate : from;
+        var rangeEnd = schedule.EndDate is { } end && end < to ? end : to;
+
+        for (var date = rangeStart; date <= rangeEnd; date = date.AddDays(1))
+        {
+            foreach (var time in schedule.Times)
+            {
+                var status = schedule.DoseLog.GetValueOrDefault((date, time), DoseStatus.Pending);
+
+                occurrences.Add(new MedicineDoseOccurrence(
+                    schedule.Id, schedule.Name, schedule.Dosage, schedule.Icon.Value, schedule.Color.Value,
+                    date, time, status));
+            }
+        }
 
         return occurrences;
     }

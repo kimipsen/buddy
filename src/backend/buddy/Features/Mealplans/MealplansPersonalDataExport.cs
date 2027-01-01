@@ -25,6 +25,24 @@ public sealed class MealplansPersonalDataExporter(
 
     public async Task<object?> ExportAsync(ExportSubject subject, CancellationToken cancellationToken)
     {
+        var family = await ResolveFamilyAsync(subject, cancellationToken);
+        var ids = await CollectIdsAsync(family, cancellationToken);
+
+        var exportedMeals = await ExportMealsAsync(ids.MealIds, cancellationToken);
+        var exportedPlans = await ExportPlansAsync(ids.PlanIds, cancellationToken);
+        var exportedKeys = await ExportKeysAsync(ids.CredentialIds, cancellationToken);
+        var exportedConnections = await ExportConnectionsAsync(ids.ConnectionIds, cancellationToken);
+
+        return new MealplansExport(
+            [.. exportedMeals.OrderBy(m => m.Name, StringComparer.Ordinal)],
+            exportedPlans,
+            exportedKeys,
+            await ExportSessionsAsync(family, cancellationToken),
+            exportedConnections);
+    }
+
+    private async Task<HashSet<UserId>> ResolveFamilyAsync(ExportSubject subject, CancellationToken cancellationToken)
+    {
         var family = new HashSet<UserId>();
 
         foreach (var childId in subject.Children)
@@ -32,6 +50,11 @@ public sealed class MealplansPersonalDataExporter(
             family.UnionWith(await MealFamilyResolution.ResolveFamilyAsync(childId, guardians, cancellationToken));
         }
 
+        return family;
+    }
+
+    private async Task<FamilyIds> CollectIdsAsync(HashSet<UserId> family, CancellationToken cancellationToken)
+    {
         var mealIds = new HashSet<MealId>();
         var planIds = new HashSet<MealPlanId>();
         var credentialIds = new HashSet<AiCredentialId>();
@@ -54,6 +77,17 @@ public sealed class MealplansPersonalDataExporter(
             }
         }
 
+        return new FamilyIds(mealIds, planIds, credentialIds, connectionIds);
+    }
+
+    private sealed record FamilyIds(
+        HashSet<MealId> MealIds,
+        HashSet<MealPlanId> PlanIds,
+        HashSet<AiCredentialId> CredentialIds,
+        HashSet<MealieConnectionId> ConnectionIds);
+
+    private async Task<List<MealResponse>> ExportMealsAsync(HashSet<MealId> mealIds, CancellationToken cancellationToken)
+    {
         List<MealResponse> exportedMeals = [];
 
         foreach (var mealId in mealIds)
@@ -64,6 +98,11 @@ public sealed class MealplansPersonalDataExporter(
             }
         }
 
+        return exportedMeals;
+    }
+
+    private async Task<List<ExportedMealPlan>> ExportPlansAsync(HashSet<MealPlanId> planIds, CancellationToken cancellationToken)
+    {
         List<ExportedMealPlan> exportedPlans = [];
 
         foreach (var planId in planIds)
@@ -79,6 +118,11 @@ public sealed class MealplansPersonalDataExporter(
             }
         }
 
+        return exportedPlans;
+    }
+
+    private async Task<List<AiProviderSettings>> ExportKeysAsync(HashSet<AiCredentialId> credentialIds, CancellationToken cancellationToken)
+    {
         List<AiProviderSettings> exportedKeys = [];
 
         foreach (var credentialId in credentialIds)
@@ -89,7 +133,12 @@ public sealed class MealplansPersonalDataExporter(
             }
         }
 
-        // The masked view: address, household and the token's last four characters, never the token.
+        return exportedKeys;
+    }
+
+    // The masked view: address, household and the token's last four characters, never the token.
+    private async Task<List<MealieConnectionView>> ExportConnectionsAsync(HashSet<MealieConnectionId> connectionIds, CancellationToken cancellationToken)
+    {
         List<MealieConnectionView> exportedConnections = [];
 
         foreach (var connectionId in connectionIds)
@@ -97,12 +146,7 @@ public sealed class MealplansPersonalDataExporter(
             exportedConnections.Add(MealieConnectionView.From(await mealieConnections.FindSnapshotAsync(connectionId, cancellationToken)));
         }
 
-        return new MealplansExport(
-            [.. exportedMeals.OrderBy(m => m.Name, StringComparer.Ordinal)],
-            exportedPlans,
-            exportedKeys,
-            await ExportSessionsAsync(family, cancellationToken),
-            exportedConnections);
+        return exportedConnections;
     }
 
     private async Task<IReadOnlyList<ExportedAiSession>> ExportSessionsAsync(HashSet<UserId> family, CancellationToken cancellationToken)
