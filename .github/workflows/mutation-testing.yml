@@ -498,6 +498,195 @@ jobs:
           fi
           node src/backend/buddy.IntegrationTests/mutation/summary.mjs "${args[@]}" >> "$GITHUB_STEP_SUMMARY"
 
+  # One rolling issue per backend feature with surviving mutants, from the total of all shards (the
+  # same newest-entry-per-file merge as backend-summary). Runs after failed shards too: their saved
+  # progress still counts. Separate from frontend-merge: the scope marker
+  # (`<!-- mutation-scope: backend -->`) and the `backend/` group keys keep each sync away from the
+  # other's issues. backend-summary stays read-only; only this job may write issues besides frontend-merge.
+  backend-issues:
+    needs: [setup, backend]
+    if: ${{ !cancelled() && needs.setup.outputs.backend_mode == 'batch' && needs.setup.outputs.scope != 'frontend' && needs.backend.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read # download the shards' artifacts of this run
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: src/frontend/buddy/.nvmrc
+
+      - name: Download shard results
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARDS: ${{ needs.setup.outputs.shard_count }}
+        run: |
+          dir="$RUNNER_TEMP/shards"
+          mkdir -p "$dir"
+          gh run download "$GITHUB_RUN_ID" --dir "$dir" --pattern "backend-mutation-progress-*-$SHARDS" \
+            || echo "No shard artifacts could be downloaded."
+          if [ -n "$(find "$dir" -name backend-mutation-results.json -print -quit)" ]; then
+            echo "has_results=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_results=false" >> "$GITHUB_OUTPUT"
+            echo "No shard saved results; the backend findings issues are left alone." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build findings list
+        if: steps.download.outputs.has_results == 'true'
+        working-directory: src/backend/buddy.IntegrationTests
+        run: |
+          args=(--out-dir "$RUNNER_TEMP/backend-issues" --out "$RUNNER_TEMP/backend-issues/backend-mutation-findings.md")
+          mkdir -p "$RUNNER_TEMP/backend-issues"
+          args+=(--results)
+          while IFS= read -r file; do args+=("$file"); done < <(find "$RUNNER_TEMP/shards" -name backend-mutation-results.json | sort)
+          node mutation/issues.mjs "${args[@]}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload findings
+        if: ${{ !cancelled() && steps.download.outputs.has_results == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-mutation-findings
+          path: ${{ runner.temp }}/backend-issues
+          if-no-files-found: ignore
+
+      # The scope marker <!-- mutation-scope: backend --> is what keeps this sync and the frontend's apart: planSync with scope
+      # 'backend' only ever plans issues that carry it, and the frontend sync ignores them. Only on
+      # the default branch; dry_run only lists the plan. Creations are capped per run (MAX_CREATES)
+      # and spaced out, as in the frontend step; the rest follows the next nights.
+      - name: Update backend findings issues
+        if: github.ref_name == github.event.repository.default_branch && steps.download.outputs.has_results == 'true'
+        working-directory: src/backend/buddy.IntegrationTests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LABEL: mutation-testing
+          DRY_RUN: ${{ inputs.dry_run }}
+          MAX_CREATES: 25
+        run: |
+          set -euo pipefail
+          out_dir="$RUNNER_TEMP/backend-issues"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+
+          # Open and closed issues with the label, every page, pull requests dropped.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues?labels=$LABEL&state=all&per_page=100" |
+            jq -s 'add // [] | map(select(has("pull_request") | not))' > "$work/issues.json"
+
+          if [ "$DRY_RUN" = "true" ]; then
+            node mutation/issues.mjs --plan-sync "$work/issues.json" --out-dir "$out_dir" --dry-run --max-creates "$MAX_CREATES" > "$work/plan.txt"
+            {
+              echo "### Backend findings issues (dry run, nothing was changed)"
+              echo
+              echo '```'
+              cat "$work/plan.txt"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          gh label create "$LABEL" --color D93F0B --description "Findings from the nightly mutation-testing run" 2>/dev/null || true
+
+          node mutation/issues.mjs --plan-sync "$work/issues.json" --out-dir "$out_dir" --max-creates "$MAX_CREATES" > "$work/plan.json"
+
+          # Runs a gh command; after a rate-limit error waits a minute and tries once more.
+          gh_retry() {
+            local err="$work/gh.err"
+            if "$@" 2> "$err"; then
+              return 0
+            fi
+            if grep -qiE 'rate limit|abuse' "$err"; then
+              echo "Rate limited, retrying in 60s: $*" >&2
+              sleep 60
+              if "$@" 2> "$err"; then
+                return 0
+              fi
+            fi
+            cat "$err" >&2
+            return 1
+          }
+
+          created=0 edited=0 reopened=0 closed=0 skipped=0 deferred=0
+          failures=()
+          links=()
+          issue_url() { echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$1"; }
+
+          while IFS= read -r action; do
+            type=$(jq -r '.type' <<< "$action")
+            key=$(jq -r '.key' <<< "$action")
+            number=$(jq -r '.number // empty' <<< "$action")
+            title=$(jq -r '.title // empty' <<< "$action")
+            file=$(jq -r '.file // empty' <<< "$action")
+            body="$out_dir/$file"
+            case "$type" in
+              create)
+                if [ "$created" -ge "$MAX_CREATES" ]; then
+                  deferred=$((deferred + 1))
+                  continue
+                fi
+                if url=$(gh_retry gh issue create --title "$title" --label "$LABEL" --body-file "$body"); then
+                  created=$((created + 1))
+                  links+=("- created $key: $url")
+                else
+                  failures+=("create $key")
+                fi
+                sleep 2
+                ;;
+              edit)
+                if gh_retry gh issue edit "$number" --title "$title" --body-file "$body"; then
+                  edited=$((edited + 1))
+                  links+=("- edited $key: $(issue_url "$number")")
+                else
+                  failures+=("edit #$number ($key)")
+                fi
+                ;;
+              reopen+edit)
+                if gh_retry gh issue reopen "$number" && gh_retry gh issue edit "$number" --title "$title" --body-file "$body"; then
+                  reopened=$((reopened + 1))
+                  links+=("- reopened $key: $(issue_url "$number")")
+                else
+                  failures+=("reopen #$number ($key)")
+                fi
+                ;;
+              close)
+                if gh_retry gh issue close "$number" --comment "No surviving or uncovered mutants in this feature as of ${GITHUB_SHA::7}."; then
+                  closed=$((closed + 1))
+                  links+=("- closed $key: $(issue_url "$number")")
+                else
+                  failures+=("close #$number ($key)")
+                fi
+                ;;
+              skip)
+                skipped=$((skipped + 1))
+                ;;
+              defer)
+                deferred=$((deferred + 1))
+                ;;
+              *)
+                failures+=("unknown action '$type' for $key")
+                ;;
+            esac
+          done < <(jq -c '.[]' "$work/plan.json")
+
+          {
+            echo "### Backend findings issues"
+            echo
+            echo "Created $created, edited $edited, reopened $reopened, closed $closed, unchanged $skipped, deferred $deferred (creation cap $MAX_CREATES per run), failed ${#failures[@]}."
+            if [ "${#links[@]}" -gt 0 ]; then
+              echo
+              printf '%s\n' "${links[@]}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${#failures[@]}" -gt 0 ]; then
+            printf '::error::Failed: %s\n' "${failures[@]}"
+            exit 1
+          fi
+
   frontend:
     needs: setup
     if: needs.setup.outputs.scope != 'backend'
