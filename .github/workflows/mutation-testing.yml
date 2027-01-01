@@ -556,9 +556,7 @@ jobs:
 
       # The scope marker <!-- mutation-scope: backend --> is what keeps this sync and the frontend's apart: planSync with scope
       # 'backend' only ever plans issues that carry it, and the frontend sync ignores them. Only on
-      # the default branch, and only while the repository variable BACKEND_MUTATION_ISSUES is
-      # 'true' (read live, so it can be switched on or off without a commit; off by default, so
-      # the first nights can be checked with dry_run). Creations are capped per run (MAX_CREATES)
+      # the default branch; dry_run only lists the plan. Creations are capped per run (MAX_CREATES)
       # and spaced out, as in the frontend step; the rest follows the next nights.
       - name: Update backend findings issues
         if: github.ref_name == github.event.repository.default_branch && steps.download.outputs.has_results == 'true'
@@ -568,7 +566,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           LABEL: mutation-testing
           DRY_RUN: ${{ inputs.dry_run }}
-          LIVE: ${{ vars.BACKEND_MUTATION_ISSUES }}
           MAX_CREATES: 25
         run: |
           set -euo pipefail
@@ -580,15 +577,10 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/issues?labels=$LABEL&state=all&per_page=100" |
             jq -s 'add // [] | map(select(has("pull_request") | not))' > "$work/issues.json"
 
-          # Without the switch the step is a dry run and says why.
-          if [ "$DRY_RUN" = "true" ] || [ "$LIVE" != "true" ]; then
+          if [ "$DRY_RUN" = "true" ]; then
             node mutation/issues.mjs --plan-sync "$work/issues.json" --out-dir "$out_dir" --dry-run --max-creates "$MAX_CREATES" > "$work/plan.txt"
             {
-              if [ "$DRY_RUN" = "true" ]; then
-                echo "### Backend findings issues (dry run, nothing was changed)"
-              else
-                echo "### Backend findings issues (dry run, variable BACKEND_MUTATION_ISSUES is not true; set it to true for live sync)"
-              fi
+              echo "### Backend findings issues (dry run, nothing was changed)"
               echo
               echo '```'
               cat "$work/plan.txt"

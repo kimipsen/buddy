@@ -156,6 +156,13 @@ describe('buildBackendIssues', () => {
     assert.deepEqual(built.groups.map((g) => g.key), ['backend/Features/Mealplans']);
   });
 
+  test('the body says which mutator name a disable comment takes, since the listed one is ignored', () => {
+    const { files, fp } = fixture();
+    const { groups } = buildBackendIssues({ [M1]: entry(fp[M1], [surv(3, 'Block removal mutation')]) }, files);
+    assert.match(groups[0].body, /`Block removal mutation`/);
+    assert.match(groups[0].body, /short name \(.*`Block`.*\), not the name in the list/);
+  });
+
   test('body size: a feature with many survivors is cut under 60000 characters with a note naming the artifact; the full output is uncut', () => {
     const { files, fp } = fixture();
     const many = Array.from({ length: 2000 }, (_, i) => surv(i + 1, `Mutator${i}`));
@@ -163,7 +170,7 @@ describe('buildBackendIssues', () => {
     const { groups, full } = buildBackendIssues(store, files);
     assert.ok(groups[0].body.length <= 60000);
     assert.ok(groups[0].body.length < 65536);
-    assert.match(groups[0].body, /more findings of this file are in `mutation-findings\.md` in the run's `backend-mutation-findings` artifact/);
+    assert.match(groups[0].body, /more findings of this file are in `backend-mutation-findings\.md` in the run's `backend-mutation-findings` artifact/);
     assert.ok(full.includes('`Mutator1999`'));
     assert.ok(!groups[0].body.includes('`Mutator1999`'));
     assert.ok(full.length > 60000);

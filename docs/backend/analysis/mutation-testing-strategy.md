@@ -750,7 +750,7 @@ with a backend scope on top.
   survivors. The title is
   `Backend mutation testing findings (<feature>)`.
 - **The `backend/` key and the scope marker.** The group key is `backend/<feature>`, written to the
-  first line of the body as `<!-- mutation-group: backend/<feature> -->`, next to
+  body, after the header, as `<!-- mutation-group: backend/<feature> -->`, next to
   `<!-- mutation-scope: backend -->`. Both issue sets share the label `mutation-testing`, so the marker is
   what keeps them apart: the backend plan (scope `backend`) only looks at issues that carry the scope
   marker or a `backend/` key, and the frontend sync ignores them. Nothing reacts to the label itself.
@@ -770,14 +770,12 @@ with a backend scope on top.
   reopens and closes are not capped. Both jobs write to the repository in the same run, so creations are
   spaced 2 seconds apart and a rate-limit or abuse error is retried once after 60 seconds; an issue that
   still fails is listed at the end of the step and retried the next night.
-- **Dry run and the `BACKEND_MUTATION_ISSUES` switch.** The sync writes only on the default branch and only
-  while the repository variable `BACKEND_MUTATION_ISSUES` is `true` (read live, so it can be turned on or
-  off without a commit; unset means off). Otherwise the step is a dry run: it prints the plan, one line per
-  action (`create backend/Features/X: no issue for this group yet`), to the step summary under "Backend
-  findings issues (dry run, variable BACKEND_MUTATION_ISSUES is not true; set it to true for live
-  sync)". A manual run with the `dry_run` input gives the same plan under "(dry run, nothing was
-  changed)", also when the variable is `true`. Off by default, so the first nights can be read before
-  the issues exist; the build step, the artifact and the summary run either way.
+- **Dry run.** The sync writes only on the default branch, from the first night on. A manual run with the
+  `dry_run` input prints the plan instead, one line per action (`create backend/Features/X: no issue for
+  this group yet`), to the step summary under "Backend findings issues (dry run, nothing was changed)".
+- **Suppressing a mutant.** The findings show Stryker.NET's display names (`Block removal mutation`), but
+  a `// Stryker disable once` comment takes the short one (`Block`) and is silently ignored otherwise, so
+  every body says so.
 - **Outdated files.** A file whose source, first-pass tests or Stryker version changed after its recorded
   result has a different fingerprint and is _stale_. Its old line numbers no longer fit, so its survivors
   are not listed; the issue names the file and its old count in a note ("file(s) changed since their last
@@ -793,7 +791,7 @@ with a backend scope on top.
   shard died closes no issue.
 - **Body limit and the artifact.** A body is cut at 60,000 characters (`--max-chars`, GitHub allows 65,536):
   the trailing findings of the largest file are dropped and the body points at
-  `mutation-findings.md`. The `backend-mutation-findings` artifact of the run holds that file with the
+  `backend-mutation-findings.md`. The `backend-mutation-findings` artifact of the run holds that file with the
   complete, uncut list of every feature, the bodies and `manifest.json`.
 - **Step summary.** The live step ends with "Created c, edited e, reopened r, closed x, unchanged u,
   deferred d (creation cap 25 per run), failed f." and a link per changed issue; a failed call fails the

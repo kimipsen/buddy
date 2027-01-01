@@ -435,9 +435,8 @@ pass over the backend takes several nights. A manual run can also pick
   issues of its surviving mutants, one per feature, titled **Backend mutation
   testing findings (`<feature>`)** (same label, told apart by a scope marker).
   The nightly `backend-issues` job creates, rewrites, closes and reopens them
-  and creates at most 25 per run. It only writes on the default branch while
-  the repository variable `BACKEND_MUTATION_ISSUES` is `true`; otherwise (or with
-  `dry_run`) it prints the plan to the job summary. See the
+  and creates at most 25 per run. It only writes on the default branch; with
+  `dry_run` it prints the plan to the job summary instead. See the
   [strategy doc](backend/analysis/mutation-testing-strategy.md#findings-issues-issue-431).
 - **Numbers.** The sizing in the
   [strategy doc](backend/analysis/mutation-testing-strategy.md) (gates G1 and

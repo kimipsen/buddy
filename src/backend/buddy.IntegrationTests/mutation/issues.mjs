@@ -49,7 +49,7 @@ export const BACKEND_SCOPE = {
   titlePrefix: 'Backend mutation testing findings',
   keyPrefix: KEY_PREFIX,
   scopeMarker: '<!-- mutation-scope: backend -->',
-  cutNote: "`mutation-findings.md` in the run's `backend-mutation-findings` artifact.",
+  cutNote: "`backend-mutation-findings.md` in the run's `backend-mutation-findings` artifact.",
   headerLine,
 };
 
@@ -63,7 +63,9 @@ const byLineThenMutator = (a, b) => a.line - b.line || compare(String(a.mutator)
 const HOW_TO =
   'Each entry is `line: Mutator` followed by the original code and the replacement that no test noticed. ' +
   'Fix a finding by adding or tightening an integration test so it fails for the replacement; ' +
-  '[equivalent mutants](https://stryker-mutator.io/docs/mutation-testing-elements/equivalent-mutants/) can be ignored with a `// Stryker disable once <Mutator>: <reason>` comment.';
+  '[equivalent mutants](https://stryker-mutator.io/docs/mutation-testing-elements/equivalent-mutants/) can be ignored with a `// Stryker disable once <Mutator> : <reason>` comment. ' +
+  'There `<Mutator>` is the short name (`String`, `Statement`, `Block`, `Equality`, `Logical`, `Boolean`, `Conditional`, `NullCoalescing`, `Linq`, ...), not the name in the list: ' +
+  'Stryker silently ignores a name it does not know. The `mutation-fix-backend` skill prints it for each finding.';
 
 /**
  * Pure core. `store` is the merged results, `files` the checkout's [{ path, fingerprint }].
