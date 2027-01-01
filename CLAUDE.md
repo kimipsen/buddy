@@ -15,6 +15,7 @@ Buddy is a family coordination app for guardians of children with ADHD; see [REA
 - One frontend spec: `cd src/frontend/buddy && npx ng test --watch=false --include src/app/path/foo.spec.ts`
 - One backend test: `dotnet test src/backend/backend.slnx --filter FullyQualifiedName~<Name>`
 - Load tests (k6, `src/load-tests`): `task load:stack:up`, `task test:load PROFILE=smoke|load|stress|spike|soak|breakpoint|rate-limit`, `task load:stack:down`; `task test:load:typecheck` after an API contract change. The load stack has its own database, Keycloak and ports (5280, 3300), so it can run next to the dev servers, but only one worktree at a time can run it
+- Accessibility check (axe-core, every page, overlay and Keycloak screen, light/dark × desktop/phone; report in `src/frontend/buddy/test-results/a11y/`; see [docs/frontend/accessibility.md](docs/frontend/accessibility.md)): `task test:a11y` (needs the stack), `task test:a11y:selftest` (no stack)
 - Translation parity: `node .claude/skills/i18n/check-parity.mjs`
 - Markdown (Prettier + markdownlint, every tracked `.md`): `task lint:markdown`; `FIX=1` to fix
 - API contract: `task docs:openapi` regenerates `docs/backend/openapi/buddy.json` and the frontend's generated types (`src/app/core/api/buddy-api.ts`) after an endpoint, DTO or error-code change
@@ -53,7 +54,7 @@ Several features are developed at once, each in its own git worktree, so they do
 - Start a session for each feature with `claude --worktree <feature>` (`-w`). The worktree is created in `.claude/worktrees/<feature>` on the branch `worktree-<feature>`. It branches from the local HEAD (`worktree.baseRef: "head"` in `.claude/settings.json`). So keep the main checkout on `master`, synced with `origin/master` (`rebase-commit` fast-forwards it after each merged PR; otherwise `git pull --ff-only`).
 - Every Agent call that may edit files passes `isolation: "worktree"`. This includes implementation, fixes, tests, mutation runs and doc generation. Read-only agents (Explore, Plan, claude-code-guide, reviews) are the exception.
 - `.worktreeinclude` copies the git-ignored local files (`taskfile.yml`, `appsettings.Development.json`, `.env`) into each new worktree. Run `npm ci` in `src/frontend/buddy` before the first frontend command in a fresh worktree.
-- Worktrees share the dev ports (4300, 5193, 7076), the database and Keycloak. Only one worktree at a time may run the dev servers, e2e tests or `task docs:screenshots`. Unit specs and backend integration tests can run in parallel, because Testcontainers gives each run its own database.
+- Worktrees share the dev ports (4300, 5193, 7076), the database and Keycloak. Only one worktree at a time may run the dev servers, e2e tests, `task docs:screenshots` or `task test:a11y`. Unit specs and backend integration tests can run in parallel, because Testcontainers gives each run its own database.
 - Code lands on `master` only through a GitHub pull request (`kimipsen/buddy`); never commit or push to `master` directly. `rebase-commit` rebases the worktree branch onto `origin/master`, pushes it and opens the PR. The user merges it; after that, `rebase-commit` fast-forwards the local `master` and removes the worktree and its branch.
 
 ## Conventions

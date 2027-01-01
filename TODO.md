@@ -20,6 +20,10 @@ that need it were not run. The self-tests, the overlay check and the unit specs 
 - [ ] Run the check with `--shard=1/2` and `--shard=2/2` and the `blob` reporter, then
       `npx playwright merge-reports --reporter ./accessibility/reporter.ts` on the two blobs, and confirm the merged
       report has the same totals as the unsharded run.
+- [ ] Fill the `## Findings` section of `docs/frontend/accessibility.md` from the first run's `report.md` (dated, with
+      the counts), run `task docs:screenshots` and confirm `docs/screenshots` is unchanged, and check that the merged
+      report's totals (49 pages, 7 overlays, 3 Keycloak screens) match `buildScreens()`. Note the runtime and the
+      link to the first CI run in the PR body.
 
 ### Backend mutation survivors after #366 (2026-12-30)
 
