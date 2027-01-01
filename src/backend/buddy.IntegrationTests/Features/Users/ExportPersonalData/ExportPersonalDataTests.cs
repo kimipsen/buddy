@@ -4,6 +4,7 @@ using Alba;
 
 using buddy.Common.Erasure;
 using buddy.Features.Guardians;
+using buddy.Features.Mealplans;
 using buddy.Features.Users;
 using buddy.IntegrationTests.Features.Babysitters;
 using buddy.IntegrationTests.Features.Calendars;
@@ -13,6 +14,7 @@ using buddy.IntegrationTests.Features.Groups;
 using buddy.IntegrationTests.Features.Guardians;
 using buddy.IntegrationTests.Features.HouseRules;
 using buddy.IntegrationTests.Features.Mealplans;
+using buddy.IntegrationTests.Features.Mealplans.AiAssistant;
 using buddy.IntegrationTests.Features.Medicines;
 using buddy.IntegrationTests.Features.PrintTemplates;
 using buddy.IntegrationTests.Features.SleepDiaries;
@@ -107,6 +109,28 @@ public sealed class ExportPersonalDataTests(BuddyApiFixture fixture)
         Assert.DoesNotContain(feelingsLink!.Token, text, StringComparison.Ordinal);
         Assert.DoesNotContain(summaryLink.Token, text, StringComparison.Ordinal);
         Assert.Empty(PropertyNames(json.RootElement).Intersect(SecretProperties, StringComparer.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task The_mealplans_section_holds_the_meal_plan_and_the_ai_sessions_of_the_family()
+    {
+        var n = Unique();
+        var (_, token, _) = await fixture.CreateAuthenticatedUserAsync();
+        var child = await GuardianTestHelpers.CreateChildAsync(fixture, token, $"Plan{n}");
+        var meal = await MealplanTestHelpers.CreateMealAsync(fixture, token, child.Id, new CreateMealOptions(Name: $"Planned{n}"));
+        await AiAssistantTestHelpers.AssignDinnerAsync(fixture, token, child.Id, meal!.Id, Night);
+        await AiAssistantTestHelpers.ConfigureAnthropicKeyAsync(fixture, token, child.Id);
+        await AiAssistantTestHelpers.StartSessionAsync(fixture, token, child.Id, Night, Night.AddDays(1), [MealSlot.Dinner]);
+
+        using var json = JsonDocument.Parse(await (await ExportAsync(token)).ReadAsTextAsync());
+        var mealplans = json.RootElement.GetProperty("sections").GetProperty("mealplans");
+
+        var plan = Assert.Single(mealplans.GetProperty("mealPlans").EnumerateArray());
+        var assignment = Assert.Single(plan.GetProperty("assignments").EnumerateArray());
+        Assert.Equal(meal.Id, assignment.GetProperty("mealId").GetGuid());
+        Assert.Single(mealplans.GetProperty("aiProviderKeys").EnumerateArray());
+        var aiSession = Assert.Single(mealplans.GetProperty("aiSessions").EnumerateArray());
+        Assert.Equal(JsonValueKind.String, aiSession.GetProperty("startedAt").ValueKind);
     }
 
     [Fact]

@@ -59,6 +59,27 @@ public sealed class ListTodaysDosesTests(BuddyApiFixture fixture)
     }
 
     [Fact]
+    public async Task Doses_stop_at_the_end_date_when_it_falls_inside_the_range()
+    {
+        var (_, guardianToken, _) = await fixture.CreateAuthenticatedUserAsync();
+        var child = await GuardianTestHelpers.CreateChildAsync(fixture, guardianToken, "Alex");
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        await MedicineTestHelpers.CreateMedicineScheduleAsync(
+            fixture, guardianToken, child.Id,
+            new CreateMedicineScheduleOptions(Times: [new TimeOnly(8, 0)], StartDate: today, EndDate: today.AddDays(1)));
+
+        var response = await fixture.Host.Scenario(_ =>
+        {
+            _.WithRequestHeader("Authorization", $"Bearer {guardianToken}");
+            _.Get.Url($"/medicines/children/{child.Id}/doses?from={today:yyyy-MM-dd}&to={today.AddDays(3):yyyy-MM-dd}");
+            _.StatusCodeShouldBeOk();
+        });
+
+        Assert.Equal([today, today.AddDays(1)], response.ReadAsJson<List<MedicineDoseOccurrenceDto>>().Select(d => d.Date).ToArray());
+    }
+
+    [Fact]
     public async Task A_third_party_with_no_guardian_link_gets_not_found()
     {
         var (_, guardianToken, _) = await fixture.CreateAuthenticatedUserAsync();
