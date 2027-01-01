@@ -14,9 +14,10 @@ import {
 } from './open-screen';
 import { EXPECTED_SKIPS, buildScreens } from './screens';
 
-// One test per screen, theme and project: `<screen> [light]` and `<screen> [dark]`. The check never
-// asserts on findings: they are attached as JSON and summed up by the reporter (reporter.ts). A
-// screen that cannot be opened or checked fails, so it never passes with nothing to report.
+// One test per screen, theme and project: `<screen> [light]` and `<screen> [dark]`. The test itself
+// never asserts on findings: they are attached as JSON and summed up by the reporter (reporter.ts),
+// and an error on a screen in blocking.ts fails the run there and in gate.ts. A screen that cannot
+// be opened or checked fails, so it never passes with nothing to report.
 
 const demo = JSON.parse(process.env['BUDDY_DEMO_FAMILY'] ?? 'null') as DemoFamily | null;
 const THEMES: readonly Theme[] = ['light', 'dark'];

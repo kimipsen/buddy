@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
+import { BLOCKING } from '../../accessibility/blocking';
 import { OVERLAYS, OverlayStep } from '../../accessibility/overlays';
 import {
   AxeResults,
   Finding,
   ScreenResult,
+  baseName,
+  blockingErrors,
   buildReport,
   classify,
   DETAIL_MAX_LENGTH,
@@ -14,6 +17,7 @@ import {
   toCsv,
   toMarkdown,
   toScreenResult,
+  unknownBlocking,
 } from '../../accessibility/report';
 import { EXPECTED_SKIPS, KEYCLOAK_SCREENS, buildScreens } from '../../accessibility/screens';
 import { SCREENSHOT_PAGES } from '../../screenshots/pages';
@@ -659,5 +663,54 @@ describe('accessibility overlays', () => {
         }
       }
     }
+  });
+});
+
+describe('accessibility report: blocking', () => {
+  const screens = ['a [desktop-light]', 'a [desktop-dark]', 'b [desktop-light]'];
+  const run = (...findings: Finding[]) =>
+    buildReport(
+      screens.map((screen) =>
+        result({ screen, findings: screen === 'a [desktop-dark]' ? findings : [] }),
+      ),
+      screens,
+    );
+
+  it('carries the screen names, the expected names and the full flag', () => {
+    const report = run();
+
+    expect(report.screens).toEqual([...screens].sort());
+    expect(report.expected).toEqual([...screens].sort());
+    expect(report.full).toBe(true);
+    expect(buildReport([result()]).full).toBe(false);
+    expect(buildReport([result()]).expected).toBeNull();
+  });
+
+  it('fails an error on a blocked screen only', () => {
+    expect(blockingErrors(run(finding()), ['a']).failed).toBe(true);
+    expect(blockingErrors(run(finding()), ['b']).failed).toBe(false);
+    expect(blockingErrors(run(finding()), 'all').failed).toBe(true);
+    expect(blockingErrors(run(finding({ classification: 'to-judge' })), 'all').failed).toBe(false);
+  });
+
+  it('names the screens after the last suffix only', () => {
+    expect(baseName('login [phone-dark]')).toBe('login');
+    expect(baseName('login (phone)')).toBe('login');
+    expect(baseName('odd (name) [phone-dark]')).toBe('odd (name)');
+    expect(baseName('login')).toBe('login');
+  });
+
+  it('reports names that are no screen', () => {
+    expect(unknownBlocking(['a', 'typo'], screens)).toEqual(['typo']);
+  });
+
+  it('never fails while the list is empty, and names only real screens', () => {
+    expect(blockingErrors(run(finding()), BLOCKING).failed).toBe(false);
+    expect(
+      unknownBlocking(
+        BLOCKING,
+        buildScreens().map((screen) => screen.name),
+      ),
+    ).toEqual([]);
   });
 });

@@ -6,8 +6,10 @@ name: Accessibility check
 # blobs into one grouped report (JSON, CSV, markdown); `selftest` runs the check's own helpers
 # without a stack.
 #
-# Findings never fail the run, and the check is not a required status; it fails only when a shard
-# itself breaks (stack, seed, crash). `retries` stay 0 in playwright.a11y.config.ts.
+# An error on a screen that must stay clean (accessibility/blocking.ts) fails the run, through the
+# "Fail on errors on clean screens" step of `report`; so does a shard that breaks (stack, seed,
+# crash). Other findings only report, and the check is not a required status. `retries` stay 0 in
+# playwright.a11y.config.ts.
 #
 # The first run (2027-01-01) took 5 to 6 minutes per shard, stack included, and under 7 in all.
 # Raise the shard count (the matrix and `--shard=N/4` below) when one shard nears 15 minutes.
@@ -195,7 +197,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      # Findings do not fail the run, but a shard that broke does.
+      # An error on a screen that must stay clean (accessibility/blocking.ts) fails the run. It reads
+      # the report file itself, so it does not depend on `merge-reports` honouring the reporter's
+      # status, and it runs after the upload, so a failing run still has its report.
+      - name: Fail on errors on clean screens
+        if: ${{ !cancelled() }}
+        working-directory: src/frontend/buddy
+        run: npm run a11y:gate
+
+      # Other findings do not fail the run, but a shard that broke does.
       - name: Fail when a shard failed
         if: ${{ needs.check.result != 'success' }}
         env:

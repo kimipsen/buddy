@@ -5,6 +5,7 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { BLOCKING } from './blocking.ts';
 import { type Report, toCsv, toMarkdown } from './report.ts';
 
 export const OUTPUT_DIR = join('test-results', 'a11y');
@@ -25,7 +26,7 @@ export function summaryOf(markdown: string, maxBytes = SUMMARY_MAX_BYTES): strin
 // Writes report.json, report.csv and report.md, appends the markdown to the GitHub step summary
 // when there is one and prints the short console summary. Shared with `npm run a11y:report`.
 export function writeOutputs(report: Report): void {
-  const markdown = toMarkdown(report);
+  const markdown = toMarkdown(report, BLOCKING);
 
   mkdirSync(OUTPUT_DIR, { recursive: true });
   writeFileSync(join(OUTPUT_DIR, 'report.json'), JSON.stringify(report, null, 2) + '\n');

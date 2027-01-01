@@ -13,7 +13,9 @@ import {
   SCREEN_ANNOTATION,
   buildReport,
   toScreenResult,
-} from './report';
+  blockingErrors,
+} from './report.ts';
+import { BLOCKING } from './blocking.ts';
 import { buildScreens } from './screens';
 import { OUTPUT_DIR, writeOutputs } from './write-report.ts';
 
@@ -102,7 +104,9 @@ export default class A11yReporter implements Reporter {
     return false;
   }
 
-  onEnd(): void {
+  // `failed` when a screen the check blocks on has an error (blocking.ts), so `npm run a11y` and
+  // `task test:a11y` exit non-zero. The workflow also runs gate.ts, which reads the same report.
+  async onEnd(): Promise<{ status: 'failed' } | void> {
     if (!this.suite || this.listOnly) {
       return;
     }
@@ -132,5 +136,9 @@ export default class A11yReporter implements Reporter {
       JSON.stringify({ expected: expected ?? null, results }, null, 2) + '\n',
     );
     writeOutputs(report);
+
+    if (blockingErrors(report, BLOCKING).failed) {
+      return { status: 'failed' };
+    }
   }
 }

@@ -31,8 +31,9 @@ It does:
 
 It does not:
 
-- fail on findings. It only reports; fixing them is [#380](https://github.com/kimipsen/buddy/issues/380).
-  It does fail when a screen can't be opened or checked, so a gap is never mistaken for a pass.
+- fail on every finding. Only an error on a screen that is listed as clean fails the check (see
+  [Blocking](#blocking)); the other findings are reported. It also fails when a screen can't be
+  opened or checked, so a gap is never mistaken for a pass.
 - replace a human. Automatic checks find roughly a third of the WCAG problems. Keyboard use, reading
   order, the meaning of alt text and screen reader behaviour need a person. Screen reader testing is
   out of scope.
@@ -93,8 +94,29 @@ requests and pushes to `master` that change `src/frontend/`, `themes/buddy/`,
 `.devcontainer/keycloak/` or the workflow itself, and on a manual start. The `check` job runs the
 screens in four shards, each on its own runner with its own stack; `report` merges the shard blobs
 into one report (job summary plus the `a11y-report` artifact, kept 14 days); `selftest` runs the
-self-tests. It is not a required status and findings don't fail it. It fails when a shard breaks or a
-screen can't be opened.
+self-tests. It is not a required status. It fails when a shard breaks, a screen can't be opened or
+an error shows up on a screen that must stay clean.
+
+### Blocking
+
+[`accessibility/blocking.ts`](../../src/frontend/buddy/accessibility/blocking.ts) lists the screens
+the check fails on: `'all'`, or the names (without variant) of the screens that have no error left
+in any of their four variants. The list starts empty and grows as screens are cleaned up. For a
+listed screen:
+
+- an error, in any variant, fails the run. "To judge" findings never do;
+- a variant that failed, is missing from the report or was skipped fails it too, except the two
+  Keycloak screens the login form has no link to (`keycloak-register`, `keycloak-reset-password`).
+  This only applies to a full run; a run narrowed with `--grep` is judged on what it checked;
+- a name in the list that is no screen is reported, so a typo or a renamed screen can't quietly
+  stop blocking.
+
+The `report` job runs `npm run a11y:gate` after uploading the report, and the reporter returns a
+failed status when `task test:a11y` finds the same. Both read the list from `blocking.ts` and print
+`Blocking: N clean screens, M failing groups`, then the failing elements with their screens. The
+gate also fails, with the reason, when `report.json` is missing, empty, truncated or in an older
+shape. To fix a failure, open the screen, run `task test:a11y`, and fix what the report names. The
+self-tests in `accessibility/selftest/blocking.spec.ts` cover these rules without a stack.
 
 ## Checking a page by hand with WAVE
 
