@@ -13,6 +13,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  BACKEND_KEY_PREFIX,
+  FRONTEND_SCOPE,
   assignGroups,
   buildIssues,
   filesListedIn,
@@ -22,8 +24,11 @@ import {
   groupSlug,
   groupTitle,
   markerKeyOf,
+  outdatedNote,
   planSync,
+  renderFinding,
   sanitizeKey,
+  scopeOf,
   writeOutDir,
 } from './mutation-issue.mjs';
 
@@ -561,4 +566,223 @@ test('--plan-sync CLI: CRLF bodies, a marker-less issue and two open duplicates'
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// --- scope support (#431) ---
+
+const SCOPE_LINE = '<!-- mutation-scope: backend -->';
+const backendIssue = (number, key = 'Features/Mealplans', state = 'open', extra = {}) => ({
+  number,
+  title: `Backend mutation testing findings (${key})`,
+  state,
+  body: `${SCOPE_LINE}\n${groupMarker(`${BACKEND_KEY_PREFIX}${key}`)}\n\nold\n`,
+  createdAt: `2026-11-${String(number).padStart(2, '0')}T00:00:00Z`,
+  ...extra,
+});
+
+test('scopeOf: scope marker, key prefix, or neither (legacy frontend)', () => {
+  assert.equal(scopeOf(backendIssue(1).body), 'backend');
+  assert.equal(scopeOf(`${groupMarker('backend/Features/X')}\nx`), 'backend');
+  assert.equal(scopeOf(`${SCOPE_LINE}\n${groupMarker('core')}`), 'backend');
+  assert.equal(scopeOf(`${groupMarker('core.01')}\nx`), 'frontend');
+  assert.equal(scopeOf('no marker at all'), 'frontend');
+  assert.equal(
+    scopeOf(`${SCOPE_LINE.replace('backend', 'frontend')}\n${groupMarker('a')}`),
+    'frontend',
+  );
+  assert.equal(scopeOf(`<!-- mutation-scope: other -->\n${groupMarker('a')}`), 'other');
+});
+
+test('scopeOf never throws and a scope marker without a group marker stays out of frontend', () => {
+  for (const body of [
+    null,
+    undefined,
+    '',
+    42,
+    SCOPE_LINE,
+    `${SCOPE_LINE}\n<!-- mutation-group: -->`,
+  ]) {
+    assert.doesNotThrow(() => scopeOf(body));
+  }
+  assert.equal(scopeOf(SCOPE_LINE), 'backend');
+  const orphan = { ...backendIssue(1), body: `${SCOPE_LINE}\n<!-- mutation-group: a ->\n` };
+  for (const scope of ['frontend', 'backend']) {
+    assert.deepEqual(planSync(mf(), [orphan], new Set(), { scope }), []);
+  }
+  const noGroup = { ...backendIssue(2), body: SCOPE_LINE };
+  assert.deepEqual(
+    planSync(mf('a'), [noGroup]).map((a) => a.type),
+    ['create'],
+  );
+});
+
+test('planSync (frontend): backend issues are not listed, edited or closed', () => {
+  const issues = [
+    backendIssue(1),
+    // scope marker only, key equal to a frontend key
+    { ...issue(2, 'core'), body: `${SCOPE_LINE}\n${groupMarker('core')}\nold\n` },
+    // scope marker removed, backend/ key prefix stays
+    {
+      ...issue(3, 'backend/Features/Mealplans'),
+      body: `${groupMarker('backend/Features/Mealplans')}\nold\n`,
+    },
+    issue(4, 'gone'),
+  ];
+  const actions = planSync(mf('core'), issues);
+  assert.deepEqual(
+    actions.map((a) => [a.type, a.key, a.number ?? null]),
+    [
+      ['create', 'core', null],
+      ['close', 'gone', 4],
+    ],
+  );
+});
+
+test('planSync (backend scope): only backend issues are matched, frontend ones are untouched', () => {
+  const key = `${BACKEND_KEY_PREFIX}Features/Mealplans`;
+  const m = {
+    groups: [
+      {
+        key,
+        title: groupTitle(key, {
+          ...FRONTEND_SCOPE,
+          titlePrefix: 'Backend',
+          keyPrefix: BACKEND_KEY_PREFIX,
+        }),
+        body: 'b',
+      },
+    ],
+  };
+  const frontendOnly = [
+    issue(5, 'core'),
+    issue(6, 'Features/Mealplans', 'open', {
+      title: 'Backend mutation testing findings (Features/Mealplans)',
+    }),
+  ];
+  const actions = planSync(
+    m,
+    [...frontendOnly, backendIssue(9), backendIssue(7, 'Features/Old')],
+    new Set(),
+    { scope: 'backend' },
+  );
+  assert.deepEqual(
+    actions.map((a) => [a.type, a.number]),
+    [
+      ['edit', 9],
+      ['close', 7],
+    ],
+  );
+});
+
+test('planSync: a legacy frontend issue without a scope marker still matches and closes', () => {
+  assert.deepEqual(
+    planSync(mf('a'), [issue(1, 'a')]).map((a) => a.type),
+    ['edit'],
+  );
+  assert.deepEqual(
+    planSync(mf(), [issue(1, 'a')]).map((a) => a.type),
+    ['close'],
+  );
+});
+
+test('groupTitle strips the scope key prefix; the frontend title is unchanged', () => {
+  const backend = { ...FRONTEND_SCOPE, titlePrefix: 'Backend', keyPrefix: BACKEND_KEY_PREFIX };
+  assert.equal(groupTitle('backend/Features/X', backend), 'Backend (Features/X)');
+  assert.equal(groupTitle('backend/(root)', backend), 'Backend ((root))');
+  assert.equal(groupTitle('core'), 'Frontend mutation testing findings (core)');
+});
+
+test('planSync staleFiles: an issue listing only stale files is skipped, never closed', () => {
+  const live = app('a/live.ts');
+  const stale = app('a/stale.ts');
+  const { groups } = buildIssues(report({ [live]: file(2), [stale]: file(3) }), {
+    stale: new Set([stale]),
+  });
+  const body = groups[0].body;
+  const open = { ...issue(1, 'a'), body };
+  const staleFiles = new Set([stale]);
+  const run = (manifest, files) => planSync(manifest, [open], new Set(), { staleFiles: files })[0];
+
+  // Round trip: the body built from a stale file names it, so the guard finds it.
+  assert.deepEqual(filesListedIn(body).sort(), [live, stale]);
+  const guarded = run(mf(), staleFiles);
+  assert.equal(guarded.type, 'skip');
+  assert.equal(guarded.reason, '1 listed file(s) changed since their last test');
+  // With live findings the issue is still edited, the guard does not widen the skip.
+  assert.equal(run(mf('a'), staleFiles).type, 'edit');
+  // After the files re-ran clean nothing is stale any more and the issue closes.
+  assert.equal(run(mf(), new Set()).type, 'close');
+  assert.equal(run(mf(), undefined).type, 'close');
+});
+
+test('planSync staleFiles: untested wins over stale in the reason', () => {
+  const [a, b] = names('print', 2);
+  const { groups } = buildIssues(reportOf([a, b]));
+  const open = { ...issue(1, 'print'), body: groups[0].body };
+  const [action] = planSync({ groups: [] }, [open], new Set([a]), { staleFiles: new Set([b]) });
+  assert.equal(action.type, 'skip');
+  assert.equal(action.reason, '1 listed file(s) not tested yet');
+});
+
+test('planSync maxCreates: creates past the cap are deferred in key order, the rest is not capped', () => {
+  const m = mf('a', 'b', 'c', 'd', 'e');
+  const issues = [issue(1, 'b', 'closed'), issue(2, 'd'), issue(3, 'gone')];
+  const actions = planSync(m, issues, new Set(), { maxCreates: 1 });
+  assert.deepEqual(
+    actions.map((a) => [a.key, a.type]),
+    [
+      ['a', 'create'],
+      ['b', 'reopen+edit'],
+      ['c', 'defer'],
+      ['d', 'edit'],
+      ['e', 'defer'],
+      ['gone', 'close'],
+    ],
+  );
+  const deferred = actions.find((a) => a.type === 'defer');
+  assert.equal(deferred.reason, 'creation cap reached');
+  assert.equal(deferred.title, groupTitle('c'));
+  assert.equal(deferred.number, undefined);
+
+  const three = mf('a', 'b', 'c');
+  const types = (options) => planSync(three, [], new Set(), options).map((a) => a.type);
+  assert.deepEqual(types({ maxCreates: 2 }), ['create', 'create', 'defer']);
+  assert.deepEqual(types({ maxCreates: 0 }), ['defer', 'defer', 'defer']);
+  assert.deepEqual(types({}), ['create', 'create', 'create']);
+  assert.deepEqual(types(), ['create', 'create', 'create']);
+  assert.equal(
+    formatPlanOf(planSync(three, [], new Set(), { maxCreates: 0 })).split('\n').length,
+    3,
+  );
+});
+
+function formatPlanOf(actions) {
+  return actions.map((a) => `${a.type} ${a.key}: ${a.reason}`).join('\n');
+}
+
+test('renderFinding and outdatedNote are exported and match the report rendering', () => {
+  const finding = {
+    line: 7,
+    mutator: 'StringLiteral',
+    status: 'NoCoverage',
+    original: '"a`b"',
+    replacement: undefined,
+  };
+  assert.equal(
+    renderFinding(finding, null),
+    '- [ ] L7: `StringLiteral` *(no coverage)*: ``"a`b"`` → *(empty)*',
+  );
+  const links = {
+    server: 'https://github.com',
+    repo: 'o/r',
+    sha: 'abc',
+    prefix: 'src/',
+    path: 'x.ts',
+  };
+  assert.equal(
+    renderFinding({ ...finding, status: 'Survived', replacement: 'x' }, links),
+    '- [ ] [L7](https://github.com/o/r/blob/abc/src/x.ts#L7): `StringLiteral`: ``"a`b"`` → `x`',
+  );
+  assert.equal(outdatedNote([]), '');
+  assert.match(outdatedNote([{ path: 'p.ts', old: 2 }]), /> - `p\.ts` \(2 before the change\)/);
 });
