@@ -137,6 +137,105 @@ function sliceProblem(slice, expectedShards) {
   return null;
 }
 
+/** Keeps the slices that can be used, in shard order; the others are warned about. */
+function selectUsableSlices(slices, shards, warnings) {
+  const usable = [];
+  for (const { source, slice } of slices) {
+    const problem = sliceProblem(slice, shards);
+    if (problem) {
+      warnings.push(`Ignoring mutation slice ${source}: ${problem}.`);
+    } else {
+      usable.push({ source, slice });
+    }
+  }
+  return usable.sort((a, b) => a.slice.shard - b.slice.shard || compareText(a.source, b.source));
+}
+
+/** Late re-run guard, per slice: splits the usable slices into fresh and stale ones. */
+function dropStaleSlices(usable, { progressId, currentRunId, lineage }, warnings) {
+  const fresh = [];
+  const staleShards = [];
+  for (const entry of usable) {
+    const { slice } = entry;
+    if (sliceIsStale({ baseProgressId: slice.baseProgressId, progressId, currentRunId, lineage })) {
+      staleShards.push(slice.shard);
+      warnings.push(
+        `Ignoring stale mutation slice of shard ${slice.shard}: it was computed from progress ` +
+          `"${norm(slice.baseProgressId)}" but the restored progress is "${norm(progressId)}" ` +
+          '(late re-run guard).',
+      );
+    } else {
+      fresh.push(entry);
+    }
+  }
+  return { fresh, staleShards };
+}
+
+function isWellFormedEntry(entry) {
+  return (
+    isPlainObject(entry) &&
+    typeof entry.fingerprint === 'string' &&
+    entry.fingerprint !== '' &&
+    (entry.results === null || isPlainObject(entry.results))
+  );
+}
+
+/**
+ * Applies one fresh slice to the merge state (report, fingerprints, progress lines, claims) and
+ * returns how many files it took.
+ */
+function applySlice(slice, { merged, prints, progressLines, warnings, claimedBy }) {
+  let taken = 0;
+  for (const path of Object.keys(slice.files).sort(compareText)) {
+    const entry = slice.files[path];
+    if (!isWellFormedEntry(entry)) {
+      warnings.push(`Ignoring ${path} in the slice of shard ${slice.shard}: malformed entry.`);
+      continue;
+    }
+    if (claimedBy.has(path) && claimedBy.get(path) !== slice.shard) {
+      warnings.push(
+        `${path} was tested by shards ${claimedBy.get(path)} and ${slice.shard}; ` +
+          `keeping shard ${claimedBy.get(path)}.`,
+      );
+      continue;
+    }
+    claimedBy.set(path, slice.shard);
+
+    if (entry.results === null) delete merged.files[path];
+    else merged.files[path] = entry.results;
+
+    const line = `${path} ${entry.fingerprint}`;
+    const at = progressLines.findIndex((existing) => existing.trim().split(/\s+/)[0] === path);
+    if (at >= 0) progressLines[at] = line;
+    else progressLines.push(line);
+    prints[path] = entry.fingerprint;
+    taken++;
+  }
+  return taken;
+}
+
+/** Which shards of 1..M gave nothing usable. */
+function missingShards(usable, shards) {
+  const seenShards = new Set(usable.map(({ slice }) => slice.shard));
+  const missing = [];
+  for (let shard = 1; shard <= shards; shard++) if (!seenShards.has(shard)) missing.push(shard);
+  return missing;
+}
+
+function buildSummary({ applied, shards, filesTaken, filesPerShard, staleShards, missing }) {
+  const perShard = [...filesPerShard.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([shard, count]) => `shard ${shard}: ${count}`)
+    .join(', ');
+  let summary =
+    `Mutation merge: ${applied} of ${shards} slice(s) applied, ${filesTaken} file(s) taken` +
+    (perShard ? ` (${perShard})` : '') +
+    '.';
+  if (staleShards.length > 0) summary += ` Stale: ${staleShards.join(', ')}.`;
+  if (missing.length > 0) summary += ` Missing: ${missing.join(', ')}.`;
+  return summary;
+}
+
 /**
  * Applies slices to the restored report, progress and fingerprints.
  *
@@ -170,94 +269,36 @@ export function mergeSlices({
   const prints = { ...fingerprints };
   const progressLines = progressText.split(/\r?\n/).filter((line) => line.trim() !== '');
 
-  // 1. Keep the slices that can be used.
-  const usable = [];
-  for (const { source, slice } of slices) {
-    const problem = sliceProblem(slice, shards);
-    if (problem) {
-      warnings.push(`Ignoring mutation slice ${source}: ${problem}.`);
-    } else {
-      usable.push({ source, slice });
-    }
-  }
-  usable.sort((a, b) => a.slice.shard - b.slice.shard || compareText(a.source, b.source));
-
-  // 2. Late re-run guard, per slice.
-  const fresh = [];
-  const staleShards = [];
-  for (const entry of usable) {
-    const { slice } = entry;
-    if (sliceIsStale({ baseProgressId: slice.baseProgressId, progressId, currentRunId, lineage })) {
-      staleShards.push(slice.shard);
-      warnings.push(
-        `Ignoring stale mutation slice of shard ${slice.shard}: it was computed from progress ` +
-          `"${norm(slice.baseProgressId)}" but the restored progress is "${norm(progressId)}" ` +
-          '(late re-run guard).',
-      );
-    } else {
-      fresh.push(entry);
-    }
-  }
+  const usable = selectUsableSlices(slices, shards, warnings);
+  const { fresh, staleShards } = dropStaleSlices(
+    usable,
+    { progressId, currentRunId, lineage },
+    warnings,
+  );
   const staleOnly = usable.length > 0 && fresh.length === 0;
 
-  // 3. Apply the fresh slices in shard order; the lowest shard wins a double claim.
-  const claimedBy = new Map();
+  // Apply the fresh slices in shard order; the lowest shard wins a double claim.
+  const state = { merged, prints, progressLines, warnings, claimedBy: new Map() };
   const filesPerShard = new Map();
   let filesTaken = 0;
   for (const { slice } of fresh) {
-    let taken = 0;
-    for (const path of Object.keys(slice.files).sort(compareText)) {
-      const entry = slice.files[path];
-      if (
-        !isPlainObject(entry) ||
-        typeof entry.fingerprint !== 'string' ||
-        entry.fingerprint === '' ||
-        !(entry.results === null || isPlainObject(entry.results))
-      ) {
-        warnings.push(`Ignoring ${path} in the slice of shard ${slice.shard}: malformed entry.`);
-        continue;
-      }
-      if (claimedBy.has(path) && claimedBy.get(path) !== slice.shard) {
-        warnings.push(
-          `${path} was tested by shards ${claimedBy.get(path)} and ${slice.shard}; ` +
-            `keeping shard ${claimedBy.get(path)}.`,
-        );
-        continue;
-      }
-      claimedBy.set(path, slice.shard);
-
-      if (entry.results === null) delete merged.files[path];
-      else merged.files[path] = entry.results;
-
-      const line = `${path} ${entry.fingerprint}`;
-      const at = progressLines.findIndex((existing) => existing.trim().split(/\s+/)[0] === path);
-      if (at >= 0) progressLines[at] = line;
-      else progressLines.push(line);
-      prints[path] = entry.fingerprint;
-      taken++;
-    }
+    const taken = applySlice(slice, state);
     filesPerShard.set(slice.shard, (filesPerShard.get(slice.shard) ?? 0) + taken);
     filesTaken += taken;
   }
 
-  // 4. Which shards of 1..M gave nothing usable.
-  const seenShards = new Set(usable.map(({ slice }) => slice.shard));
-  const missing = [];
-  for (let shard = 1; shard <= shards; shard++) if (!seenShards.has(shard)) missing.push(shard);
+  const missing = missingShards(usable, shards);
   if (missing.length > 0) {
     warnings.push(`No mutation slice from shard(s): ${missing.join(', ')}.`);
   }
-
-  const perShard = [...filesPerShard.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([shard, count]) => `shard ${shard}: ${count}`)
-    .join(', ');
-  let summary =
-    `Mutation merge: ${fresh.length} of ${shards} slice(s) applied, ${filesTaken} file(s) taken` +
-    (perShard ? ` (${perShard})` : '') +
-    '.';
-  if (staleShards.length > 0) summary += ` Stale: ${staleShards.join(', ')}.`;
-  if (missing.length > 0) summary += ` Missing: ${missing.join(', ')}.`;
+  const summary = buildSummary({
+    applied: fresh.length,
+    shards,
+    filesTaken,
+    filesPerShard,
+    staleShards,
+    missing,
+  });
 
   const changed = filesTaken > 0;
   const sortedPrints = Object.fromEntries(

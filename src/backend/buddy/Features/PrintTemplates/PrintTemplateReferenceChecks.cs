@@ -24,13 +24,16 @@ internal sealed class PrintTemplateReferenceChecks(
     public async Task<string?> CheckRowsAsync(
         IReadOnlyList<PrintTemplateRow> rows, IReadOnlyList<PrintTemplateRow> existing, CancellationToken cancellationToken)
     {
+        return await CheckChildrenAsync(rows, existing, cancellationToken)
+            ?? await CheckMealGroupsAsync(rows, existing, cancellationToken)
+            ?? await CheckCalendarsAsync(rows, existing, cancellationToken)
+            ?? await CheckWorkLocationsAsync(rows, existing, cancellationToken);
+    }
+
+    private async Task<string?> CheckChildrenAsync(
+        IReadOnlyList<PrintTemplateRow> rows, IReadOnlyList<PrintTemplateRow> existing, CancellationToken cancellationToken)
+    {
         var knownChildren = existing.Select(r => r.ChildId).OfType<UserId>().ToHashSet();
-        var knownGroups = existing.Select(r => r.MealGroupId).OfType<GroupId>().ToHashSet();
-        var knownCalendars = existing.SelectMany(r => r.CalendarIds ?? []).ToHashSet();
-        var knownWorkLocations = existing
-            .Where(r => r.Kind == PrintRowKind.WorkLocation)
-            .Select(r => (r.GuardianId, r.WorkLocationId))
-            .ToHashSet();
 
         foreach (var childId in rows.Select(r => r.ChildId).OfType<UserId>().Distinct().Where(id => !knownChildren.Contains(id)))
         {
@@ -40,6 +43,14 @@ internal sealed class PrintTemplateReferenceChecks(
             }
         }
 
+        return null;
+    }
+
+    private async Task<string?> CheckMealGroupsAsync(
+        IReadOnlyList<PrintTemplateRow> rows, IReadOnlyList<PrintTemplateRow> existing, CancellationToken cancellationToken)
+    {
+        var knownGroups = existing.Select(r => r.MealGroupId).OfType<GroupId>().ToHashSet();
+
         foreach (var groupId in rows.Select(r => r.MealGroupId).OfType<GroupId>().Distinct().Where(id => !knownGroups.Contains(id)))
         {
             if (!await PrintTemplateAuthorization.IsGuardianMemberAsync(groupId, callerId, groups, guardians, cancellationToken))
@@ -47,6 +58,14 @@ internal sealed class PrintTemplateReferenceChecks(
                 return "mealGroupId must be a group you are a member of.";
             }
         }
+
+        return null;
+    }
+
+    private async Task<string?> CheckCalendarsAsync(
+        IReadOnlyList<PrintTemplateRow> rows, IReadOnlyList<PrintTemplateRow> existing, CancellationToken cancellationToken)
+    {
+        var knownCalendars = existing.SelectMany(r => r.CalendarIds ?? []).ToHashSet();
 
         foreach (var calendarId in rows.SelectMany(r => r.CalendarIds ?? []).Distinct().Where(id => !knownCalendars.Contains(id)))
         {
@@ -58,6 +77,17 @@ internal sealed class PrintTemplateReferenceChecks(
                 return "calendarIds must be calendars you can currently view.";
             }
         }
+
+        return null;
+    }
+
+    private async Task<string?> CheckWorkLocationsAsync(
+        IReadOnlyList<PrintTemplateRow> rows, IReadOnlyList<PrintTemplateRow> existing, CancellationToken cancellationToken)
+    {
+        var knownWorkLocations = existing
+            .Where(r => r.Kind == PrintRowKind.WorkLocation)
+            .Select(r => (r.GuardianId, r.WorkLocationId))
+            .ToHashSet();
 
         var newWorkLocations = rows
             .Where(r => r.Kind == PrintRowKind.WorkLocation && !knownWorkLocations.Contains((r.GuardianId, r.WorkLocationId)))

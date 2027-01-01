@@ -84,8 +84,9 @@ Write a short plan (in the conversation, not a file) with:
   store interface + Marten implementation, snapshot projection (every aggregate has one, see
   `event-stream-snapshots.md`), index/read-model documents, an authorization helper, and one line
   per command/query slice with its route and tier. Copy these from the doc's tables.
-- **Wiring**: `Add<Name>Feature` / `Map<Name>Feature` in `Program.cs` (register after the features
-  it depends on, such as Guardians), a new Marten schema name, a `<Name>.http` file.
+- **Wiring**: `Add<Name>Feature` in `Program.cs` (register after the features it depends on, such
+  as Guardians) and `Map<Name>Feature` in the matching group method of
+  `Common/FeatureFlags/FeatureEndpoints.cs`, a new Marten schema name, a `<Name>.http` file.
 - **Frontend**: `core/<feature>.service.ts`, components under `features/guardian/<feature>/`
   (overview page plus one subfolder per capability, like `medicine/`, `mealplan/`) and/or
   `features/child/`, route entries in `guardian.routes.ts` / `child.routes.ts`, navigation links,

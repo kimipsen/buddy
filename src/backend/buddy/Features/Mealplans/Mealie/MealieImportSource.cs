@@ -36,10 +36,7 @@ public static class MealieImportSource
             .Select((dto, index) => new Entry(index + 1, dto, NameOf(dto), RecipeOf(dto)))
             .ToList();
 
-        foreach (var nameless in ordered.Where(e => e.Name.Length == 0))
-        {
-            warnings.Add(new ImportWarning(nameless.LineNumber, EntrySkippedWarning, "A Mealie entry with neither a recipe nor a title was skipped."));
-        }
+        WarnAboutNamelessEntries(ordered, warnings);
 
         var named = ordered.Where(e => e.Name.Length > 0).ToList();
         List<ParsedImportLine> lines = [];
@@ -47,62 +44,7 @@ public static class MealieImportSource
 
         foreach (var day in named.GroupBy(e => e.Dto.Date))
         {
-            var extras = day.Where(e => SlotOf(e.Dto.EntryType) is null).ToList();
-            var slotted = day.Where(e => SlotOf(e.Dto.EntryType) is not null).GroupBy(e => SlotOf(e.Dto.EntryType)!.Value).ToList();
-
-            foreach (var slot in slotted)
-            {
-                var first = slot.First();
-                List<string> notes = [first.Dto.Text?.Trim() ?? ""];
-
-                // A slot holds one meal: the first entry is it, the others go in its notes.
-                foreach (var other in slot.Skip(1))
-                {
-                    notes.Add("+ " + other.Name);
-                    warnings.Add(new ImportWarning(other.LineNumber, DuplicateSlotWarning,
-                        $"{first.Dto.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)} has more than one {slot.Key} in Mealie; \"{other.Name}\" was added to the notes of \"{first.Name}\"."));
-                }
-
-                // Side dishes, drinks and desserts have no slot in Buddy: they go in that day's
-                // dinner notes ("+ side: Green salad").
-                if (slot.Key == MealSlot.Dinner)
-                {
-                    foreach (var extra in extras)
-                    {
-                        notes.Add($"+ {extra.Dto.EntryType}: {extra.Name}");
-                        warnings.Add(new ImportWarning(extra.LineNumber, EntryMergedWarning,
-                            $"\"{extra.Name}\" ({extra.Dto.EntryType}) was added to the notes of that day's dinner."));
-                    }
-
-                    extras.Clear();
-                }
-
-                var key = first.Recipe is { } recipe && linkedMeals.TryGetValue(recipe.RecipeId, out var linked)
-                    // Matching by recipe first: the linked meal's own key is an exact match in the review.
-                    ? ImportLineClassifier.NormalizeKey(linked.Name)
-                    : ImportLineClassifier.NormalizeKey(first.Name);
-
-                if (first.Recipe is { } firstRecipe)
-                {
-                    recipesByKey.TryAdd(key, firstRecipe);
-                }
-
-                lines.Add(new ParsedImportLine(
-                    first.LineNumber,
-                    first.Dto.Date,
-                    slot.Key,
-                    first.Name,
-                    ImportLineKind.Meal,
-                    Truncate(first.Name, ImportLineClassifier.MaxMealNameLength),
-                    Truncate(string.Join(" ", notes.Where(n => n.Length > 0)), ImportLineClassifier.MaxNotesLength),
-                    key));
-            }
-
-            foreach (var extra in extras)
-            {
-                warnings.Add(new ImportWarning(extra.LineNumber, EntrySkippedWarning,
-                    $"\"{extra.Name}\" ({extra.Dto.EntryType}) was skipped: there is no dinner that day to add it to."));
-            }
+            BuildDay(day, linkedMeals, lines, recipesByKey, warnings);
         }
 
         if (entries.Count == 0)
@@ -113,6 +55,99 @@ public static class MealieImportSource
         return new Result(
             new ParsedImport([.. lines.OrderBy(l => l.LineNumber)], [.. warnings.OrderBy(w => w.LineNumber)], 0),
             recipesByKey);
+    }
+
+    private static void WarnAboutNamelessEntries(List<Entry> ordered, List<ImportWarning> warnings)
+    {
+        foreach (var nameless in ordered.Where(e => e.Name.Length == 0))
+        {
+            warnings.Add(new ImportWarning(nameless.LineNumber, EntrySkippedWarning, "A Mealie entry with neither a recipe nor a title was skipped."));
+        }
+    }
+
+    private static void BuildDay(
+        IEnumerable<Entry> day,
+        Dictionary<Guid, Meal> linkedMeals,
+        List<ParsedImportLine> lines,
+        Dictionary<string, MealieRecipeRef> recipesByKey,
+        List<ImportWarning> warnings)
+    {
+        var extras = day.Where(e => SlotOf(e.Dto.EntryType) is null).ToList();
+        var slotted = day.Where(e => SlotOf(e.Dto.EntryType) is not null).GroupBy(e => SlotOf(e.Dto.EntryType)!.Value).ToList();
+
+        foreach (var slot in slotted)
+        {
+            lines.Add(BuildSlotLine(slot, extras, linkedMeals, recipesByKey, warnings));
+        }
+
+        SkipLeftoverExtras(extras, warnings);
+    }
+
+    private static ParsedImportLine BuildSlotLine(
+        IGrouping<MealSlot, Entry> slot,
+        List<Entry> extras,
+        Dictionary<Guid, Meal> linkedMeals,
+        Dictionary<string, MealieRecipeRef> recipesByKey,
+        List<ImportWarning> warnings)
+    {
+        var first = slot.First();
+        List<string> notes = [first.Dto.Text?.Trim() ?? ""];
+
+        // A slot holds one meal: the first entry is it, the others go in its notes.
+        foreach (var other in slot.Skip(1))
+        {
+            notes.Add("+ " + other.Name);
+            warnings.Add(new ImportWarning(other.LineNumber, DuplicateSlotWarning,
+                $"{first.Dto.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)} has more than one {slot.Key} in Mealie; \"{other.Name}\" was added to the notes of \"{first.Name}\"."));
+        }
+
+        if (slot.Key == MealSlot.Dinner)
+        {
+            MergeExtrasIntoDinner(extras, notes, warnings);
+        }
+
+        var key = first.Recipe is { } recipe && linkedMeals.TryGetValue(recipe.RecipeId, out var linked)
+            // Matching by recipe first: the linked meal's own key is an exact match in the review.
+            ? ImportLineClassifier.NormalizeKey(linked.Name)
+            : ImportLineClassifier.NormalizeKey(first.Name);
+
+        if (first.Recipe is { } firstRecipe)
+        {
+            recipesByKey.TryAdd(key, firstRecipe);
+        }
+
+        return new ParsedImportLine(
+            first.LineNumber,
+            first.Dto.Date,
+            slot.Key,
+            first.Name,
+            ImportLineKind.Meal,
+            Truncate(first.Name, ImportLineClassifier.MaxMealNameLength),
+            Truncate(string.Join(" ", notes.Where(n => n.Length > 0)), ImportLineClassifier.MaxNotesLength),
+            key);
+    }
+
+    // Side dishes, drinks and desserts have no slot in Buddy: they go in that day's
+    // dinner notes ("+ side: Green salad"). Clears extras so no later step repeats them.
+    private static void MergeExtrasIntoDinner(List<Entry> extras, List<string> notes, List<ImportWarning> warnings)
+    {
+        foreach (var extra in extras)
+        {
+            notes.Add($"+ {extra.Dto.EntryType}: {extra.Name}");
+            warnings.Add(new ImportWarning(extra.LineNumber, EntryMergedWarning,
+                $"\"{extra.Name}\" ({extra.Dto.EntryType}) was added to the notes of that day's dinner."));
+        }
+
+        extras.Clear();
+    }
+
+    private static void SkipLeftoverExtras(List<Entry> extras, List<ImportWarning> warnings)
+    {
+        foreach (var extra in extras)
+        {
+            warnings.Add(new ImportWarning(extra.LineNumber, EntrySkippedWarning,
+                $"\"{extra.Name}\" ({extra.Dto.EntryType}) was skipped: there is no dinner that day to add it to."));
+        }
     }
 
     // Mealie's PlanEntryType values are lower-case on the wire.

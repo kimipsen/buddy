@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json.Serialization;
 
 using buddy.Common;
@@ -17,16 +16,7 @@ namespace buddy.Features.Pickups;
 [JsonConverter(typeof(PickupAssigneeDtoJsonConverter))]
 public abstract record PickupAssigneeDto
 {
-    public PickupAssignee ToDomain() => this switch
-    {
-        GuardianAssigneeDto guardian => new PickupAssignee.Guardian(new UserId(guardian.GuardianId)),
-        SelfEscortAssigneeDto => new PickupAssignee.SelfEscort(),
-        SiblingAssigneeDto sibling => new PickupAssignee.Sibling(new UserId(sibling.SiblingChildId)),
-        PlaydateAssigneeDto playdate => new PickupAssignee.Playdate(
-            FreeText.Normalize(playdate.HostName), FreeText.Normalize(playdate.Location), FreeText.Normalize(playdate.ContactInfo)),
-        BabysitterAssigneeDto babysitter => new PickupAssignee.Babysitter(new UserId(babysitter.GuardianId), new BabysitterId(babysitter.BabysitterId)),
-        _ => throw new UnreachableException($"Unmapped PickupAssigneeDto case: {GetType().Name}."),
-    };
+    public abstract PickupAssignee ToDomain();
 
     public static PickupAssigneeDto FromDomain(PickupAssignee assignee, BabysitterNames babysitterNames) => assignee switch
     {
@@ -39,17 +29,33 @@ public abstract record PickupAssigneeDto
     };
 }
 
-public sealed record GuardianAssigneeDto(Guid GuardianId) : PickupAssigneeDto;
+public sealed record GuardianAssigneeDto(Guid GuardianId) : PickupAssigneeDto
+{
+    public override PickupAssignee ToDomain() => new PickupAssignee.Guardian(new UserId(GuardianId));
+}
 
-public sealed record SelfEscortAssigneeDto : PickupAssigneeDto;
+public sealed record SelfEscortAssigneeDto : PickupAssigneeDto
+{
+    public override PickupAssignee ToDomain() => new PickupAssignee.SelfEscort();
+}
 
-public sealed record SiblingAssigneeDto(Guid SiblingChildId) : PickupAssigneeDto;
+public sealed record SiblingAssigneeDto(Guid SiblingChildId) : PickupAssigneeDto
+{
+    public override PickupAssignee ToDomain() => new PickupAssignee.Sibling(new UserId(SiblingChildId));
+}
 
 // Location and ContactInfo are optional on the way in; they always come back, "" meaning none.
-public sealed record PlaydateAssigneeDto(string HostName, string? Location = null, string? ContactInfo = null) : PickupAssigneeDto;
+public sealed record PlaydateAssigneeDto(string HostName, string? Location = null, string? ContactInfo = null) : PickupAssigneeDto
+{
+    public override PickupAssignee ToDomain() => new PickupAssignee.Playdate(
+        FreeText.Normalize(HostName), FreeText.Normalize(Location), FreeText.Normalize(ContactInfo));
+}
 
 // Name is output only ("" when the babysitter can't be resolved any more); a value sent in is ignored.
-public sealed record BabysitterAssigneeDto(Guid GuardianId, Guid BabysitterId, string? Name = null) : PickupAssigneeDto;
+public sealed record BabysitterAssigneeDto(Guid GuardianId, Guid BabysitterId, string? Name = null) : PickupAssigneeDto
+{
+    public override PickupAssignee ToDomain() => new PickupAssignee.Babysitter(new UserId(GuardianId), new BabysitterId(BabysitterId));
+}
 
 public sealed class PickupAssigneeDtoJsonConverter : KindDiscriminatedJsonConverter<PickupAssigneeDto>
 {

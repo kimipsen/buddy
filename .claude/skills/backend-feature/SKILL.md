@@ -91,7 +91,7 @@ New domain only:
 
 - [ ] `I<Domain>Store : IDocumentStore`.
 - [ ] `<Domain>Feature.cs` with `OpenApiDocumentName`, `EventTypes`, `AddMartenStore<I<Domain>Store>` (`DatabaseSchemaName = "<domain>"`, `StreamIdentity.AsGuid`, `AddEventTypes`), plus `Add<Domain>Feature`/`Map<Domain>Feature`. Every `MapGroup(...)` chain ends with `.WithETag()`; `Meta/ETagCoverageTests` fails on a GET without it.
-- [ ] `Program.cs`: add `Add<Domain>Feature(builder.Configuration)` **after** every feature it depends on (Guardians before anything that uses `IGuardianLinkEventStore`), and add `app.Map<Domain>Feature()`.
+- [ ] `Program.cs`: add `Add<Domain>Feature(builder.Configuration)` **after** every feature it depends on (Guardians before anything that uses `IGuardianLinkEventStore`), and add `app.Map<Domain>Feature()` to the matching group method of `Common/FeatureFlags/FeatureEndpoints.cs` (behind the domain's flag, if it has one), not to `Program.cs`.
 - [ ] `taskfile.dist.yml`: add the schema to `MARTEN_SCHEMAS`.
 - [ ] Create `docs/backend/<domain>/flow.md` and link it in `docs/backend/README.md`. It must have a `## Validation` table from the start (same shape as `docs/backend/feelings/flow.md`, see section 5): the backend CI job runs `node scripts/check-validation-docs.mjs` and fails when a domain's operations, validators or error codes have no rows.
 

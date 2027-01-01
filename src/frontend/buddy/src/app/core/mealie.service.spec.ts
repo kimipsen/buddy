@@ -123,13 +123,17 @@ describe('MealieService', () => {
       httpMock.expectNone(`${base}/mealie`);
     });
 
-    it('forgets every child’s connection after a connect or a disconnect, even a failed one', async () => {
-      for (const change of [
+    it.each<[string, () => Promise<unknown>]>([
+      [
+        'a connect',
         () => {
           const promise = service.connect('child-1', 'https://m.example', 'token');
           httpMock.expectOne({ method: 'PUT', url: `${base}/mealie` }).flush(connected);
           return promise;
         },
+      ],
+      [
+        'a failed disconnect',
         () => {
           const promise = service.disconnect('child-1');
           httpMock
@@ -137,16 +141,16 @@ describe('MealieService', () => {
             .flush(null, { status: 500, statusText: 'Error' });
           return promise.catch(() => undefined);
         },
-      ]) {
-        now += FIVE_MINUTES;
-        await load('child-1', notConnected);
-        await load('child-2', notConnected);
+      ],
+    ])('forgets every child’s connection after %s', async (_name, change) => {
+      now += FIVE_MINUTES;
+      await load('child-1', notConnected);
+      await load('child-2', notConnected);
 
-        await change();
+      await change();
 
-        await load('child-1');
-        await load('child-2');
-      }
+      await expect(load('child-1')).resolves.toEqual(connected);
+      await expect(load('child-2')).resolves.toEqual(connected);
     });
   });
 

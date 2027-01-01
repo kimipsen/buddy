@@ -53,62 +53,74 @@ public sealed class McpClientCleaner(
 
         var counts = new Counts();
         var wouldDelete = new List<string>();
-        var capHit = 0;
         foreach (var client in candidates)
         {
-            if (consented is null)
-            {
-                counts.KeptUnknown++;
-            }
-            else if (consented.Contains(client.ClientId))
-            {
-                counts.Kept++;
-            }
-            else if (client.FirstSeen is null)
-            {
-                // The first pass that sees it only starts its clock; a dry run makes this one write too, so
-                // the age rule can progress while the operator reads the summary.
-                if (await TryAsync(counts, client, "stamp", () => registry.SetClientAttributeAsync(client.Id, KeycloakClientRegistry.FirstSeenAttribute, now.ToString("O", CultureInfo.InvariantCulture), cancellationToken)))
-                {
-                    counts.Stamped++;
-                }
-            }
-            else if (!DateTimeOffset.TryParse(client.FirstSeen, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var firstSeen) || firstSeen > now)
-            {
-                // A stamp that doesn't parse or lies in the future (clock change, hand edit): not provably old.
-                counts.KeptUnknown++;
-            }
-            else if (now - firstSeen < GracePeriod)
-            {
-                counts.Kept++;
-            }
-            else if (counts.Deleted + wouldDelete.Count >= settings.MaxDeletesPerPass)
-            {
-                capHit++;
-                counts.Kept++;
-            }
-            else if (settings.DryRun)
-            {
-                wouldDelete.Add(client.ClientId);
-            }
-            else if (await TryAsync(counts, client, "delete", () => registry.DeleteClientAsync(client.Id, cancellationToken)))
-            {
-                counts.Deleted++;
-            }
+            await CleanClientAsync(client, consented, now, settings, counts, wouldDelete, cancellationToken);
         }
 
-        if (capHit > 0)
+        if (counts.CapHit > 0)
         {
-            logger.McpClientCleanupCapReached(settings.MaxDeletesPerPass, capHit);
+            logger.McpClientCleanupCapReached(settings.MaxDeletesPerPass, counts.CapHit);
         }
 
         var result = new McpClientCleanupResult(
-            settings.DryRun, candidates.Count, counts.Stamped, counts.Deleted, wouldDelete, counts.Kept, counts.KeptUnknown, counts.Failed, capHit);
+            settings.DryRun, candidates.Count, counts.Stamped, counts.Deleted, wouldDelete, counts.Kept, counts.KeptUnknown, counts.Failed, counts.CapHit);
         var wouldDeleteIds = string.Join(',', result.WouldDelete);
         logger.McpClientCleanupFinished(
             result.DryRun, result.Candidates, result.Stamped, result.Deleted, result.WouldDelete.Count, wouldDeleteIds, result.Kept, result.KeptUnknown, result.Failed);
 
         return result;
+    }
+
+    // The decision ladder for one candidate client; the order of the conditions matters.
+    private async Task CleanClientAsync(
+        KeycloakClientSummary client,
+        HashSet<string>? consented,
+        DateTimeOffset now,
+        McpClientCleanupOptions settings,
+        Counts counts,
+        List<string> wouldDelete,
+        CancellationToken cancellationToken)
+    {
+        if (consented is null)
+        {
+            counts.KeptUnknown++;
+        }
+        else if (consented.Contains(client.ClientId))
+        {
+            counts.Kept++;
+        }
+        else if (client.FirstSeen is null)
+        {
+            // The first pass that sees it only starts its clock; a dry run makes this one write too, so
+            // the age rule can progress while the operator reads the summary.
+            if (await TryAsync(counts, client, "stamp", () => registry.SetClientAttributeAsync(client.Id, KeycloakClientRegistry.FirstSeenAttribute, now.ToString("O", CultureInfo.InvariantCulture), cancellationToken)))
+            {
+                counts.Stamped++;
+            }
+        }
+        else if (!DateTimeOffset.TryParse(client.FirstSeen, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var firstSeen) || firstSeen > now)
+        {
+            // A stamp that doesn't parse or lies in the future (clock change, hand edit): not provably old.
+            counts.KeptUnknown++;
+        }
+        else if (now - firstSeen < GracePeriod)
+        {
+            counts.Kept++;
+        }
+        else if (counts.Deleted + wouldDelete.Count >= settings.MaxDeletesPerPass)
+        {
+            counts.CapHit++;
+            counts.Kept++;
+        }
+        else if (settings.DryRun)
+        {
+            wouldDelete.Add(client.ClientId);
+        }
+        else if (await TryAsync(counts, client, "delete", () => registry.DeleteClientAsync(client.Id, cancellationToken)))
+        {
+            counts.Deleted++;
+        }
     }
 
     // Every consent of every user, or null when any of it can't be trusted: an exception or a non-2xx from
@@ -165,6 +177,7 @@ public sealed class McpClientCleaner(
         public int Kept;
         public int KeptUnknown;
         public int Failed;
+        public int CapHit;
     }
 }
 

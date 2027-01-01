@@ -186,6 +186,18 @@ public sealed class ReplacePrintTemplateRowsTests(BuddyApiFixture fixture)
     }
 
     [Fact]
+    public async Task A_meal_group_the_caller_is_not_a_member_of_is_rejected()
+    {
+        var (_, otherToken, _) = await fixture.CreateAuthenticatedUserAsync();
+        var othersGroup = await GroupTestHelpers.CreateGroupAsync(fixture, otherToken, "Andres gruppe");
+        var (_, token, _) = await fixture.CreateAuthenticatedUserAsync();
+        var template = await CreateAsync(fixture, token);
+
+        await ReplaceRowsAsync(fixture, token, template.Id,
+            [new { Kind = Meal, Label = "Mad", HeightWeight = 1, MealGroupId = othersGroup, MealSlot = Dinner }], expectedStatus: 400);
+    }
+
+    [Fact]
     public async Task A_calendar_the_caller_cannot_view_is_rejected()
     {
         var (_, otherToken, _) = await fixture.CreateAuthenticatedUserAsync();

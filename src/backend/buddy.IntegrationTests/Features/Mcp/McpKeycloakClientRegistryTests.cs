@@ -79,7 +79,15 @@ public sealed class McpKeycloakClientRegistryTests(BuddyApiFixture fixture)
     [Fact]
     public async Task Setting_an_attribute_on_a_client_that_is_gone_does_nothing()
     {
-        await Registry.SetClientAttributeAsync(Guid.NewGuid().ToString(), KeycloakClientRegistry.FirstSeenAttribute, "x", CancellationToken.None);
+        var before = await Registry.ListClientsAsync(CancellationToken.None);
+
+        var exception = await Record.ExceptionAsync(() => Registry.SetClientAttributeAsync(Guid.NewGuid().ToString(), KeycloakClientRegistry.FirstSeenAttribute, "x", CancellationToken.None));
+
+        Assert.Null(exception);
+        var after = await Registry.ListClientsAsync(CancellationToken.None);
+        Assert.Equal(
+            before.Select(client => (client.Id, client.FirstSeen)).OrderBy(pair => pair.Id, StringComparer.Ordinal),
+            after.Select(client => (client.Id, client.FirstSeen)).OrderBy(pair => pair.Id, StringComparer.Ordinal));
     }
 
     [Fact]
