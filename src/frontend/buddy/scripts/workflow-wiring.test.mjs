@@ -46,10 +46,47 @@ function step(jobText, label) {
 
 const ifLine = (text) => (text.match(/^ {4,8}if: (.*)$/m) ?? [])[1] ?? '';
 
-test('only frontend-merge may write issues; the test job and setup may not', () => {
+test('only frontend-merge and backend-issues may write issues; no other job may', () => {
   assert.match(job('frontend-merge'), /issues: write/);
-  assert.doesNotMatch(job('frontend'), /issues: write/);
-  assert.doesNotMatch(job('setup'), /issues: write/);
+  assert.match(job('backend-issues'), /issues: write/);
+  for (const name of ['setup', 'frontend', 'backend', 'backend-summary', 'backend-instrumented-check']) {
+    assert.doesNotMatch(job(name), /issues: write/, name);
+  }
+});
+
+test('backend-issues runs after failed shards but not when cancelled, and never for a frontend-only run', () => {
+  const text = job('backend-issues');
+  const cond = ifLine(text.split('\n').slice(0, 8).join('\n'));
+  assert.ok(cond.includes('!cancelled()'), cond);
+  assert.ok(!cond.includes('always()'), 'always() would make the job run after a cancel');
+  assert.ok(cond.includes("needs.setup.outputs.scope != 'frontend'"), cond);
+  assert.ok(cond.includes("needs.backend.result != 'skipped'"), cond);
+  assert.ok(cond.includes("needs.setup.outputs.backend_mode == 'batch'"), cond);
+  assert.match(text, /needs: \[setup, backend\]/);
+  assert.match(text, /actions: read/);
+  assert.match(text, /contents: read/);
+});
+
+test('backend-issues downloads the shards, uploads the findings and updates issues only on the default branch, behind the live switch', () => {
+  const text = job('backend-issues');
+  assert.match(step(text, 'Download shard results'), /has_results/);
+  assert.match(step(text, 'Build findings list'), /node mutation\/issues\.mjs/);
+  assert.match(step(text, 'Upload findings'), /name: backend-mutation-findings/);
+  const update = step(text, 'Update backend findings issues');
+  assert.ok(ifLine(update).includes('github.ref_name == github.event.repository.default_branch'), ifLine(update));
+  assert.match(update, /vars\.BACKEND_MUTATION_ISSUES/);
+  assert.match(update, /DRY_RUN: \$\{\{ inputs\.dry_run \}\}/);
+  assert.match(update, /MAX_CREATES: 25/);
+  assert.match(update, /--plan-sync/);
+  assert.match(update, /gh_retry\(\)/);
+  assert.match(update, /sleep 2/);
+  assert.match(update, /### Backend findings issues \(off, nothing was changed\)/);
+  assert.match(text, /<!-- mutation-scope: backend -->/);
+});
+
+test('backend-summary stays read-only and the frontend sync does not read the backend job', () => {
+  assert.doesNotMatch(job('backend-summary'), /issues:/);
+  assert.doesNotMatch(job('frontend-merge'), /backend-issues|backend-mutation-findings/);
 });
 
 test('a failing shard never cancels the others', () => {
