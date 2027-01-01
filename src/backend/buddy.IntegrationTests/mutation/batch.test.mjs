@@ -50,7 +50,7 @@ afterEach(() => tree.cleanup());
 // The nightly job sets STRYKER_SKIP_INSTRUMENTED_CHECK for the steps that also run these tests; a test that
 // wants it sets it itself.
 const { STRYKER_SKIP_INSTRUMENTED_CHECK: _jobValue, ...outerEnv } = process.env;
-const env = (extra = {}) => ({ ...outerEnv, BATCH_STRYKER_RUNNER: STUB, BATCH_INSTRUMENTED_CHECK: 'true', STUB_LOG: log, STUB_PIDS: pids, BATCH_KILL_GRACE_MS: '300', ...extra });
+const env = (extra = {}) => ({ ...outerEnv, BATCH_STRYKER_RUNNER: STUB, BATCH_INSTRUMENTED_CHECK: 'true', STUB_LOG: log, STUB_PIDS: pids, BATCH_KILL_GRACE_MS: '300', GITHUB_ACTIONS: '', ...extra });
 const args = (...more) => ['--test-root', join(tree.root, 'buddy.IntegrationTests'), '--reports-dir', join(tree.root, 'reports'), '--concurrency', '2', ...more];
 const go = (more, opts = {}) => run(args(...more), { cwd: tree.root, env: env(opts.env), signal: opts.signal, ...quiet, log: opts.log ?? quiet.log });
 const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -81,6 +81,16 @@ describe('arguments', () => {
     assert.throws(() => parseArgs(['--shard', '3', '--shards', '2']), /outside/);
     assert.throws(() => parseArgs(['--status', '--reset']), /choose one/);
     assert.throws(() => parseArgs(['--max-files']), /needs a value/);
+  });
+
+  it('--max-batch-minutes defaults to 75 % of --max-minutes (rounded down) and is clamped to the budget', () => {
+    assert.equal(parseArgs([], '/x').maxBatchMinutes, 172);
+    assert.equal(parseArgs(['--max-minutes', '100'], '/x').maxBatchMinutes, 75);
+    assert.equal(parseArgs(['--max-minutes', '10', '--max-batch-minutes', '4.5'], '/x').maxBatchMinutes, 4.5);
+    assert.equal(parseArgs(['--max-minutes', '10', '--max-batch-minutes', '50'], '/x').maxBatchMinutes, 10);
+    assert.throws(() => parseArgs(['--max-batch-minutes', 'x']), /--max-batch-minutes must be a positive number/);
+    assert.throws(() => parseArgs(['--max-batch-minutes', '0']), /positive number/);
+    assert.throws(() => parseArgs(['--max-batch-minutes']), /needs a value/);
   });
 });
 
@@ -276,12 +286,13 @@ describe('the survivor re-check', () => {
     assert.equal(row.recheckInconclusive, 1);
   });
 
-  it('a first batch whose re-check hits the deadline exits non-zero and says to lower --max-files', async () => {
+  it('a first batch whose re-check hits the deadline exits 1 and says that nothing was saved', async () => {
     const lines = [];
-    const r = await go(['--max-minutes', '0.05', '--min-batch-minutes', '0.001'], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs', STUB_HANG_RECHECK: '1' }, log: (l) => lines.push(l) });
+    const r = await go(['--max-minutes', '0.05', '--max-batch-minutes', '10', '--min-batch-minutes', '0.001'], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs', STUB_HANG_RECHECK: '1' }, log: (l) => lines.push(l) });
     assert.equal(r.exitCode, 1);
     assert.equal(r.discarded, 'deadline');
-    assert.match(lines.join('\n'), /lower --max-files/);
+    assert.match(lines.join('\n'), /no batch finished: Features\/D1\/U \(1 file\(s\)\) was cut off by the time budget and nothing was saved tonight; the file alone needs more than the budget/);
+    assert.doesNotMatch(lines.join('\n'), /needs more than the budget \(/);
   });
 
   it('does not credit a kill when neither run settled the survivor', async () => {
@@ -369,22 +380,148 @@ describe('failed and discarded batches', () => {
     assert.deepEqual(calls().slice(-1)[0].patterns, ['Features/D2/U/B.cs']);
   });
 
-  it('a first batch that hits the deadline alone exits non-zero and says to lower --max-files', async () => {
+  it('a first batch that hits the deadline with nothing saved exits 1 with the new message; a cap above the budget is clamped to the deadline', async () => {
     const lines = [];
-    const r = await go(['--max-minutes', '0.03', '--min-batch-minutes', '0.001'], { env: { STUB_HANG: 'Features/D1' }, log: (l) => lines.push(l) });
+    const r = await go(['--max-minutes', '0.03', '--max-batch-minutes', '10', '--min-batch-minutes', '0.001'], { env: { STUB_HANG: 'Features/D1' }, log: (l) => lines.push(l) });
     assert.equal(r.exitCode, 1);
     assert.equal(r.discarded, 'deadline');
-    assert.match(lines.join('\n'), /lower --max-files/);
+    assert.equal(r.batches[0].reason, 'deadline');
+    assert.match(lines.join('\n'), /no batch finished: .* cut off by the time budget and nothing was saved tonight/);
+    assert.doesNotMatch(lines.join('\n'), /batch-budget|--max-batch-minutes/);
     assert.equal(readFileSync(join(tree.root, 'buddy.IntegrationTests/.backend-mutation-progress'), 'utf8'), '');
     const [stub, child] = readFileSync(pids, 'utf8').split(' ').map(Number);
     assert.equal(alive(stub) || alive(child), false);
   });
 
   it('a deadline after finished batches exits 0 and keeps them', async () => {
-    const r = await go(['--max-minutes', '0.05', '--min-batch-minutes', '0.001'], { env: { STUB_HANG: 'Features/D2' } });
+    const r = await go(['--max-minutes', '0.05', '--max-batch-minutes', '10', '--min-batch-minutes', '0.001'], { env: { STUB_HANG: 'Features/D2' } });
     assert.equal(r.exitCode, 0);
     assert.equal(r.discarded, 'deadline');
     assert.deepEqual(progressOf(), ['Features/D1/U/A.cs']);
+  });
+
+  it('a batch that hits its cap is discarded as batch-budget and does not stop the later batches', async () => {
+    const lines = [];
+    const r = await go(['--max-minutes', '1', '--max-batch-minutes', '0.05', '--min-batch-minutes', '0.001'], { env: { STUB_HANG: 'Features/D1' }, log: (l) => lines.push(l) });
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.discarded, 'batch-budget');
+    assert.deepEqual(r.batches.map((b) => [b.key, b.status, b.reason]), [
+      ['Features/D1/U', 'discarded', 'batch-budget'],
+      ['Features/D2/U', 'finished', ''],
+      ['Features/D3/U', 'finished', ''],
+      ['Loose.cs', 'finished', ''],
+    ]);
+    assert.deepEqual(progressOf().toSorted(), ['Features/D2/U/B.cs', 'Features/D3/U/C.cs', 'Loose.cs']);
+    const text = lines.join('\n');
+    assert.doesNotMatch(text, /lower --max-files|no batch finished/);
+    assert.match(text, /was cut off by its cap \(--max-batch-minutes 0\.05\)/);
+    assert.match(text, /1 discarded \(batch-budget\), 0 not started/);
+    assert.doesNotMatch(text, /::warning::/);
+    const json = JSON.parse(readFileSync(join(tree.root, 'reports/batch-run.json'), 'utf8'));
+    assert.equal(json.skipped, 0);
+    assert.equal(json.discarded, 'batch-budget');
+    const [stub, child] = readFileSync(pids, 'utf8').split(' ').map(Number);
+    assert.equal(alive(stub) || alive(child), false, 'the whole process group of the capped batch is gone');
+  });
+
+  it('prints a ::warning:: for a cut-off only when GITHUB_ACTIONS is true', async () => {
+    const lines = [];
+    await go(['--max-minutes', '1', '--max-batch-minutes', '0.05', '--min-batch-minutes', '0.001'], { env: { STUB_HANG: 'Features/D1', GITHUB_ACTIONS: 'true' }, log: (l) => lines.push(l) });
+    const warnings = lines.filter((l) => l.startsWith('::warning::'));
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /Features\/D1\/U .*cut off by its cap/);
+    assert.ok(lines.includes(warnings[0].slice('::warning::'.length)), 'the plain log line is still there');
+  });
+
+  it('a cap hit in the re-check stage is a batch-budget discard too, and the run goes on', async () => {
+    const r = await go(['--max-minutes', '1', '--max-batch-minutes', '0.05', '--min-batch-minutes', '0.001'], { env: { STUB_SURVIVE: 'Features/D1/U/A.cs', STUB_HANG_RECHECK: '1' } });
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.batches[0].reason, 'batch-budget');
+    assert.deepEqual(r.batches.slice(1).map((b) => b.status), ['finished', 'finished', 'finished']);
+    assert.ok(!progressOf().includes('Features/D1/U/A.cs'));
+  });
+
+  it('a batch that is slow but under its cap finishes (the cap is in minutes)', async () => {
+    const r = await go(['--max-minutes', '1', '--max-batch-minutes', '0.1', '--min-batch-minutes', '0.001'], { env: { STUB_DELAY_MS: '1000' } });
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.discarded, null);
+    assert.deepEqual(r.batches.map((b) => b.status), ['finished', 'finished', 'finished', 'finished']);
+  });
+
+  it('the last batch in the queue, not in the shard, keeps the whole remaining budget', async () => {
+    await go([]);
+    tree.write('buddy/Loose.cs', 'class L { int x; }');
+    const r = await go(['--rerun-changed', '--max-minutes', '1', '--max-batch-minutes', '0.01', '--min-batch-minutes', '0.001'], { env: { STUB_DELAY_MS: '1500' } }); // the delay is longer than the 0.6 s cap
+    assert.equal(r.exitCode, 0);
+    assert.deepEqual(r.batches.map((b) => [b.key, b.status]), [['Loose.cs', 'finished']]);
+  });
+
+  it('a cut-off batch plus a failing batch exits 1 and keeps the failure', async () => {
+    const r = await go(['--max-minutes', '1', '--max-batch-minutes', '0.05', '--min-batch-minutes', '0.001'], { env: { STUB_HANG: 'Features/D1', STUB_FAIL: 'Features/D2' } });
+    assert.equal(r.exitCode, 1);
+    assert.equal(r.failed.length, 1);
+    const json = JSON.parse(readFileSync(join(tree.root, 'reports/batch-run.json'), 'utf8'));
+    assert.equal(json.exitCode, 1);
+    assert.equal(json.batches.filter((b) => b.status === 'failed').length, 1);
+    assert.equal(json.batches.filter((b) => b.status === 'discarded').length, 1);
+  });
+
+  it('SIGTERM after a batch-budget discard still exits 143 and stays the reported reason', async () => {
+    const controller = new AbortController();
+    const running = go(['--max-minutes', '1', '--max-batch-minutes', '0.05', '--min-batch-minutes', '0.001'], {
+      signal: controller.signal,
+      env: { STUB_HANG: 'Features/D' },
+      log: (l) => {
+        if (l.includes('cut off by its cap')) controller.abort();
+      },
+    });
+    const r = await running;
+    assert.equal(r.exitCode, 143);
+    assert.equal(r.discarded, 'sigterm');
+    assert.equal(r.batches[0].reason, 'batch-budget');
+    const json = JSON.parse(readFileSync(join(tree.root, 'reports/batch-run.json'), 'utf8'));
+    assert.equal(json.exitCode, 143);
+    assert.equal(json.discarded, 'sigterm');
+  });
+});
+
+describe('an over-cap folder converges over nights', () => {
+  const big = () => {
+    for (const f of ['buddy/Features/D1/U/A.cs', 'buddy/Features/D2/U/B.cs', 'buddy/Features/D3/U/C.cs', 'buddy/Loose.cs']) rmSync(join(tree.root, f));
+    for (const f of ['A1', 'A2', 'B1', 'B2']) tree.write(`buddy/Features/Big/U/${f}.cs`, `class ${f} {}`);
+    tree.write('buddy.IntegrationTests/Features/Big/U/T.cs', fact('Features.Big.U'));
+  };
+  const flags = ['--max-files', '2', '--rerun-changed', '--min-batch-minutes', '0.001'];
+  const tested = () => calls().map((c) => c.patterns.toSorted().join(','));
+
+  it('finishes the first chunk, is cut off in the second, and finishes it the next night', async () => {
+    big();
+    const night1 = await go([...flags, '--max-minutes', '0.05', '--max-batch-minutes', '10'], { env: { STUB_HANG: 'Features/Big/U/B' } });
+    assert.equal(night1.exitCode, 0);
+    assert.deepEqual(night1.batches.map((b) => [b.key, b.status, b.reason]), [
+      ['Features/Big/U [1/2]', 'finished', ''],
+      ['Features/Big/U [2/2]', 'discarded', 'deadline'],
+    ]);
+    assert.deepEqual(progressOf().toSorted(), ['Features/Big/U/A1.cs', 'Features/Big/U/A2.cs']);
+    rmSync(log);
+    const night2 = await go(flags);
+    assert.equal(night2.exitCode, 0);
+    assert.deepEqual(tested(), ['Features/Big/U/B1.cs,Features/Big/U/B2.cs']);
+    assert.deepEqual(progressOf().toSorted(), ['Features/Big/U/A1.cs', 'Features/Big/U/A2.cs', 'Features/Big/U/B1.cs', 'Features/Big/U/B2.cs']);
+    rmSync(log);
+    const night3 = await go(flags);
+    assert.equal(night3.exitCode, 0);
+    assert.equal(calls().length, 0);
+  });
+
+  it('a chunk with only some files due keeps its key', async () => {
+    big();
+    await go(flags);
+    tree.write('buddy/Features/Big/U/B1.cs', 'class B1 { int x; }');
+    rmSync(log);
+    const r = await go(flags);
+    assert.deepEqual(r.batches.map((b) => [b.key, b.files]), [['Features/Big/U [2/2]', 1]]);
+    assert.deepEqual(tested(), ['Features/Big/U/B1.cs']);
   });
 });
 

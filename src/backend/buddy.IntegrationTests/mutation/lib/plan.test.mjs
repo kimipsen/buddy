@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, describe, test } from 'node:test';
-import { assignShards, describeBatch, planAll, planBatches } from './plan.mjs';
+import { assignShards, describeBatch, planAll, planBatches, splitUnit } from './plan.mjs';
 import { recheckSelection, scanTests, selectTests } from './tests.mjs';
 import { fact, makeTree } from './tree.testutil.mjs';
 
@@ -28,10 +28,67 @@ describe('planBatches', () => {
     ]);
   });
 
-  test('a unit larger than the cap is a batch alone, and does not swallow its neighbours', () => {
+  test('a unit larger than the cap is split apart from, and does not swallow, its neighbours', () => {
     const e = entries([...numbered('Features/A/U1', 2), ...numbered('Features/A/U2', 9), ...numbered('Features/A/U3', 2)]);
     const batches = planBatches(e, { maxFiles: 4 });
-    assert.deepEqual(batches.map((b) => [b.units, b.files.length]), [[['Features/A/U1'], 2], [['Features/A/U2'], 9], [['Features/A/U3'], 2]]);
+    assert.deepEqual(batches.map((b) => [b.units, b.files.length]), [[['Features/A/U1'], 2], [['Features/A/U2'], 3], [['Features/A/U2'], 3], [['Features/A/U2'], 3], [['Features/A/U3'], 2]]);
+  });
+
+  test('an over-cap folder is split into near-equal deterministic chunks', () => {
+    const batches = planBatches(entries(numbered('Features/A/U1', 7)), { maxFiles: 3 });
+    assert.deepEqual(batches.map((b) => [b.key, b.files.length, b.group]), [
+      ['Features/A/U1 [1/3]', 3, 'Features/A/U1'], ['Features/A/U1 [2/3]', 2, 'Features/A/U1'], ['Features/A/U1 [3/3]', 2, 'Features/A/U1'],
+    ]);
+    assert.deepEqual(batches.flatMap((b) => b.files), numbered('Features/A/U1', 7));
+    assert.deepEqual(batches.map((b) => b.units), batches.map(() => ['Features/A/U1']));
+    assert.deepEqual(planBatches(entries(numbered('Features/A/U1', 7)), { maxFiles: 3 }), batches);
+  });
+
+  test('a folder at the cap is not split and keeps its key; one over the cap is', () => {
+    const at = planBatches(entries(numbered('Features/A/U1', 3)), { maxFiles: 3 });
+    assert.deepEqual(at.map((b) => [b.key, b.group]), [['Features/A/U1', undefined]]);
+    const over = planBatches(entries(numbered('Features/A/U1', 4)), { maxFiles: 3 });
+    assert.deepEqual(over.map((b) => [b.key, b.files.length]), [['Features/A/U1 [1/2]', 2], ['Features/A/U1 [2/2]', 2]]);
+  });
+
+  test('maxFiles 1 makes one chunk per file', () => {
+    const batches = planBatches(entries(numbered('Features/A/U1', 3)), { maxFiles: 1 });
+    assert.deepEqual(batches.map((b) => [b.key, b.files.length]), [['Features/A/U1 [1/3]', 1], ['Features/A/U1 [2/3]', 1], ['Features/A/U1 [3/3]', 1]]);
+  });
+
+  test('with ten or more chunks the index is zero-padded so key order is chunk order', () => {
+    const batches = planBatches(entries(numbered('Features/A/U1', 11)), { maxFiles: 1 });
+    const keys = batches.map((b) => b.key);
+    assert.equal(keys[0], 'Features/A/U1 [01/11]');
+    assert.equal(keys[10], 'Features/A/U1 [11/11]');
+    assert.deepEqual(keys, keys.toSorted());
+    assert.deepEqual(batches.flatMap((b) => b.files), numbered('Features/A/U1', 11));
+    const shard = assignShards(batches, 2).find((s) => s.batches.length);
+    assert.deepEqual(shard.batches.map((b) => b.key), keys);
+  });
+
+  test('suite-fallback files of an over-cap folder stay alone and are not chunked', () => {
+    const e = [...entries(numbered('Features/A/U1', 5)), ...entries(['Features/A/U1/Lone.cs'], suite)];
+    const batches = planBatches(e, { maxFiles: 2 });
+    assert.deepEqual(batches.map((b) => [b.key, b.files.length]), [
+      ['Features/A/U1 [1/3]', 2], ['Features/A/U1 [2/3]', 2], ['Features/A/U1 [3/3]', 1], ['Features/A/U1/Lone.cs', 1],
+    ]);
+  });
+
+  test('an over-cap folder flushes the joined batch before it', () => {
+    const e = entries([...numbered('Features/A/U1', 2), ...numbered('Features/A/U2', 5), ...numbered('Features/A/U3', 1)]);
+    const batches = planBatches(e, { maxFiles: 3 });
+    assert.deepEqual(batches.map((b) => [b.key, b.units.join()]), [
+      ['Features/A/U1', 'Features/A/U1'], ['Features/A/U2 [1/2]', 'Features/A/U2'], ['Features/A/U2 [2/2]', 'Features/A/U2'], ['Features/A/U3', 'Features/A/U3'],
+    ]);
+  });
+
+  test('splitUnit returns chunks with key, group, feature, units and files', () => {
+    const files = numbered('Features/A/U1', 4);
+    assert.deepEqual(splitUnit('Features/A/U1', files, 3), [
+      { key: 'Features/A/U1 [1/2]', group: 'Features/A/U1', feature: 'Features/A', units: ['Features/A/U1'], files: files.slice(0, 2) },
+      { key: 'Features/A/U1 [2/2]', group: 'Features/A/U1', feature: 'Features/A', units: ['Features/A/U1'], files: files.slice(2) },
+    ]);
   });
 
   test('a file whose tests fall back to the whole suite is a batch alone', () => {
@@ -71,6 +128,23 @@ describe('assignShards', () => {
     const before = assignShards(batches, 2).map((s) => s.batches.map((b) => b.key));
     const changed = batches.map((b, i) => (i === 1 ? { ...b, files: [...b.files, 'extra.cs'] } : b)); // 55 -> 56, still 75
     assert.deepEqual(assignShards(changed, 2).map((s) => s.batches.map((b) => b.key)), before);
+  });
+
+  test('the chunks of one folder share a shard, in key order', () => {
+    const chunks = planBatches(entries(numbered('Features/A/Big', 9)), { maxFiles: 3 });
+    const others = mk([40, 40, 40]);
+    const shards = assignShards([...others, ...chunks], 3);
+    const holding = shards.filter((s) => s.batches.some((b) => b.group === 'Features/A/Big'));
+    assert.equal(holding.length, 1);
+    assert.deepEqual(holding[0].batches.filter((b) => b.group).map((b) => b.key), chunks.map((b) => b.key));
+  });
+
+  test('shard assignment does not depend on maxFiles for other batches', () => {
+    const others = mk([30, 55, 70, 10]);
+    const small = planBatches(entries(numbered('Features/A/Big', 60)), { maxFiles: 5 });
+    const huge = planBatches(entries(numbered('Features/A/Big', 60)), { maxFiles: 1000 });
+    const place = (big) => Object.fromEntries(assignShards([...others, ...big], 3).flatMap((s) => s.batches.filter((b) => !b.group && b.key.startsWith('b')).map((b) => [b.key, s.index])));
+    assert.deepEqual(place(small), place(huge));
   });
 
   test('more shards than batches leaves empty shards; invalid counts throw', () => {

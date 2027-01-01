@@ -376,8 +376,13 @@ pass over the backend takes several nights. A manual run can also pick
   shards finishing early. Changing the number (or `MAX_FILES`) moves batches
   between shards, and adding or removing source files can too; the files that move are tested once
   more.
-- **Batches.** At most 50 files (`MAX_FILES` in the workflow, `--max-files`),
-  a use case's folder stays whole even when it has more, and each batch runs only the tests of its own
+- **Batches.** At most 50 files (`MAX_FILES` in the workflow, `--max-files`).
+  A folder with more files is split into near-equal chunks (79 files: 40 + 39), which
+  stay on one shard, so no batch is above the cap. Every batch but the last in the
+  queue also has a cap of `--max-batch-minutes` (default 0.75 of `--max-minutes`); a
+  batch that hits it is discarded as `batch-budget` and tried again the next night,
+  and the run goes on with the next batch. The run exits 1 only when a batch failed
+  or a batch was cut off and none finished. Each batch runs only the tests of its own
   folder, its parent or its feature with coverage analysis `off`,
   or the whole suite with `perTest` when it has no tests of its own. Each job
   runs up to 4 test processes against one shared set of containers, started
@@ -430,7 +435,10 @@ pass over the backend takes several nights. A manual run can also pick
   [strategy doc](backend/analysis/mutation-testing-strategy.md) (gates G1 and
   G2, 8 shards) rests on local measurements made before #366. The batch size
   went from 100 to 50 files after the first run on GitHub (2026-12-30): with 100,
-  none of the batches of more than 75 files finished. After #366 the same calendar and babysitter scopes were measured
+  none of the batches of more than 75 files finished. Folders over the cap were
+  still one batch then, so `AiAssistant` (79 files) was cut off every night (#430);
+  splitting it (40 + 39, `Mealie` 31 + 31) moves those files to other shards, and they
+  are tested once more. After #366 the same calendar and babysitter scopes were measured
   again: `ArchiveBabysitter` 4 mutants, 4 killed; the two calendar event files 2
   mutants, 2 survived (in `TODO.md`). The first nightly after the change tests
   every file again, because the fingerprint includes the coverage rules

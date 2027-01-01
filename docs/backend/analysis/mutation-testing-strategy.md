@@ -251,8 +251,10 @@ for the start cost and the survivor re-check.
   finished, but none of the eight feature batches of more than 75 files did before the time ran out: `Features/Mealplans/Mealie` (97 files, 623
   mutants) was still running after 147 minutes, and `Features/FlashCards` (86 files) has 1,166 mutants. A
   batch that never fits would start over every night. With 50 files there are 78 batches instead of 63.
-  A folder is still never split, so `Features/Mealplans/AiAssistant` (79 files) and
-  `Features/Mealplans/Mealie` (62 files) stay larger.
+  A folder was still never split then, so `Features/Mealplans/AiAssistant` (79 files) and
+  `Features/Mealplans/Mealie` (62 files) stayed larger, and the AiAssistant batch was cut off by the
+  budget every night (#430). Since #430 a folder over the cap is split into near-equal chunks:
+  AiAssistant into 40 + 39 files and Mealie into 31 + 31, so no batch is above 50 files.
 - **Default concurrency** = `min(nproc, 4)`: 4 on the runner. Eight processes would need about 10.6 GB
   for the containers alone (4 took about 5.3 GB), and the measured speed-up from 2 to 4 is only 35 to
   26 s per mutant.
@@ -674,9 +676,10 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
   generated files and without the committed Wolverine code in `Internal/Generated`: 1,612 files and
   about 8.0 testable mutants each.
 - **Batches.** The use-case folders of a feature are joined in sorted order up to `--max-files`
-  (default 50). A
-  folder is never split, a folder over the cap is a batch alone, and a file whose tests fall back to
-  the whole suite is a batch alone. Batches are spread over the shards by size in steps of 25 files.
+  (default 50). A folder over the cap is split into `k = ceil(n / cap)` chunks of near-equal size (79
+  files, cap 50: 40 + 39), named `<folder> [i/k]`, and each chunk is a batch alone; no batch is above
+  the cap, and the chunks of one folder stay on one shard. A file whose tests fall back to the whole
+  suite is a batch alone. Batches are spread over the shards by size in steps of 25 files.
 - **Test selection.** First pass: the first folder from the file's own up to its feature that has
   tests (the namespaces are read from the test sources), else the whole suite. This is passed as a
   `test-case-filter` by `scoped-config.mjs --test-filter`, which also sets `coverage-analysis: off` (see
@@ -685,8 +688,8 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
   outside the narrow selection. Those mutants run again, on their own spans (`--mutate
 "<file>{a..b}"`, character offsets, verified on 5.2.0), against the feature's tests plus
   `SnapshotTests` and `EventShapeTests`; shared code gets the whole suite. If spans stop working, the
-  files are re-run whole and only the earlier survivors take the new status. A batch that fails or
-  runs out of time is discarded and not recorded as done.
+  files are re-run whole and only the earlier survivors take the new status. A batch that fails, hits
+  `--max-batch-minutes` or runs out of time is discarded and not recorded as done.
 - **Progress.** `.backend-mutation-progress` (path and fingerprint of each finished file) and
   `backend-mutation-results.json` (counts and survivors per file), kept per shard as an artifact
   between nights. Stryker.NET has no incremental file like StrykerJS, hence the own store.
@@ -699,6 +702,26 @@ the default stays 8 shards, with `MUTATION_BACKEND_SHARDS` to change it.
 - **Score.** (killed + timeout) / (killed + timeout + survived + no coverage); compile errors,
   ignored mutants and not verified mutants (`NoCoverage` of a `perTest` run, kept apart as a cautious
   reading, see the coverage section above) are not counted. `Timeout` counts as detected but proves little.
+
+**Batch cap and exit rule (#430).** One batch that never fits keeps a shard red every night and, when
+it comes first, starves the batches behind it. Two rules stop that:
+
+- `--max-batch-minutes` (default `floor(0.75 * --max-minutes)`, clamped to the deadline) is the hard limit
+  of one batch. It applies to every batch but the last one in the queue, which keeps the whole
+  remaining budget. A batch that hits it is discarded with reason `batch-budget` (nothing saved, as
+  for `deadline`) and the run goes on with the next batch. `batch-run.json` keeps its shape;
+  `discarded` is the last reason, and `sigterm` wins.
+- Exit rule: 0 when at least one batch finished in this run, also when another was cut off by the cap
+  or the budget; 1 when a batch failed, or when a batch was cut off (`batch-budget` or `deadline`) and
+  no batch finished, because nothing was saved and the same would repeat tomorrow. The summary shows a
+  cut-off batch in "Failed and discarded batches" as "was cut off by the batch cap (or the shard
+  budget); it will be tried again tomorrow", also on a green night; the "No batch finished" notice
+  appears only when no batch finished.
+
+Rejected follow-up: saving the first pass of a cut-off batch (the survivors found before the
+re-check) so that the next night starts from it. The first pass without the re-check would record
+survivors that the re-check may kill, which is the false signal the re-check exists to remove, and
+the progress file has no "half done" state. Splitting the folder into chunks fixes the cause.
 
 **Status of the analysis.** Slices 1 to 8 are implemented. The numbers are local (a 16 CPU machine);
 a GitHub runner has 4 vCPU, so the first nightly job summaries will add the CI table, and until
