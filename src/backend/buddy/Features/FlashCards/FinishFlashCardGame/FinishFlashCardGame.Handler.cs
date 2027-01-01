@@ -61,22 +61,9 @@ public static class FinishFlashCardGameHandler
         }
 
         // Replay: decided by the stored game, never by the day, the config or the request's results.
-        var stored = practice.FindGame(command.GameId)
-            ?? (await practices.FindFinishedGameAsync(id, command.GameId, cancellationToken) is { } older ? FlashCardGameSummary.From(older) : null);
-
-        if (stored is not null)
+        if (await FindStoredGameAsync(practices, practice, id, command.GameId, cancellationToken) is { } stored)
         {
-            if (stored.SetId != command.SetId || stored.TierId != command.TierId)
-            {
-                return new FinishFlashCardGameOutcome.GameIdReused();
-            }
-
-            const string replay = "replay";
-            // The replay branch loads no set: a catalogue id is built-in, anything else is unknown.
-            metrics.Finished(FlashCardFinishOutcome.Replay, catalogue.TryFind(command.SetId) is not null ? FlashCardSetKind.BuiltIn.Tag() : FlashCardKindTags.Unknown);
-            logger.GameFinished(command.ChildId.Value, command.GameId, command.SetId.Value, command.TierId.Value, stored.Stars, replay);
-
-            return new FinishFlashCardGameOutcome.Success(new FinishedFlashCardGame(stored.Stars, await TotalStarsAsync(progress, progressId, cancellationToken), stored));
+            return await ReplayAsync(stored, command, progress, progressId, catalogue, metrics, logger, cancellationToken);
         }
 
         var day = await UserLocalDate.TodayAsync(command.ChildId, users, time, cancellationToken);
@@ -88,71 +75,20 @@ public static class FinishFlashCardGameHandler
 
         var set = await sets.FindSnapshotAsync(command.SetId, cancellationToken);
 
-        // Recovery lookup BEFORE the tier check: stars already granted stay (a disabled set or
-        // removed tier must not strand them without a history entry).
-        var award = await progress.FindFlashCardAwardAsync(progressId, command.GameId, cancellationToken);
+        var settlement = await SettleAsync(command, practice, set, day.Value, progress, progressId, catalogue, bus, logger, cancellationToken);
 
-        int stars;
-        FlashCardFinishOutcome outcome;
-        ImmutableArray<FlashCardResult> results;
-
-        if (award is not null)
+        if (settlement.Rejection is { } rejection)
         {
-            if (award.SetId != command.SetId.Value)
-            {
-                return new FinishFlashCardGameOutcome.GameIdReused();
-            }
-
-            if (set is null)
-            {
-                return new FinishFlashCardGameOutcome.GameNoLongerAvailable();
-            }
-
-            if (BuildResults(command, set, catalogue, logger, out results) is { } resultsProblem)
-            {
-                return new FinishFlashCardGameOutcome.Validation(resultsProblem);
-            }
-
-            stars = award.Stars;
-            outcome = FlashCardFinishOutcome.Recovered;
+            return rejection;
         }
-        else
-        {
-            var tier = practice.FindEnabledSet(command.SetId)?.FindTier(command.TierId);
 
-            // The one case that strands a game: the config the stars come from is gone and the
-            // server never trusts a client-sent star value. A soft-deleted set is still playable
-            // to the end (R8), so IsDeleted is not checked.
-            if (tier is null || set is null)
-            {
-                return new FinishFlashCardGameOutcome.GameNoLongerAvailable();
-            }
-
-            if (command.Results.Count != tier.CardCount)
-            {
-                return new FinishFlashCardGameOutcome.Validation(ValidationProblem.Of($"The tier has {tier.CardCount} cards; send one result for each."));
-            }
-
-            if (BuildResults(command, set, catalogue, logger, out results) is { } resultsProblem)
-            {
-                return new FinishFlashCardGameOutcome.Validation(resultsProblem);
-            }
-
-            // Not swallowed: the stars are the point of this request. A lost race surfaces as a
-            // ConcurrencyException (409) and the retry takes the replay or recovery branch.
-            var awarded = await bus.InvokeAsync<AwardFlashCardStarsResult>(
-                new AwardFlashCardStars(command.ChildId, command.SetId.Value, day.Value, tier.Stars, command.GameId),
-                cancellationToken);
-
-            stars = awarded.Awarded;
-            outcome = stars > 0 ? FlashCardFinishOutcome.Awarded : FlashCardFinishOutcome.Zero;
-        }
+        var (_, stars, outcome, results) = settlement;
 
         var finished = new FlashCardGameFinished(
             id,
             command.GameId,
             command.SetId,
-            set.Name,
+            set!.Name,
             command.TierId,
             day.Value,
             results.Length,
@@ -177,6 +113,136 @@ public static class FinishFlashCardGameHandler
             stars,
             await TotalStarsAsync(progress, progressId, cancellationToken),
             FlashCardGameSummary.From(finished)));
+    }
+
+    // The snapshot holds the recent games; an older one is found with the typed event query.
+    private static async Task<FlashCardGameSummary?> FindStoredGameAsync(
+        IFlashCardPracticeEventStore practices,
+        FlashCardPractice practice,
+        FlashCardPracticeId id,
+        Guid gameId,
+        CancellationToken cancellationToken) =>
+        practice.FindGame(gameId)
+            ?? (await practices.FindFinishedGameAsync(id, gameId, cancellationToken) is { } older ? FlashCardGameSummary.From(older) : null);
+
+    private static async Task<FinishFlashCardGameOutcome> ReplayAsync(
+        FlashCardGameSummary stored,
+        FinishFlashCardGame command,
+        IProgressEventStore progress,
+        ProgressId progressId,
+        IBuiltInCatalogue catalogue,
+        FlashCardsMetrics metrics,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        if (stored.SetId != command.SetId || stored.TierId != command.TierId)
+        {
+            return new FinishFlashCardGameOutcome.GameIdReused();
+        }
+
+        const string replay = "replay";
+        // The replay branch loads no set: a catalogue id is built-in, anything else is unknown.
+        metrics.Finished(FlashCardFinishOutcome.Replay, catalogue.TryFind(command.SetId) is not null ? FlashCardSetKind.BuiltIn.Tag() : FlashCardKindTags.Unknown);
+        logger.GameFinished(command.ChildId.Value, command.GameId, command.SetId.Value, command.TierId.Value, stored.Stars, replay);
+
+        return new FinishFlashCardGameOutcome.Success(new FinishedFlashCardGame(stored.Stars, await TotalStarsAsync(progress, progressId, cancellationToken), stored));
+    }
+
+    // Either a rejection, or the stars and results to append.
+    private readonly record struct Settlement(
+        FinishFlashCardGameOutcome? Rejection,
+        int Stars,
+        FlashCardFinishOutcome Outcome,
+        ImmutableArray<FlashCardResult> Results)
+    {
+        public static Settlement Rejected(FinishFlashCardGameOutcome rejection) => new(rejection, 0, default, []);
+
+        public static Settlement Settled(int stars, FlashCardFinishOutcome outcome, ImmutableArray<FlashCardResult> results) => new(null, stars, outcome, results);
+    }
+
+    private static async Task<Settlement> SettleAsync(
+        FinishFlashCardGame command,
+        FlashCardPractice practice,
+        FlashCardSet? set,
+        DateOnly day,
+        IProgressEventStore progress,
+        ProgressId progressId,
+        IBuiltInCatalogue catalogue,
+        IMessageBus bus,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        // Recovery lookup BEFORE the tier check: stars already granted stay (a disabled set or
+        // removed tier must not strand them without a history entry).
+        var award = await progress.FindFlashCardAwardAsync(progressId, command.GameId, cancellationToken);
+
+        return award is not null
+            ? Recover(command, set, award, catalogue, logger)
+            : await AwardNewAsync(command, practice, set, day, catalogue, bus, logger, cancellationToken);
+    }
+
+    private static Settlement Recover(
+        FinishFlashCardGame command,
+        FlashCardSet? set,
+        FlashCardStarsAwarded award,
+        IBuiltInCatalogue catalogue,
+        ILogger logger)
+    {
+        if (award.SetId != command.SetId.Value)
+        {
+            return Settlement.Rejected(new FinishFlashCardGameOutcome.GameIdReused());
+        }
+
+        if (set is null)
+        {
+            return Settlement.Rejected(new FinishFlashCardGameOutcome.GameNoLongerAvailable());
+        }
+
+        if (BuildResults(command, set, catalogue, logger, out var results) is { } resultsProblem)
+        {
+            return Settlement.Rejected(new FinishFlashCardGameOutcome.Validation(resultsProblem));
+        }
+
+        return Settlement.Settled(award.Stars, FlashCardFinishOutcome.Recovered, results);
+    }
+
+    private static async Task<Settlement> AwardNewAsync(
+        FinishFlashCardGame command,
+        FlashCardPractice practice,
+        FlashCardSet? set,
+        DateOnly day,
+        IBuiltInCatalogue catalogue,
+        IMessageBus bus,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        var tier = practice.FindEnabledSet(command.SetId)?.FindTier(command.TierId);
+
+        // The one case that strands a game: the config the stars come from is gone and the
+        // server never trusts a client-sent star value. A soft-deleted set is still playable
+        // to the end (R8), so IsDeleted is not checked.
+        if (tier is null || set is null)
+        {
+            return Settlement.Rejected(new FinishFlashCardGameOutcome.GameNoLongerAvailable());
+        }
+
+        if (command.Results.Count != tier.CardCount)
+        {
+            return Settlement.Rejected(new FinishFlashCardGameOutcome.Validation(ValidationProblem.Of($"The tier has {tier.CardCount} cards; send one result for each.")));
+        }
+
+        if (BuildResults(command, set, catalogue, logger, out var results) is { } resultsProblem)
+        {
+            return Settlement.Rejected(new FinishFlashCardGameOutcome.Validation(resultsProblem));
+        }
+
+        // Not swallowed: the stars are the point of this request. A lost race surfaces as a
+        // ConcurrencyException (409) and the retry takes the replay or recovery branch.
+        var awarded = await bus.InvokeAsync<AwardFlashCardStarsResult>(
+            new AwardFlashCardStars(command.ChildId, command.SetId.Value, day, tier.Stars, command.GameId),
+            cancellationToken);
+
+        return Settlement.Settled(awarded.Awarded, awarded.Awarded > 0 ? FlashCardFinishOutcome.Awarded : FlashCardFinishOutcome.Zero, results);
     }
 
     private static async Task<int> TotalStarsAsync(IProgressEventStore progress, ProgressId id, CancellationToken cancellationToken) =>
