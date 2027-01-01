@@ -38,7 +38,20 @@ public sealed class ErrorResponsesOperationTransformer : IOpenApiOperationTransf
 
         var errors = new ErrorResponses(operation, await ErrorEnvelopeSchemaAsync(context, cancellationToken));
 
-        // The endpoint's own responses.
+        AddEndpointErrors(operation, metadata, errors);
+        AddAuthorizationErrors(operation, context, metadata, errors, requiresAuthorization);
+        AddBindingErrors(operation, errors);
+        AddIdempotencyErrors(operation, errors, isPost && requiresAuthorization);
+        AddConcurrencyErrors(errors, isGet);
+        AddETagResponses(operation, context, metadata, isGet);
+        AddSharedResponses(operation, context, metadata);
+
+        errors.WriteDescriptions();
+    }
+
+    // The endpoint's own responses.
+    private static void AddEndpointErrors(OpenApiOperation operation, IList<object> metadata, ErrorResponses errors)
+    {
         if (operation.Responses?.ContainsKey("400") == true)
         {
             // BadRequest<ErrorEnvelope> is only ever a validator failure.
@@ -54,69 +67,90 @@ public sealed class ErrorResponsesOperationTransformer : IOpenApiOperationTransf
         {
             errors.Add(declared.StatusCode, [.. declared.Codes]);
         }
+    }
 
-        // UseAuthorization, BuddyMemberMiddleware and ProvisionedUserMiddleware.
-        if (requiresAuthorization)
+    // UseAuthorization, BuddyMemberMiddleware and ProvisionedUserMiddleware.
+    private static void AddAuthorizationErrors(OpenApiOperation operation, OpenApiOperationTransformerContext context, IList<object> metadata, ErrorResponses errors, bool requiresAuthorization)
+    {
+        if (!requiresAuthorization)
         {
-            UseShared(operation, context, StatusCodes.Status401Unauthorized, SharedResponses.Unauthorized);
-            errors.Add(StatusCodes.Status403Forbidden, BuddyMemberMiddleware.ErrorCode);
-
-            if (!metadata.OfType<AllowUnprovisionedUserMetadata>().Any())
-            {
-                errors.Add(StatusCodes.Status403Forbidden, ProvisionedUserMiddleware.ErrorCode);
-            }
-
-            operation.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference(OpenApiFeature.SecuritySchemeName, context.Document)] = [] }];
+            return;
         }
 
-        // RequestBindingFailureMiddleware: an unreadable body or a malformed query value.
+        UseShared(operation, context, StatusCodes.Status401Unauthorized, SharedResponses.Unauthorized);
+        errors.Add(StatusCodes.Status403Forbidden, BuddyMemberMiddleware.ErrorCode);
+
+        if (!metadata.OfType<AllowUnprovisionedUserMetadata>().Any())
+        {
+            errors.Add(StatusCodes.Status403Forbidden, ProvisionedUserMiddleware.ErrorCode);
+        }
+
+        operation.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference(OpenApiFeature.SecuritySchemeName, context.Document)] = [] }];
+    }
+
+    // RequestBindingFailureMiddleware: an unreadable body or a malformed query value.
+    private static void AddBindingErrors(OpenApiOperation operation, ErrorResponses errors)
+    {
         if (operation.RequestBody is not null || operation.Parameters?.Any(p => p.In == ParameterLocation.Query) == true)
         {
             errors.Add(StatusCodes.Status400BadRequest, ValidationProblemExtensions.ErrorCode);
         }
+    }
 
-        // IdempotencyKeyMiddleware: only a caller with a Buddy user gets a key.
-        if (isPost && requiresAuthorization)
+    // IdempotencyKeyMiddleware: only a caller with a Buddy user gets a key.
+    private static void AddIdempotencyErrors(OpenApiOperation operation, ErrorResponses errors, bool appliesIdempotencyKey)
+    {
+        if (!appliesIdempotencyKey)
         {
-            AddHeaderParameter(operation, IdempotencyKeyMiddleware.HeaderName,
-                $"Optional client-generated key (1-{IdempotencyKeyMiddleware.MaxKeyLength} characters). A retry with the same key and the same request replays the first response instead of running again.",
-                maxLength: IdempotencyKeyMiddleware.MaxKeyLength);
-            errors.Add(StatusCodes.Status400BadRequest, IdempotencyKeyMiddleware.InvalidKeyCode);
-            errors.Add(StatusCodes.Status409Conflict,
-                IdempotencyKeyMiddleware.KeyReusedCode, IdempotencyKeyMiddleware.KeyInProgressCode, IdempotencyKeyMiddleware.ResponseUnavailableCode);
+            return;
         }
 
-        // ConcurrencyConflictMiddleware: any command can lose an optimistic-concurrency race.
+        AddHeaderParameter(operation, IdempotencyKeyMiddleware.HeaderName,
+            $"Optional client-generated key (1-{IdempotencyKeyMiddleware.MaxKeyLength} characters). A retry with the same key and the same request replays the first response instead of running again.",
+            maxLength: IdempotencyKeyMiddleware.MaxKeyLength);
+        errors.Add(StatusCodes.Status400BadRequest, IdempotencyKeyMiddleware.InvalidKeyCode);
+        errors.Add(StatusCodes.Status409Conflict,
+            IdempotencyKeyMiddleware.KeyReusedCode, IdempotencyKeyMiddleware.KeyInProgressCode, IdempotencyKeyMiddleware.ResponseUnavailableCode);
+    }
+
+    // ConcurrencyConflictMiddleware: any command can lose an optimistic-concurrency race.
+    private static void AddConcurrencyErrors(ErrorResponses errors, bool isGet)
+    {
         if (!isGet)
         {
             errors.Add(StatusCodes.Status409Conflict, ConcurrencyConflictMiddleware.ErrorCode);
         }
+    }
 
-        // ETagMiddleware.
-        if (isGet && metadata.OfType<ETagMetadata>().Any())
+    // ETagMiddleware.
+    private static void AddETagResponses(OpenApiOperation operation, OpenApiOperationTransformerContext context, IList<object> metadata, bool isGet)
+    {
+        if (!isGet || !metadata.OfType<ETagMetadata>().Any())
         {
-            AddHeaderParameter(operation, "If-None-Match", "An ETag from an earlier 200; when it still matches, the answer is 304 with no body.");
-            if (operation.Responses?.TryGetValue("200", out var ok) == true && ok is OpenApiResponse okResponse)
-            {
-                okResponse.Headers ??= new Dictionary<string, IOpenApiHeader>();
-                okResponse.Headers["ETag"] = StringHeader("A strong validator: a hash of this body.");
-                okResponse.Headers["Cache-Control"] = StringHeader("private, no-cache (revalidate with If-None-Match before reuse).");
-            }
-
-            UseShared(operation, context, StatusCodes.Status304NotModified, SharedResponses.NotModified);
+            return;
         }
 
-        // RateLimitingFeature's global limiter and named policies.
+        AddHeaderParameter(operation, "If-None-Match", "An ETag from an earlier 200; when it still matches, the answer is 304 with no body.");
+        if (operation.Responses?.TryGetValue("200", out var ok) == true && ok is OpenApiResponse okResponse)
+        {
+            okResponse.Headers ??= new Dictionary<string, IOpenApiHeader>();
+            okResponse.Headers["ETag"] = StringHeader("A strong validator: a hash of this body.");
+            okResponse.Headers["Cache-Control"] = StringHeader("private, no-cache (revalidate with If-None-Match before reuse).");
+        }
+
+        UseShared(operation, context, StatusCodes.Status304NotModified, SharedResponses.NotModified);
+    }
+
+    // RateLimitingFeature's global limiter and named policies, then ExceptionHandlingFeature.
+    private static void AddSharedResponses(OpenApiOperation operation, OpenApiOperationTransformerContext context, IList<object> metadata)
+    {
         if (!metadata.OfType<DisableRateLimitingAttribute>().Any())
         {
             UseShared(operation, context, StatusCodes.Status429TooManyRequests, SharedResponses.TooManyRequests);
         }
 
-        // ExceptionHandlingFeature.
         UseShared(operation, context, StatusCodes.Status500InternalServerError, SharedResponses.InternalServerError);
         UseShared(operation, context, StatusCodes.Status503ServiceUnavailable, SharedResponses.ServiceUnavailable);
-
-        errors.WriteDescriptions();
     }
 
     // A response that is the same on every operation is a $ref to components/responses
