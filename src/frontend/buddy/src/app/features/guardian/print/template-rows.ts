@@ -96,13 +96,20 @@ export function missingField(row: PrintTemplateRow): string | null {
     return 'print.editor.missing.tooManyCalendars';
   }
 
+  return missingFieldForKind(row);
+}
+
+function missingMealField(row: PrintTemplateRow): string | null {
+  if (!row.childId && !row.mealGroupId) {
+    return 'print.editor.missing.mealScope';
+  }
+  return row.mealSlot === null ? 'print.editor.missing.mealSlot' : null;
+}
+
+function missingFieldForKind(row: PrintTemplateRow): string | null {
   switch (row.kind) {
     case PRINT_ROW_KIND.meal:
-      return !row.childId && !row.mealGroupId
-        ? 'print.editor.missing.mealScope'
-        : row.mealSlot === null
-          ? 'print.editor.missing.mealSlot'
-          : null;
+      return missingMealField(row);
     case PRINT_ROW_KIND.pickup:
     case PRINT_ROW_KIND.nightDuty:
       return row.childId ? null : 'print.editor.missing.child';

@@ -410,6 +410,21 @@ export function planSync(manifest, existingIssues, untested = new Set()) {
     const count = filesListedIn(issue.body).filter((path) => untested.has(path)).length;
     return count > 0 ? `${count} listed file(s) not tested yet` : null;
   };
+  const marked = indexExistingIssues(existingIssues);
+  const wanted = new Set();
+  const actions = [];
+  for (const group of manifest.groups) {
+    const markerKey = sanitizeKey(group.key);
+    wanted.add(markerKey);
+    actions.push(planForGroup(group, marked, waiting));
+  }
+  actions.push(...planStaleClosures(marked, wanted, waiting));
+  return actions;
+}
+
+// The issues that carry a marker, with their marker key and open flag. Pull requests and legacy
+// issues without a marker are left out.
+function indexExistingIssues(existingIssues) {
   const marked = [];
   for (const issue of existingIssues ?? []) {
     if (!issue || 'pull_request' in issue) continue;
@@ -417,54 +432,48 @@ export function planSync(manifest, existingIssues, untested = new Set()) {
     if (key === null) continue;
     marked.push({ ...issue, markerKey: key, open: String(issue.state).toLowerCase() === 'open' });
   }
-  const wanted = new Set();
-  const actions = [];
-  for (const group of manifest.groups) {
-    const markerKey = sanitizeKey(group.key);
-    wanted.add(markerKey);
-    const own = marked.filter((i) => i.markerKey === markerKey);
-    const open = own.filter((i) => i.open).sort((a, b) => a.number - b.number);
-    const closed = own
-      .filter((i) => !i.open)
-      .sort(
-        (a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.number - a.number,
-      );
-    const base = { key: group.key, title: group.title, file: group.file };
-    if (open.length > 0) {
-      const issue = open[0];
-      const same =
-        normalizeNewlines(issue.body) === normalizeNewlines(group.body) &&
-        issue.title === group.title;
-      const reason = same ? 'issue is up to date' : waiting(issue);
-      actions.push(
-        reason
-          ? { ...base, type: 'skip', number: issue.number, reason }
-          : { ...base, type: 'edit', number: issue.number, reason: 'refresh findings' },
-      );
-    } else if (closed.length > 0) {
-      actions.push({
-        ...base,
-        type: 'reopen+edit',
-        number: closed[0].number,
-        reason: 'findings are back',
-      });
-    } else {
-      actions.push({ ...base, type: 'create', reason: 'no issue for this group yet' });
-    }
+  return marked;
+}
+
+// The action for one group of the manifest.
+function planForGroup(group, marked, waiting) {
+  const markerKey = sanitizeKey(group.key);
+  const own = marked.filter((i) => i.markerKey === markerKey);
+  const open = own.filter((i) => i.open).sort((a, b) => a.number - b.number);
+  const closed = own
+    .filter((i) => !i.open)
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.number - a.number);
+  const base = { key: group.key, title: group.title, file: group.file };
+  if (open.length > 0) {
+    const issue = open[0];
+    const same =
+      normalizeNewlines(issue.body) === normalizeNewlines(group.body) &&
+      issue.title === group.title;
+    const reason = same ? 'issue is up to date' : waiting(issue);
+    return reason
+      ? { ...base, type: 'skip', number: issue.number, reason }
+      : { ...base, type: 'edit', number: issue.number, reason: 'refresh findings' };
   }
+  if (closed.length > 0) {
+    return { ...base, type: 'reopen+edit', number: closed[0].number, reason: 'findings are back' };
+  }
+  return { ...base, type: 'create', reason: 'no issue for this group yet' };
+}
+
+// Open issues whose group has no findings any more: closed, or skipped while files are untested.
+function planStaleClosures(marked, wanted, waiting) {
   const stale = marked
     .filter((i) => i.open && !wanted.has(i.markerKey))
     .sort((a, b) => a.number - b.number);
-  for (const issue of stale) {
+  return stale.map((issue) => {
     const reason = waiting(issue);
-    actions.push({
+    return {
       type: reason ? 'skip' : 'close',
       key: issue.markerKey,
       number: issue.number,
       reason: reason ?? 'no findings left in this group',
-    });
-  }
-  return actions;
+    };
+  });
 }
 
 const issueRef = (number) => (number ? ` #${number}` : '');
