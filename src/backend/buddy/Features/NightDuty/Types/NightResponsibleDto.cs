@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json.Serialization;
 
 using buddy.Common;
@@ -26,15 +25,7 @@ public enum NightResponsibleKind
 [JsonConverter(typeof(NightResponsibleDtoJsonConverter))]
 public abstract record NightResponsibleDto
 {
-    public NightResponsible ToDomain() => this switch
-    {
-        GuardianNightResponsibleDto guardian => new NightResponsible.Guardian(new UserId(guardian.GuardianId)),
-        BabysitterNightResponsibleDto babysitter => new NightResponsible.Babysitter(new UserId(babysitter.GuardianId), new BabysitterId(babysitter.BabysitterId)),
-        SleepoverNightResponsibleDto sleepover => new NightResponsible.Sleepover(
-            FreeText.Normalize(sleepover.HostName), FreeText.Normalize(sleepover.Location), FreeText.Normalize(sleepover.ContactInfo)),
-        UnassignedNightResponsibleDto => new NightResponsible.Unassigned(),
-        _ => throw new UnreachableException($"Unmapped NightResponsibleDto case: {GetType().Name}."),
-    };
+    public abstract NightResponsible ToDomain();
 
     public static NightResponsibleDto FromDomain(NightResponsible responsible, BabysitterNames babysitterNames) => responsible switch
     {
@@ -46,15 +37,28 @@ public abstract record NightResponsibleDto
     };
 }
 
-public sealed record GuardianNightResponsibleDto(Guid GuardianId) : NightResponsibleDto;
+public sealed record GuardianNightResponsibleDto(Guid GuardianId) : NightResponsibleDto
+{
+    public override NightResponsible ToDomain() => new NightResponsible.Guardian(new UserId(GuardianId));
+}
 
 // Name is output only ("" when the babysitter can't be resolved any more); a value sent in is ignored.
-public sealed record BabysitterNightResponsibleDto(Guid GuardianId, Guid BabysitterId, string? Name = null) : NightResponsibleDto;
+public sealed record BabysitterNightResponsibleDto(Guid GuardianId, Guid BabysitterId, string? Name = null) : NightResponsibleDto
+{
+    public override NightResponsible ToDomain() => new NightResponsible.Babysitter(new UserId(GuardianId), new BabysitterId(BabysitterId));
+}
 
 // Location and ContactInfo are optional on the way in; they always come back, "" meaning none.
-public sealed record SleepoverNightResponsibleDto(string HostName, string? Location = null, string? ContactInfo = null) : NightResponsibleDto;
+public sealed record SleepoverNightResponsibleDto(string HostName, string? Location = null, string? ContactInfo = null) : NightResponsibleDto
+{
+    public override NightResponsible ToDomain() => new NightResponsible.Sleepover(
+        FreeText.Normalize(HostName), FreeText.Normalize(Location), FreeText.Normalize(ContactInfo));
+}
 
-public sealed record UnassignedNightResponsibleDto : NightResponsibleDto;
+public sealed record UnassignedNightResponsibleDto : NightResponsibleDto
+{
+    public override NightResponsible ToDomain() => new NightResponsible.Unassigned();
+}
 
 public sealed class NightResponsibleDtoJsonConverter : KindDiscriminatedJsonConverter<NightResponsibleDto>
 {

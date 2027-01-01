@@ -18,6 +18,8 @@ public abstract record ItemWarningOverride
         public bool Equals(LeadTimes? other) => other is not null && LeadMinutes.SequenceEqual(other.LeadMinutes);
 
         public override int GetHashCode() => LeadMinutes.Length;
+
+        public override ImmutableArray<int> ToLeadMinutes() => LeadMinutes;
     }
 
     // An empty list means "never warn for this item", the shape the API takes and returns.
@@ -27,11 +29,7 @@ public abstract record ItemWarningOverride
         return normalized.IsEmpty ? new Off() : new LeadTimes(normalized);
     }
 
-    public ImmutableArray<int> ToLeadMinutes() => this switch
-    {
-        LeadTimes leadTimes => leadTimes.LeadMinutes,
-        _ => [],
-    };
+    public virtual ImmutableArray<int> ToLeadMinutes() => [];
 }
 
 public sealed class ItemWarningOverrideJsonConverter : KindDiscriminatedJsonConverter<ItemWarningOverride>

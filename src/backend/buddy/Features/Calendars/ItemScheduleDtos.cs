@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json.Serialization;
 
 using buddy.Features.Users;
@@ -20,21 +19,22 @@ public sealed record DueDateRequest(DateOnly Date, TimeOnly Time)
 [JsonConverter(typeof(ItemScheduleRequestJsonConverter))]
 public abstract record ItemScheduleRequest
 {
-    public NewItemSchedule ToSchedule() => this switch
-    {
-        EventScheduleRequest @event => new NewItemSchedule.Event(@event.StartsAt, @event.EndsAt, @event.IsAllDay),
-        TaskScheduleRequest task => new NewItemSchedule.Task(
-            task.DueDate.ToDueDate(task.IsAllDay), task.AssignedTo is { } assignedTo ? new UserId(assignedTo) : null),
-        _ => throw new UnreachableException($"Unmapped ItemScheduleRequest case: {GetType().Name}."),
-    };
+    public abstract NewItemSchedule ToSchedule();
 }
 
 // Disallow: an event has no due date or assignee, so sending one is a 400 rather than silently dropped.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record EventScheduleRequest(StartsAt StartsAt, EndsAt EndsAt, bool IsAllDay) : ItemScheduleRequest;
+public sealed record EventScheduleRequest(StartsAt StartsAt, EndsAt EndsAt, bool IsAllDay) : ItemScheduleRequest
+{
+    public override NewItemSchedule ToSchedule() => new NewItemSchedule.Event(StartsAt, EndsAt, IsAllDay);
+}
 
 // AssignedTo is optional: null means unassigned.
-public sealed record TaskScheduleRequest(DueDateRequest DueDate, bool IsAllDay, Guid? AssignedTo = null) : ItemScheduleRequest;
+public sealed record TaskScheduleRequest(DueDateRequest DueDate, bool IsAllDay, Guid? AssignedTo = null) : ItemScheduleRequest
+{
+    public override NewItemSchedule ToSchedule() => new NewItemSchedule.Task(
+        DueDate.ToDueDate(IsAllDay), AssignedTo is { } assignedTo ? new UserId(assignedTo) : null);
+}
 
 public sealed class ItemScheduleRequestJsonConverter : KindDiscriminatedJsonConverter<ItemScheduleRequest>
 {
@@ -49,19 +49,20 @@ public sealed class ItemScheduleRequestJsonConverter : KindDiscriminatedJsonConv
 [JsonConverter(typeof(ItemTimingRequestJsonConverter))]
 public abstract record ItemTimingRequest
 {
-    public ItemTiming ToTiming() => this switch
-    {
-        EventTimingRequest @event => new ItemTiming.Event(@event.StartsAt, @event.EndsAt, @event.IsAllDay),
-        TaskTimingRequest task => new ItemTiming.Task(task.DueDate.ToDueDate(task.IsAllDay)),
-        _ => throw new UnreachableException($"Unmapped ItemTimingRequest case: {GetType().Name}."),
-    };
+    public abstract ItemTiming ToTiming();
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record EventTimingRequest(StartsAt StartsAt, EndsAt EndsAt, bool IsAllDay) : ItemTimingRequest;
+public sealed record EventTimingRequest(StartsAt StartsAt, EndsAt EndsAt, bool IsAllDay) : ItemTimingRequest
+{
+    public override ItemTiming ToTiming() => new ItemTiming.Event(StartsAt, EndsAt, IsAllDay);
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record TaskTimingRequest(DueDateRequest DueDate, bool IsAllDay) : ItemTimingRequest;
+public sealed record TaskTimingRequest(DueDateRequest DueDate, bool IsAllDay) : ItemTimingRequest
+{
+    public override ItemTiming ToTiming() => new ItemTiming.Task(DueDate.ToDueDate(IsAllDay));
+}
 
 public sealed class ItemTimingRequestJsonConverter : KindDiscriminatedJsonConverter<ItemTimingRequest>
 {
