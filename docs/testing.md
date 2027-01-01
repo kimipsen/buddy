@@ -273,6 +273,9 @@ and the design in
 - `.github/workflows/mutation-script-tests.yml` runs the tests of the backend
   mutation scripts when a pull request changes those scripts or the mutation
   workflow. The frontend's run in `frontend-tests.yml`.
+- `.github/workflows/sonarcloud-release-label-tests.yml` runs the tests of the SonarCloud
+  release-label script against a local stub of the SonarCloud API when a pull request changes
+  the script or its workflows. See [SonarCloud version label](versioning.md#sonarcloud-version-label).
 - `.github/workflows/codeql.yml` runs CodeQL's `security-and-quality` queries
   on the backend (C#, built with the SDK from `global.json`) and the frontend
   (TypeScript, no build) for changes under `src/`, and weekly. Findings appear
