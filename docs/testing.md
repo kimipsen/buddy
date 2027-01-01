@@ -300,6 +300,9 @@ and the design in
     (category `trivy-<image>`); the job fails on high or critical ones that
     have a fixed version. Accept one in `.trivyignore` with a reason and an
     `exp:` date.
+- The SonarCloud check `SonarCloud Code Analysis` is required to merge a pull
+  request into `master`. It comes from the SonarCloud GitHub app, not from a
+  workflow file. See [SonarCloud quality gate](#sonarcloud-quality-gate).
 
 ### Code coverage
 
@@ -326,6 +329,41 @@ cd src/frontend/buddy && npx ng test --watch=false --coverage --coverage-reporte
 adds a pre-commit hook. It runs Prettier and ESLint on staged frontend files,
 the en/da parity check when translations change, `dotnet format whitespace`
 on staged C# files, and Prettier plus `tsc` on staged load-test files. See `.devcontainer/git-hooks/README.md`.
+
+### SonarCloud quality gate
+
+A pull request can only be merged into `master` when the check
+`SonarCloud Code Analysis` has passed. The SonarCloud GitHub app (app id 12526)
+reports it on every pull request, and the rule set "Master" requires it, so it
+cannot be bypassed. The check applies SonarCloud's "Sonar way" quality gate to
+the new code in the pull request:
+
+- Reliability, Security and Maintainability are all rated A.
+- At most 3% of the lines are duplicated.
+- All security hotspots are reviewed.
+
+The gate also asks for 80% coverage on new code. That condition is not applied
+here, because the project sends SonarCloud no coverage data.
+
+Open the check's Details page on the pull request to see which condition
+failed and which findings caused it. The gate's conditions are set in
+SonarCloud; this page does not change them.
+
+**A finding.** Fix it in the pull request. The `sonar-triage` skill helps
+classify findings, and
+`.claude/skills/claude-backend/references/sonar-known-issues.md` lists the
+known false positives.
+
+**A false alarm.** Don't suppress it in the code: no `// NOSONAR` and no
+`#pragma warning disable`. Ask the maintainer to mark the issue as "False
+positive" or "Accept" in SonarCloud, or to review the security hotspot.
+The check passes after the next analysis of the pull request.
+
+**SonarCloud is down.** If the check never reports, the maintainer switches
+the requirement off temporarily: in the repository, Settings → Rules →
+Rulesets → "Master", remove the required check `SonarCloud Code Analysis` (or
+set the rule set's enforcement to Disabled). Merge, then switch it back on
+and check that a new pull request gets the check again.
 
 ### Nightly mutation testing
 
