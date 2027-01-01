@@ -4,8 +4,7 @@ import { defineConfig, devices } from '@playwright/test';
 // against small fixture pages and need no API, dev server or demo family. Its own `outputDir`
 // keeps it from deleting the check's artifacts (playwright.a11y.config.ts).
 export default defineConfig({
-  testDir: './accessibility',
-  testMatch: /.*\.selftest\.ts$/,
+  testDir: './accessibility/selftest',
   outputDir: './test-results/a11y-selftest',
   fullyParallel: true,
   workers: 1,

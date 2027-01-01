@@ -15,9 +15,13 @@ export type OverlayViewport = 'desktop' | 'phone';
 export interface OverlayStep {
   // What the step does, for the report and the test title.
   name: string;
-  // Role and accessible name (a substring, first match) of the element to click.
-  role: 'button' | 'link';
+  // Role and accessible name (a substring, first match) of the element to click, or to fill when
+  // `fill` is given (then the role is `textbox` or `combobox`).
+  role: 'button' | 'link' | 'textbox' | 'combobox';
   target: string;
+  // Text to type into the element instead of clicking it, for a step that needs a value before
+  // the overlay opens (a search box).
+  fill?: string;
   // Only for a step whose name reads as destructive: why clicking it is still safe.
   allowDestructiveName?: string;
 }

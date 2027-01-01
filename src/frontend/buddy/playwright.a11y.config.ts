@@ -12,6 +12,8 @@ import { DEMO_NOW } from './screenshots/demo-family';
 // never deletes the other's files.
 export default defineConfig({
   testDir: './accessibility',
+  // The self-tests have their own config (playwright.a11y-selftest.config.ts) and need no stack.
+  testIgnore: '**/selftest/**',
   outputDir: './test-results/a11y-artifacts',
   fullyParallel: true,
   // One worker: the pages share one demo family and the API's rate limits.
