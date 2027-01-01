@@ -70,9 +70,14 @@ The report lands in `src/frontend/buddy/test-results/a11y/`:
 | File           | Content                                                                                                  |
 | -------------- | -------------------------------------------------------------------------------------------------------- |
 | `report.md`    | The grouped report: Errors, To judge, Failed, Skipped and Missing (the same table as the CI job summary) |
-| `report.csv`   | One row per grouped finding, for a spreadsheet                                                           |
+| `report.csv`   | One row per grouped finding, for a spreadsheet (the last column holds up to three details)               |
 | `report.json`  | The same data, for scripts                                                                               |
 | `results.json` | The raw per-screen results; `npm run a11y:report` writes the three reports again from it                 |
+
+A finding carries what axe measured (the contrast ratio, the reason a label fails) as a one-line
+detail of at most 240 characters; `report.md` lists it after each table. `A11Y_SCREENSHOTS=1`
+saves a screenshot of every checked screen in `test-results/a11y-screenshots/`; the workflow's
+`screenshots` input (manual runs) sets it and uploads the images as `a11y-screenshots-<shard>`.
 
 The self-test (`task test:a11y:selftest`, or `npm run a11y:selftest` in `src/frontend/buddy`) proves
 the check itself works, without the stack: a deliberate mistake (an input without a label and text

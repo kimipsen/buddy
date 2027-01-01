@@ -28,6 +28,11 @@ on:
       - '.devcontainer/docker-compose.yml'
       - '.github/workflows/accessibility.yml'
   workflow_dispatch:
+    inputs:
+      screenshots:
+        description: 'Save a screenshot of every checked screen and upload them as an artifact'
+        type: boolean
+        default: false
 
 # Least privilege for the GITHUB_TOKEN; no job here needs more.
 permissions:
@@ -121,6 +126,8 @@ jobs:
         run: ./node_modules/.bin/playwright test -c playwright.a11y.config.ts --shard=${{ matrix.shard }}/4 --reporter=blob
         env:
           CI: 'true'
+          # Only a manual run can ask for the screenshots; they are large.
+          A11Y_SCREENSHOTS: ${{ inputs.screenshots && '1' || '' }}
 
       - name: Upload the shard blob
         if: ${{ !cancelled() }}
@@ -128,6 +135,16 @@ jobs:
         with:
           name: a11y-blob-${{ matrix.shard }}
           path: src/frontend/buddy/blob-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+      # Opt-in (the `screenshots` input of a manual run): what each screen looked like when axe ran.
+      - name: Upload the screenshots
+        if: ${{ !cancelled() && inputs.screenshots }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: a11y-screenshots-${{ matrix.shard }}
+          path: src/frontend/buddy/test-results/a11y-screenshots/
           if-no-files-found: warn
           retention-days: 14
 

@@ -112,3 +112,24 @@ test('a job summary over the limit is cut at a line and says where the rest is',
   expect(Buffer.byteLength(cut)).toBeLessThan(200);
   expect(cut).toMatch(/^(\| å \|\n)+\n\*\*Cut off here: .*a11y-report/);
 });
+
+// The detail of a finding is read from the real axe output, not only from the made-up shapes of the
+// unit spec: the numbers in it are what tells a fix from the next finding.
+test('a real contrast finding carries the measured ratio, a label finding its reason', async ({
+  page,
+}) => {
+  await serve(page, BROKEN);
+  await page.goto(`${ORIGIN}/`);
+
+  const findings = await checkPage(page);
+  const contrast = findings.find((finding) => finding.rule === 'color-contrast');
+  const label = findings.find((finding) => finding.rule === 'label');
+
+  expect(contrast?.detail).toMatch(/contrast of \d+(\.\d+)?/i);
+  expect(label?.detail).toMatch(/label/i);
+
+  for (const finding of findings) {
+    expect(finding.detail).not.toContain('\n');
+    expect(finding.detail.length).toBeLessThanOrEqual(240);
+  }
+});

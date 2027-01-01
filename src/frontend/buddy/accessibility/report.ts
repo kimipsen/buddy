@@ -12,9 +12,19 @@ export type Impact = 'minor' | 'moderate' | 'serious' | 'critical';
 export type ScreenStatus = 'passed' | 'failed' | 'timedOut' | 'skipped' | 'interrupted';
 
 // The parts of an axe-core rule result this module reads.
+// One check of a node; `message` says what was measured (a contrast ratio, a label mismatch).
+export interface AxeCheck {
+  message?: string;
+}
+
 export interface AxeNode {
   // Selector per element; an element in an iframe or shadow root is a list of selectors.
   target: readonly (string | readonly string[])[];
+  any?: readonly AxeCheck[];
+  all?: readonly AxeCheck[];
+  none?: readonly AxeCheck[];
+  // axe's own summary of the checks, e.g. "Fix any of the following:\n  Element has ...".
+  failureSummary?: string;
 }
 
 export interface AxeRule {
@@ -45,6 +55,9 @@ export interface Finding {
   help: string;
   // axe's page explaining the rule.
   helpUrl: string;
+  // What axe measured for this element (the contrast ratio, the name that does not match), on one
+  // line of at most DETAIL_MAX_LENGTH characters; empty when axe gave nothing.
+  detail: string;
 }
 
 export interface ScreenResult {
@@ -68,6 +81,8 @@ export interface GroupedFinding {
   target: string;
   help: string;
   helpUrl: string;
+  // The distinct details of the elements in the group, first seen first, at most MAX_DETAILS.
+  details: readonly string[];
   // `screen [variant]`, or `screen (project)` for a screen without a variant; sorted.
   screens: readonly string[];
 }
@@ -121,6 +136,37 @@ export function classify(
   return tags.some((tag) => /^wcag\d/.test(tag)) ? 'error' : 'to-judge';
 }
 
+export const DETAIL_MAX_LENGTH = 240;
+export const MAX_DETAILS = 3;
+
+const SUMMARY_HEADER = /^fix (any|all) of the following:$/i;
+
+function oneLine(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+
+  return line.length > DETAIL_MAX_LENGTH
+    ? `${line.slice(0, DETAIL_MAX_LENGTH - 1).trimEnd()}…`
+    : line;
+}
+
+// The messages of the node's checks, or else the lines of axe's failure summary; one line.
+export function detailOf(node: AxeNode): string {
+  const messages = [...(node.any ?? []), ...(node.all ?? []), ...(node.none ?? [])]
+    .map((check) => check.message?.trim() ?? '')
+    .filter((message) => message.length > 0);
+
+  if (messages.length > 0) {
+    return oneLine(messages.join('; '));
+  }
+
+  const lines = (node.failureSummary ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !SUMMARY_HEADER.test(line));
+
+  return oneLine(lines.join('; '));
+}
+
 export function targetToString(target: AxeNode['target']): string {
   return target.map((part) => (typeof part === 'string' ? part : part.join(' '))).join(' >> ');
 }
@@ -140,6 +186,7 @@ export function findingsFromAxe(results: AxeResults): Finding[] {
           target: targetToString(node.target),
           help: rule.help ?? '',
           helpUrl: rule.helpUrl ?? '',
+          detail: detailOf(node),
         });
       }
     }
@@ -269,6 +316,7 @@ function label(screen: string, project: string): string {
 interface Group {
   group: GroupedFinding;
   screens: Set<string>;
+  details: Set<string>;
 }
 
 function addFindings(groups: Map<string, Group>, result: ScreenResult): void {
@@ -279,11 +327,21 @@ function addFindings(groups: Map<string, Group>, result: ScreenResult): void {
     const entry = groups.get(key);
 
     if (!entry) {
-      groups.set(key, { group: { ...finding, screens: [] }, screens: new Set([screen]) });
+      const { detail, ...rest } = finding;
+
+      groups.set(key, {
+        group: { ...rest, details: [], screens: [] },
+        screens: new Set([screen]),
+        details: new Set(detail ? [detail] : []),
+      });
       continue;
     }
 
     entry.screens.add(screen);
+
+    if (finding.detail) {
+      entry.details.add(finding.detail);
+    }
 
     if (impactRank(finding.impact) > impactRank(entry.group.impact)) {
       entry.group = { ...entry.group, impact: finding.impact };
@@ -341,7 +399,11 @@ export function buildReport(
   }
 
   const grouped = [...groups.values()]
-    .map(({ group, screens }) => ({ ...group, screens: [...screens].sort(compare) }))
+    .map(({ group, screens, details }) => ({
+      ...group,
+      details: [...details].slice(0, MAX_DETAILS),
+      screens: [...screens].sort(compare),
+    }))
     .sort(
       (a, b) =>
         compare(a.classification, b.classification) ||
@@ -428,15 +490,28 @@ export function toMarkdown(report: Report): string {
       return;
     }
 
+    const details: string[] = [];
+
     lines.push('| Rule | Impact | Target | Screens |', '| --- | --- | --- | --- |');
 
     for (const group of groups) {
       lines.push(
         `| ${ruleCell(group)} | ${group.impact ?? ''} | ${codeCell(group.target)} | ${cell(collapseVariants(group.screens).join(', '))} |`,
       );
+
+      if (group.details.length > 0) {
+        details.push(
+          `- ${codeCell(group.target)} (${group.rule}): ${cell(group.details.join(' / '))}`,
+        );
+      }
     }
 
     lines.push('');
+
+    // A table cell is no place for a sentence, so what axe measured follows the table.
+    if (details.length > 0) {
+      lines.push(...details, '');
+    }
   };
 
   table('Errors', errors);
@@ -478,7 +553,7 @@ function csvField(value: string): string {
 
 export function toCsv(report: Report): string {
   const rows = [
-    ['classification', 'rule', 'impact', 'target', 'screens', 'help', 'help_url'],
+    ['classification', 'rule', 'impact', 'target', 'screens', 'help', 'help_url', 'details'],
     ...report.groups.map((group) => [
       group.classification,
       group.rule,
@@ -487,6 +562,7 @@ export function toCsv(report: Report): string {
       group.screens.join('; '),
       group.help,
       group.helpUrl,
+      group.details.join(' / '),
     ]),
   ];
 
