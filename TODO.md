@@ -6,6 +6,21 @@
 
 ## Open
 
+### Accessibility check: local acceptance run and shard merge (2027-01-01)
+
+Issue #379, step 6. `test:a11y` and `test:a11y:selftest` are in `taskfile.dist.yml` and `test:frontend` runs
+`a11y:overlay-check`, but the devcontainer stack (Postgres, Keycloak, Mailpit) was not reachable, so the checks
+that need it were not run. The self-tests, the overlay check and the unit specs pass.
+
+- [ ] Run `task test:a11y` against the stack (stop the dev servers first). Confirm it exits 0 with findings present,
+      that `report.json`, `report.csv` and `report.md` are in `src/frontend/buddy/test-results/a11y/`, that every
+      overlay in `accessibility/overlays.ts` opens in both viewports (a missing trigger is a failure, not a skip;
+      fix the triggers and per-viewport steps until none is), and that the only skips are registration and reset
+      password (off in the dev realm). Note the total runtime and the per-variant counts in the PR.
+- [ ] Run the check with `--shard=1/2` and `--shard=2/2` and the `blob` reporter, then
+      `npx playwright merge-reports --reporter ./accessibility/reporter.ts` on the two blobs, and confirm the merged
+      report has the same totals as the unsharded run.
+
 ### Backend mutation survivors after #366 (2026-12-30)
 
 Measured with `coverage-analysis: off` and the filter `FullyQualifiedName~buddy.IntegrationTests.Features.Calendars.CreateCalendar.`,
