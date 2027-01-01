@@ -147,7 +147,7 @@ tasks:
     dir: src/frontend/buddy
     cmds:
       - |
-        hits=$(grep -rnE "new Date\(\)|Date\.now\(|\bDate\(\)" screenshots --include='*.ts' | grep -vE ':[0-9]+:[[:space:]]*(//|\*|/\*)' || true)
+        hits=$(grep -rnE "new Date\(\)|Date\.now\(|\bDate\(\)" screenshots accessibility --include='*.ts' | grep -vE ':[0-9]+:[[:space:]]*(//|\*|/\*)' || true)
         bad=$(printf '%s\n' "$hits" | grep -v 'clock-check: allow' | sed '/^$/d' || true)
         allowed=$(printf '%s\n' "$hits" | grep -c 'clock-check: allow' || true)
         if [ -n "$bad" ]; then echo "Real-clock reads in the screenshot tooling:"; echo "$bad"; fail=1; fi
