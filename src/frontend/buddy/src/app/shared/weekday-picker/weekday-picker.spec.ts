@@ -45,17 +45,17 @@ describe('WeekdayPicker', () => {
     ]);
   });
 
-  it('names every chip with the full day name', async () => {
+  it('names every chip with the short and the full day name', async () => {
     const { buttons } = await setup();
 
     expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Monday',
-      'Tuesday',
-      'Wednesday',
-      'Thursday',
-      'Friday',
-      'Saturday',
-      'Sunday',
+      'Mon, Monday',
+      'Tue, Tuesday',
+      'Wed, Wednesday',
+      'Thu, Thursday',
+      'Fri, Friday',
+      'Sat, Saturday',
+      'Sun, Sunday',
     ]);
   });
 
