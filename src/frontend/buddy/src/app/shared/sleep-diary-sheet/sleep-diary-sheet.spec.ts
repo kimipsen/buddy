@@ -28,13 +28,32 @@ const entry: SleepEntry = {
   remarks: 'Restless',
 };
 
+const HEADERS = [
+  'Date',
+  'Weekend',
+  'Getting ready',
+  'Bedtime ritual',
+  'Lies down',
+  'Falls asleep',
+  'Wake-ups (time, min)',
+  'Wakes up',
+  'Tired',
+  'Naps (time, min)',
+  'Time slept',
+  'Remarks',
+];
+
 describe('SleepDiarySheet', () => {
-  async function setup(nightDuty: Partial<Record<string, NightDutyCell>> | null = null) {
+  async function setup(
+    nightDuty: Partial<Record<string, NightDutyCell>> | null = null,
+    days: readonly string[] = ['2026-03-02', '2026-03-03'],
+    entries: readonly SleepEntry[] = [entry],
+  ) {
     await TestBed.configureTestingModule({ imports: [SleepDiarySheet] }).compileComponents();
 
     const fixture = TestBed.createComponent(SleepDiarySheet);
-    fixture.componentRef.setInput('days', ['2026-03-02', '2026-03-03']);
-    fixture.componentRef.setInput('entries', [entry]);
+    fixture.componentRef.setInput('days', days);
+    fixture.componentRef.setInput('entries', entries);
     fixture.componentRef.setInput('hygieneNotes', 'Dim the lights');
     if (nightDuty) {
       fixture.componentRef.setInput('nightDuty', nightDuty);
@@ -78,6 +97,7 @@ describe('SleepDiarySheet', () => {
     expect(headers).toHaveLength(13);
     expect(headers[1]).toBe('Weekend');
     expect(headers[2]).toBe('On duty');
+    expect(headers).toEqual([HEADERS[0], HEADERS[1], 'On duty', ...HEADERS.slice(2)]);
     expect(rows[0].querySelectorAll('td')).toHaveLength(12);
     expect(rows[0].querySelector('[data-testid="night-duty-cell"]')?.textContent?.trim()).toBe('');
     expect(rows[0].textContent).not.toContain('Mom');
@@ -85,6 +105,37 @@ describe('SleepDiarySheet', () => {
     expect(cells[1].getAttribute('data-testid')).toBe('night-duty-cell');
     expect(cells[1].textContent?.replace(/\s+/g, ' ').trim()).toBe('👤 Dad Screen night');
     expect(cells[1].querySelector('[aria-hidden="true"]')?.textContent).toBe('👤');
+  });
+
+  it('shows every form column header in order', async () => {
+    const { headers } = await setup();
+
+    expect(headers).toEqual(HEADERS);
+  });
+
+  it('labels each night with its short weekday, day and month', async () => {
+    const { rows } = await setup();
+
+    expect(rows.map((row) => row.querySelector('th[scope="row"]')?.textContent?.trim())).toEqual([
+      'Mon, Mar 2',
+      'Tue, Mar 3',
+    ]);
+  });
+
+  it('marks Saturday and Sunday as weekend nights and other nights as not', async () => {
+    const { rows } = await setup(
+      null,
+      ['2026-03-06', '2026-03-07', '2026-03-08', '2026-03-09'],
+      [{ ...entry, date: '2026-03-07' }],
+    );
+
+    expect(rows).toHaveLength(4);
+    expect(rows.map((row) => row.querySelector('td')?.textContent?.trim())).toEqual([
+      'No',
+      'Yes',
+      'Yes',
+      'No',
+    ]);
   });
 
   it('keeps the header and each night together when printed', async () => {
