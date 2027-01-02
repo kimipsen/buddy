@@ -10,7 +10,7 @@ describe('TimeSelect', () => {
     onValueChange: ReturnType<typeof vi.fn>;
   }
 
-  async function setup(options: { value?: string } = {}): Promise<Setup> {
+  async function setup(options: { value?: string; ariaLabel?: string } = {}): Promise<Setup> {
     await TestBed.configureTestingModule({ imports: [TimeSelect] }).compileComponents();
 
     const fixture = TestBed.createComponent(TimeSelect);
@@ -20,7 +20,12 @@ describe('TimeSelect', () => {
     if (options.value !== undefined) {
       fixture.componentRef.setInput('value', options.value);
     }
+    if (options.ariaLabel !== undefined) {
+      fixture.componentRef.setInput('ariaLabel', options.ariaLabel);
+    }
     fixture.detectChanges();
+    // ngModel writes the value to the DOM in a microtask; without this the value is still unset.
+    await fixture.whenStable();
 
     const compiled = fixture.nativeElement as HTMLElement;
     return { compiled, input: compiled.querySelector('input')!, onValueChange };
@@ -36,6 +41,24 @@ describe('TimeSelect', () => {
     const { input } = await setup({ value: '14:30' });
 
     expect(input.value).toBe('14:30');
+  });
+
+  it('shows an empty value when none is given', async () => {
+    const { input } = await setup();
+
+    expect(input.value).toBe('');
+  });
+
+  it('has an empty aria-label when none is given', async () => {
+    const { input } = await setup();
+
+    expect(input.getAttribute('aria-label')).toBe('');
+  });
+
+  it('reflects the ariaLabel input as the aria-label', async () => {
+    const { input } = await setup({ ariaLabel: 'Pickup time' });
+
+    expect(input.getAttribute('aria-label')).toBe('Pickup time');
   });
 
   it('emits valueChange with the "HH:mm" time the user picks', async () => {

@@ -9,6 +9,7 @@ import { FormsModule } from '@angular/forms';
   templateUrl: './time-select.html',
 })
 export class TimeSelect {
+  // Stryker disable next-line StringLiteral: a time input sanitises a non-time value to '', so the default is unobservable
   readonly value = input<string>('');
   readonly valueChange = output<string>();
   readonly ariaLabel = input('');
