@@ -10,7 +10,7 @@ describe('SegmentedControl', () => {
     onSelectedChange: ReturnType<typeof vi.fn>;
   }
 
-  async function setup(selected: number, wrap?: boolean): Promise<Setup> {
+  async function setup(selected: number, wrap?: boolean, ariaLabel?: string): Promise<Setup> {
     await TestBed.configureTestingModule({ imports: [SegmentedControl] }).compileComponents();
 
     const fixture = TestBed.createComponent(SegmentedControl<number>);
@@ -26,6 +26,9 @@ describe('SegmentedControl', () => {
     if (wrap !== undefined) {
       fixture.componentRef.setInput('wrap', wrap);
     }
+    if (ariaLabel !== undefined) {
+      fixture.componentRef.setInput('ariaLabel', ariaLabel);
+    }
     fixture.detectChanges();
 
     const compiled = fixture.nativeElement as HTMLElement;
@@ -39,6 +42,20 @@ describe('SegmentedControl', () => {
     expect(group.classList).toContain('overflow-hidden');
     expect(group.classList).not.toContain('flex-wrap');
     expect(buttons[0].classList).toContain('flex-1');
+  });
+
+  it('leaves the radiogroup without an aria-label when none is given', async () => {
+    const { compiled } = await setup(0);
+    const group = compiled.querySelector('[role="radiogroup"]')!;
+
+    expect(group.hasAttribute('aria-label')).toBe(false);
+  });
+
+  it('labels the radiogroup with the given aria-label', async () => {
+    const { compiled } = await setup(0, undefined, 'Assignee');
+    const group = compiled.querySelector('[role="radiogroup"]')!;
+
+    expect(group.getAttribute('aria-label')).toBe('Assignee');
   });
 
   it('lets the options wrap onto more lines when wrap is set, so none is clipped', async () => {
