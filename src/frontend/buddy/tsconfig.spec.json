@@ -11,6 +11,7 @@
     "src/test-setup.ts",
     "src/testing/**/*.ts",
     "screenshots/pages.ts",
+    "accessibility/blocking.ts",
     "accessibility/report.ts",
     "accessibility/screens.ts",
     "accessibility/overlays.ts"

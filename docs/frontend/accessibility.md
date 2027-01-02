@@ -31,8 +31,9 @@ It does:
 
 It does not:
 
-- fail on findings. It only reports; fixing them is [#380](https://github.com/kimipsen/buddy/issues/380).
-  It does fail when a screen can't be opened or checked, so a gap is never mistaken for a pass.
+- fail on every finding. Only an error on a screen that is listed as clean fails the check (see
+  [Blocking](#blocking)); the other findings are reported. It also fails when a screen can't be
+  opened or checked, so a gap is never mistaken for a pass.
 - replace a human. Automatic checks find roughly a third of the WCAG problems. Keyboard use, reading
   order, the meaning of alt text and screen reader behaviour need a person. Screen reader testing is
   out of scope.
@@ -70,9 +71,14 @@ The report lands in `src/frontend/buddy/test-results/a11y/`:
 | File           | Content                                                                                                  |
 | -------------- | -------------------------------------------------------------------------------------------------------- |
 | `report.md`    | The grouped report: Errors, To judge, Failed, Skipped and Missing (the same table as the CI job summary) |
-| `report.csv`   | One row per grouped finding, for a spreadsheet                                                           |
+| `report.csv`   | One row per grouped finding, for a spreadsheet (the last column holds up to three details)               |
 | `report.json`  | The same data, for scripts                                                                               |
 | `results.json` | The raw per-screen results; `npm run a11y:report` writes the three reports again from it                 |
+
+A finding carries what axe measured (the contrast ratio, the reason a label fails) as a one-line
+detail of at most 240 characters; `report.md` lists it after each table. `A11Y_SCREENSHOTS=1`
+saves a screenshot of every checked screen in `test-results/a11y-screenshots/`; the workflow's
+`screenshots` input (manual runs) sets it and uploads the images as `a11y-screenshots-<shard>`.
 
 The self-test (`task test:a11y:selftest`, or `npm run a11y:selftest` in `src/frontend/buddy`) proves
 the check itself works, without the stack: a deliberate mistake (an input without a label and text
@@ -88,8 +94,37 @@ requests and pushes to `master` that change `src/frontend/`, `themes/buddy/`,
 `.devcontainer/keycloak/` or the workflow itself, and on a manual start. The `check` job runs the
 screens in four shards, each on its own runner with its own stack; `report` merges the shard blobs
 into one report (job summary plus the `a11y-report` artifact, kept 14 days); `selftest` runs the
-self-tests. It is not a required status and findings don't fail it. It fails when a shard breaks or a
-screen can't be opened.
+self-tests. It is not a required status. It fails when a shard breaks, a screen can't be opened or
+an error shows up on a screen that must stay clean.
+
+### Blocking
+
+[`accessibility/blocking.ts`](../../src/frontend/buddy/accessibility/blocking.ts) lists the screens
+the check fails on: `'all'`, or the names (without variant) of the screens that have no error left
+in any of their four variants. It is `'all'` since #380 cleared the last error (two identical full
+runs with 0 errors), so every screen blocks. For a listed screen:
+
+- an error, in any variant, fails the run. "To judge" findings never do;
+- a variant that failed, is missing from the report or was skipped fails it too, except the two
+  Keycloak screens the login form has no link to (`keycloak-register`, `keycloak-reset-password`).
+  This only applies to a full run; a run narrowed with `--grep` is judged on what it checked;
+- a name in the list that is no screen is reported, so a typo or a renamed screen can't quietly
+  stop blocking.
+
+The `report` job runs `npm run a11y:gate` after uploading the report, and the reporter returns a
+failed status when `task test:a11y` finds the same. Both read the list from `blocking.ts` and print
+`Blocking: N clean screens, M failing groups`, then the failing elements with their screens. The
+gate also fails, with the reason, when `report.json` is missing, empty, truncated or in an older
+shape. To fix a failure, open the screen, run `task test:a11y`, and fix what the report names. The
+self-tests in `accessibility/selftest/blocking.spec.ts` cover these rules without a stack.
+
+**Adding a screen.** A page added to `screenshots/pages.ts`, an overlay in `overlays.ts` or a
+Keycloak screen is checked, and blocks, with no other change while `BLOCKING` is `'all'`. Add its row
+to the [screen checklist](#screen-checklist) and fix what the run reports before merging, because an
+error on it fails the check. If a new screen can't be made clean yet, change `BLOCKING` from `'all'`
+to the list of the screens that are (their names without variant) and add the new one when it is
+clean; the self-test `the real list names only screens` rejects a name that is no screen, and
+`the real list is not empty` rejects an empty list. Don't shorten the list to get a run through.
 
 ## Checking a page by hand with WAVE
 
@@ -207,37 +242,40 @@ Mailpit) fails the check.
 
 ## Findings
 
-The state on 2027-01-01, from the check's [CI run on pull request #433](https://github.com/kimipsen/buddy/actions/runs/53169054637) (axe-core
-4.14.1): 236 screens checked (59 in four variants), 199 errors, 1605 to judge, 8 skipped (the two
-Keycloak screens above), none failed or missing. An element that has the same problem on several
-screens counts once. Fixing them is [#380](https://github.com/kimipsen/buddy/issues/380); for the state today, run the check.
-
-### Errors
-
-| Rule                                                                                                                                                                          | Impact  | Elements | Screens | Where                                                |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | -------- | ------- | ---------------------------------------------------- |
-| [color-contrast](https://dequeuniversity.com/rules/axe/4.14/color-contrast): Elements must meet minimum color contrast ratio thresholds                                       | serious | 178      | 47      | see the [full list](accessibility-findings.md)       |
-| [label-content-name-mismatch](https://dequeuniversity.com/rules/axe/4.14/label-content-name-mismatch): Elements must have their visible text as part of their accessible name | serious | 8        | 2       | `guardian-task-library`, `overlay-house-rule-editor` |
-| [target-size](https://dequeuniversity.com/rules/axe/4.14/target-size): All touch targets must be 24px large, or leave sufficient space                                        | serious | 7        | 2       | `guardian-dashboard`, `guardian-task-library`        |
-| [scrollable-region-focusable](https://dequeuniversity.com/rules/axe/4.14/scrollable-region-focusable): Scrollable region must have keyboard access                            | serious | 6        | 6       | see the [full list](accessibility-findings.md)       |
-
-Every error with its element and screens is in [accessibility-findings.md](accessibility-findings.md).
-The screens with the most are `guardian-calendar` (32), `child-calendar` (27), `guardian-task-library` (17), `guardian-dashboard` (13), `guardian-sleep-diary` (12), `guardian-night-duty` (10), `guardian-feelings` (10), `guardian-medicine-effects` (9).
+The state on 2027-01-01, from the check's [CI run 53205662375](https://github.com/kimipsen/buddy/actions/runs/53205662375)
+on the branch of [#380](https://github.com/kimipsen/buddy/issues/380) (axe-core 4.14.1): 236 screens
+checked (59 in four variants), **0 errors**, 616 to judge, 8 skipped (the two Keycloak screens
+above), none failed or missing. The first full run, on pull request #433, had 199 errors and 1605 to
+judge. An element that has the same problem on several screens counts once. Every screen is blocking
+(see [Blocking](#blocking)), so an error fails the check from now on. For the state today, run the
+check; every finding with its element and screens is in [accessibility-findings.md](accessibility-findings.md).
 
 ### To judge
 
-| Rule                                                                                                                                                                          | Impact   | Elements | Screens | Where                                                       |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | -------- | ------- | ----------------------------------------------------------- |
-| [region](https://dequeuniversity.com/rules/axe/4.14/region): All page content should be contained by landmarks                                                                | moderate | 966      | 33      | see the report                                              |
-| [color-contrast](https://dequeuniversity.com/rules/axe/4.14/color-contrast): Elements must meet minimum color contrast ratio thresholds                                       | serious  | 424      | 38      | see the report                                              |
-| [label-content-name-mismatch](https://dequeuniversity.com/rules/axe/4.14/label-content-name-mismatch): Elements must have their visible text as part of their accessible name | serious  | 203      | 8       | see the report                                              |
-| [tabindex](https://dequeuniversity.com/rules/axe/4.14/tabindex): Elements should not have tabindex greater than zero                                                          | serious  | 4        | 1       | `keycloak-login`                                            |
-| [aria-valid-attr-value](https://dequeuniversity.com/rules/axe/4.14/aria-valid-attr-value): ARIA attributes must conform to valid values                                       | critical | 2        | 1       | `keycloak-login`                                            |
-| [heading-order](https://dequeuniversity.com/rules/axe/4.14/heading-order): Heading levels should only increase by one                                                         | moderate | 2        | 2       | `guardian-house-rules-print-group`, `guardian-task-library` |
-| [bypass](https://dequeuniversity.com/rules/axe/4.14/bypass): Page must have means to bypass repeated blocks                                                                   | serious  | 1        | 1       | `guardian-print-sheet`                                      |
-| [empty-table-header](https://dequeuniversity.com/rules/axe/4.14/empty-table-header): Table header text should not be empty                                                    | minor    | 1        | 2       | `guardian-mealplan`, `guardian-pickup`                      |
-| [landmark-one-main](https://dequeuniversity.com/rules/axe/4.14/landmark-one-main): Document should have one main landmark                                                     | moderate | 1        | 33      | see the report                                              |
-| [page-has-heading-one](https://dequeuniversity.com/rules/axe/4.14/page-has-heading-one): Page should contain a level-one heading                                              | moderate | 1        | 3       | `guardian-print-sheet`, `invite-group`, `invite-guardian`   |
+axe can't decide these; a person looks at the screen. None is an error, none fails the check. The
+reports (`report.md`, the CI job summary) print the reason axe gave on the line after each table, and
+these are the kinds that are left, with what they mean and why they stay.
 
-Most `region` rows have one cause, the missing `main` landmark (`landmark-one-main`). The elements are
-in `report.md` of a run.
+| Rule                          | Reason axe gives                                                                                      | Count | What it is, and why it stays                                                                                                                                                                                                                                                                       |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `color-contrast`              | Element content contains only non-text characters                                                     | 222   | Elements whose content is only symbols (icons, emoji, glyphs). Text contrast does not apply to them and axe can't measure a glyph. The contrast that applies is the non-text 3:1 of WCAG 1.4.11; look at the screenshot when an icon is the only carrier of a meaning.                             |
+| `label-content-name-mismatch` | Unable to determine if the visible text is part of the accessible name                                | 204   | A control whose visible text axe can't compare with its accessible name (an icon or emoji, or an `aria-label` worded differently from the text). WCAG 2.5.3 is met when the name contains the words a person sees: read the label against the screenshot.                                          |
+| `color-contrast`              | Element's background color could not be determined because it is overlapped by another element        | 82    | Another element is stacked over the text (`child-calendar`, `guardian-flash-cards`, `guardian-mealplan`), so axe has no single background to measure. Check the contrast of the text in the screenshot.                                                                                            |
+| `color-contrast`              | Element's background color could not be determined because it's partially obscured by another element | 53    | The same, where another element covers the text in part (feelings, visit summary, icon picker).                                                                                                                                                                                                    |
+| `color-contrast`              | Element content is too short to determine if it is actual text content                                | 21    | One or two characters (a count, a letter, a bullet). axe skips them on purpose; read their colour in the screenshot.                                                                                                                                                                               |
+| `color-contrast`              | Element's background color could not be determined because element contains an image node             | 10    | Text over an image (`guardian-print-sheet`, `guardian-print-template-editor`). The contrast depends on the picture shown, so axe can't measure it.                                                                                                                                                 |
+| `color-contrast`              | Element's background color could not be determined because it partially overlaps other elements       | 7     | As overlapped, where the element only partly overlaps another box (`child-calendar`, `guardian-help`, `guardian-medicine-effects`).                                                                                                                                                                |
+| `color-contrast`              | Element's background color could not be determined due to a background gradient                       | 3     | Text on a gradient in `child-home`. Check both ends of the gradient in the screenshot.                                                                                                                                                                                                             |
+| `color-contrast`              | Element's background color could not be determined due to a pseudo element                            | 1     | A pseudo element sits behind the text on `guardian-sleep-diary`.                                                                                                                                                                                                                                   |
+| `landmark-unique`             | The landmark must have a unique aria-label, aria-labelledby, or title                                 | 2     | Two sections of the visit summary report (`guardian-visit-summary`, its print page and `shared-visit-summary`) are landmarks named by `aria-labelledby`, and axe reports that the name isn't unique among the landmarks. Left as is; a reader can still tell the sections apart by their headings. |
+| `region`                      | Some page content is not contained by landmarks                                                       | 4     | `keycloak-login` only: the header and the form are outside a landmark, in Keycloak's own `login.ftl`.                                                                                                                                                                                              |
+| `tabindex`                    | Element has a tabindex greater than 0                                                                 | 4     | `keycloak-login` only: the user name, password, submit button and the button that shows the password carry `tabindex` 1 to 4 in Keycloak's own `login.ftl`.                                                                                                                                        |
+| `aria-valid-attr-value`       | ARIA attribute value is ignored while empty: aria-invalid                                             | 2     | `keycloak-login` only: the two inputs have an empty `aria-invalid`, written by Keycloak's own `login.ftl`. Harmless: an empty value is ignored.                                                                                                                                                    |
+| `landmark-one-main`           | Document does not have a main landmark                                                                | 1     | `keycloak-login` only, for the same reason as `region`.                                                                                                                                                                                                                                            |
+
+The four Keycloak kinds (11 findings, all `keycloak-login`) come from the login form of Keycloak's
+base theme. Buddy's theme ([`themes/buddy/login`](../../themes/buddy/login)) overrides only
+`template.ftl`, where the locale button's `tabindex` was removed. Fixing the rest means copying
+`login.ftl` into the theme and keeping it in step with every Keycloak upgrade; it was left as is
+because the page is Keycloak's and the findings are to judge, not errors. If it is done later, run
+`task test:a11y` with a Keycloak that has the changed theme.

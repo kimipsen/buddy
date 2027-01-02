@@ -800,7 +800,9 @@ describe('ManageTasks', () => {
 
       setInputValue(subtaskTitleInput(compiled), 'Swimming kit');
       compiled
-        .querySelector<HTMLButtonElement>('form app-weekday-picker button[aria-label="Thursday"]')!
+        .querySelector<HTMLButtonElement>(
+          'form app-weekday-picker button[aria-label="Thu, Thursday"]',
+        )!
         .click();
       await settle(fixture);
       findButtonByText(compiled, 'Add item')!.click();
@@ -819,7 +821,9 @@ describe('ManageTasks', () => {
       lastButton(compiled, 'Edit').click();
       await settle(fixture);
       compiled
-        .querySelector<HTMLButtonElement>('li app-weekday-picker button[aria-label="Tuesday"]')!
+        .querySelector<HTMLButtonElement>(
+          'li app-weekday-picker button[aria-label="Tue, Tuesday"]',
+        )!
         .click();
       await settle(fixture);
       findButtonByText(compiled, 'Save')!.click();
@@ -979,7 +983,7 @@ describe('ManageTasks', () => {
       findButtonByText(compiled, 'Edit subtasks')!.click();
       await settle(fixture);
 
-      const durations = Array.from(compiled.querySelectorAll('span.text-slate-400'))
+      const durations = Array.from(compiled.querySelectorAll('span.text-slate-500'))
         .map((span) => span.textContent?.trim() ?? '')
         .filter((text) => text.startsWith('·'));
       expect(durations).toEqual(['· 35m', '· 1h', '· 1h 30m']);

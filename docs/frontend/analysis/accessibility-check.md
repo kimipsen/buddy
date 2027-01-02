@@ -10,6 +10,12 @@ lives in [`src/frontend/buddy/accessibility/`](../../../src/frontend/buddy/acces
 and what it found: [accessibility.md](../accessibility.md). Fixing the findings is
 [#380](https://github.com/kimipsen/buddy/issues/380).
 
+Status after #380: the 199 errors are fixed and the check now fails on an error on any screen
+(`BLOCKING = 'all'` in `accessibility/blocking.ts`, see [Blocking](../accessibility.md#blocking)).
+The 616 findings that are left are "to judge" and are explained in
+[accessibility.md](../accessibility.md#to-judge). The decision below that findings never fail the run
+holds for "to judge"; an error on a screen that is listed fails it.
+
 ## Goal
 
 As the maintainer, I want every screen of Buddy checked for accessibility problems with demo data, on
@@ -78,7 +84,8 @@ A screen that can't be opened or checked (a refused URL, a `waitFor` text that n
 5xx while loading, a wrong theme or viewport, a missing overlay trigger, an axe call that throws)
 fails its test, and the reporter lists screens that have no result as "missing". So nothing is
 mistaken for a pass. Findings are attached as JSON and summed up by `reporter.ts`; the workflow is
-not a required status until #380 has fixed the backlog.
+not a required status until #380 has fixed the backlog (done; it is still not a required status
+in the branch protection, only the run itself fails on an error).
 
 **Decision: grouped report, JSON, CSV and markdown.**
 
@@ -109,7 +116,7 @@ check's errors and to judge. WAVE's paid API and a self-hosted WAVE are out of s
 
 ## Out of scope
 
-- Fixing the findings ([#380](https://github.com/kimipsen/buddy/issues/380)).
+- Fixing the findings (done in [#380](https://github.com/kimipsen/buddy/issues/380)).
 - Email templates, printed pages and screen reader testing.
 - Other languages than English.
 

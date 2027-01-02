@@ -48,7 +48,7 @@
       <div class="mt-4 flex flex-wrap gap-3">
         <a
           routerLink="/guardian/mealplan"
-          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800"
         >
           {{ 'mealplan.import.done.openPlan' | translate }}
         </a>
@@ -282,7 +282,7 @@
           </button>
           <button
             type="button"
-            class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50"
+            class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800 disabled:opacity-50"
             [disabled]="committing.busy() || totals.importing === 0"
             (click)="commit()"
           >
@@ -354,7 +354,7 @@
           </div>
           <button
             type="button"
-            class="mt-4 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50"
+            class="mt-4 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800 disabled:opacity-50"
             [disabled]="previewing.busy() || !mealieFrom() || !mealieTo()"
             (click)="runMealiePreview()"
           >
@@ -463,7 +463,7 @@
 
           <button
             type="button"
-            class="mt-4 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50"
+            class="mt-4 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800 disabled:opacity-50"
             [disabled]="previewing.busy() || !text().trim()"
             (click)="runPreview()"
           >

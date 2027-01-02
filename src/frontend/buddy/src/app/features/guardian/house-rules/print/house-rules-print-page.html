@@ -1,4 +1,4 @@
-<div
+<main
   class="min-h-dvh bg-slate-100 text-slate-950 dark:bg-slate-950 dark:text-slate-50 print:min-h-0 print:bg-white print:text-black"
 >
   <div
@@ -12,7 +12,7 @@
     @if (printed.hasValue()) {
       <button
         type="button"
-        class="ml-auto rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500"
+        class="ml-auto rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800"
         (click)="print()"
       >
         {{ 'houseRules.print.printButton' | translate }}
@@ -49,7 +49,12 @@
           <ol class="mt-4 space-y-5">
             @for (rule of section.rules; track rule.id; let index = $index) {
               <li class="break-inside-avoid">
-                <h3 class="text-lg font-semibold">{{ index + 1 }}. {{ rule.title }}</h3>
+                <!-- Under a section heading the rule is an h3; without one (the group page) it is an h2, so no level is skipped. -->
+                @if (section.heading) {
+                  <h3 class="text-lg font-semibold">{{ index + 1 }}. {{ rule.title }}</h3>
+                } @else {
+                  <h2 class="text-lg font-semibold">{{ index + 1 }}. {{ rule.title }}</h2>
+                }
                 @if (rule.body) {
                   <app-markdown-view class="mt-2 block" [markdown]="rule.body" />
                 }
@@ -64,4 +69,4 @@
       }
     </article>
   }
-</div>
+</main>

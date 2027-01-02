@@ -25,8 +25,8 @@ describe('WeekdayPicker', () => {
 
     expect(compiled.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Days');
     expect(buttons).toHaveLength(7);
-    expect(buttons[0]?.getAttribute('aria-label')).toBe('Monday');
-    expect(buttons[6]?.getAttribute('aria-label')).toBe('Sunday');
+    expect(buttons[0]?.getAttribute('aria-label')).toBe('Mon, Monday');
+    expect(buttons[6]?.getAttribute('aria-label')).toBe('Sun, Sunday');
   });
 
   it('marks the selected days as pressed', async () => {

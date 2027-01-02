@@ -37,7 +37,7 @@
         </label>
         <button
           type="submit"
-          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
           [disabled]="
             nameSave.busy() ||
             !givenName().trim() ||
@@ -79,7 +79,7 @@
         </label>
         <button
           type="submit"
-          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
           [disabled]="callingNameSave.busy() || callingName().trim() === current.callingName"
         >
           {{ 'profile.callingName.save' | translate }}
@@ -135,7 +135,7 @@
         </label>
         <button
           type="submit"
-          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
           [disabled]="emailSave.busy() || !email().trim() || email().trim() === current.email.value"
         >
           {{ 'profile.email.save' | translate }}
@@ -182,7 +182,7 @@
         </label>
         <button
           type="submit"
-          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
           [disabled]="timeZoneSave.busy() || !timeZoneId() || timeZoneId() === current.timeZoneId"
         >
           {{ 'profile.timeZone.save' | translate }}
@@ -218,7 +218,7 @@
         </label>
         <button
           type="submit"
-          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+          class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
           [disabled]="languageSave.busy() || !language() || language() === current.language"
         >
           {{ 'profile.language.save' | translate }}

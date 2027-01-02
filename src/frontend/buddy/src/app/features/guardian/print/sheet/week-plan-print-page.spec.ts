@@ -141,6 +141,15 @@ describe('WeekPlanPrintPage', () => {
     expect(root.querySelector('[role="columnheader"]')?.textContent).toContain('Week 41');
   });
 
+  it('is one main landmark with a hidden Week plan h1', async () => {
+    const { root } = await setup('2026-10-05');
+
+    expect(root.querySelector('main')).not.toBeNull();
+    const h1 = root.querySelector('h1');
+    expect(h1?.textContent?.trim()).toBe('Week plan');
+    expect(h1?.classList.contains('sr-only')).toBe(true);
+  });
+
   it('falls back to the next default start weekday for a missing or malformed date', async () => {
     const { load } = await setup('next tuesday');
 

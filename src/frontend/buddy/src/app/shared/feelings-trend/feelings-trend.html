@@ -1,4 +1,9 @@
-<div class="overflow-x-auto">
+<div
+  class="overflow-x-auto"
+  role="region"
+  tabindex="0"
+  [attr.aria-label]="'feelings.guardian.trend.caption' | translate"
+>
   <table class="w-full min-w-[36rem] border-collapse text-sm" data-testid="feelings-trend">
     <caption class="sr-only">
       {{
@@ -57,7 +62,7 @@
               @if (row.sleep; as sleep) {
                 {{ 'feelings.guardian.trend.sleepValue' | translate: sleep }}
               } @else {
-                <span class="text-slate-400 dark:text-slate-500">{{
+                <span class="text-slate-500 dark:text-slate-400">{{
                   'feelings.guardian.trend.noSleep' | translate
                 }}</span>
               }

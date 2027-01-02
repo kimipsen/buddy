@@ -135,7 +135,7 @@
                   </select>
                   <button
                     type="submit"
-                    class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                    class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
                     [disabled]="moving.busy() || !moveTargetGroupId()"
                   >
                     {{ 'admin.manageCalendars.move.confirmButton' | translate }}
@@ -169,7 +169,7 @@
                 />
                 <button
                   type="submit"
-                  class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                  class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
                   [disabled]="updatingIcon.busy() || !editIconValue().trim()"
                 >
                   {{ 'admin.manageCalendars.editIcon.confirmButton' | translate }}
@@ -259,7 +259,7 @@
       </select>
       <button
         type="submit"
-        class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+        class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
         [disabled]="
           creating.busy() ||
           !newCalendarName().trim() ||

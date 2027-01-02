@@ -1,17 +1,23 @@
 import { describe, expect, it } from 'vitest';
 
+import { BLOCKING } from '../../accessibility/blocking';
 import { OVERLAYS, OverlayStep } from '../../accessibility/overlays';
 import {
   AxeResults,
   Finding,
   ScreenResult,
+  baseName,
+  blockingErrors,
   buildReport,
   classify,
+  DETAIL_MAX_LENGTH,
   collapseVariants,
+  detailOf,
   findingsFromAxe,
   toCsv,
   toMarkdown,
   toScreenResult,
+  unknownBlocking,
 } from '../../accessibility/report';
 import { EXPECTED_SKIPS, KEYCLOAK_SCREENS, buildScreens } from '../../accessibility/screens';
 import { SCREENSHOT_PAGES } from '../../screenshots/pages';
@@ -24,6 +30,7 @@ function finding(overrides: Partial<Finding> = {}): Finding {
     target: '#a',
     help: 'Contrast',
     helpUrl: 'https://rules.test/contrast',
+    detail: '',
     ...overrides,
   };
 }
@@ -92,6 +99,54 @@ describe('accessibility report: classification', () => {
         helpUrl: '',
       }),
     ]);
+  });
+
+  it('takes the detail from the check messages of the node', () => {
+    const [one] = findingsFromAxe({
+      violations: [
+        {
+          id: 'color-contrast',
+          tags: ['wcag2aa'],
+          nodes: [
+            {
+              target: ['#a'],
+              any: [{ message: 'Element has insufficient color contrast of 3.1:1' }],
+              all: [{ message: '  ' }, { message: 'second' }],
+              none: [{}],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(one?.detail).toBe('Element has insufficient color contrast of 3.1:1; second');
+  });
+
+  it('falls back to the failure summary without its header, and tolerates no detail at all', () => {
+    expect(
+      detailOf({
+        target: ['#a'],
+        failureSummary:
+          'Fix any of the following:\n  Form element does not have an implicit label\n  Label mismatch\n',
+      }),
+    ).toBe('Form element does not have an implicit label; Label mismatch');
+    expect(detailOf({ target: ['#a'] })).toBe('');
+    expect(detailOf({ target: ['#a'], any: [], failureSummary: 'Fix all of the following:' })).toBe(
+      '',
+    );
+  });
+
+  it('puts the detail on one line and cuts it at the limit', () => {
+    const long = `line one\nline two ${'x'.repeat(400)}`;
+    const detail = detailOf({ target: ['#a'], any: [{ message: long }] });
+
+    expect(detail).not.toContain('\n');
+    expect(detail.startsWith('line one line two xxx')).toBe(true);
+    expect(detail).toHaveLength(DETAIL_MAX_LENGTH);
+    expect(detail.endsWith('…')).toBe(true);
+    expect(
+      detailOf({ target: ['#a'], any: [{ message: 'y'.repeat(DETAIL_MAX_LENGTH) }] }),
+    ).toHaveLength(DETAIL_MAX_LENGTH);
   });
 
   it('joins a shadow or iframe target with >>', () => {
@@ -202,6 +257,28 @@ describe('accessibility report: buildReport', () => {
     ]);
     expect(report.groups[0]?.impact).toBe('critical');
     expect(report.screensChecked).toBe(3);
+  });
+
+  it('collects at most three distinct details per group, first seen first', () => {
+    const report = buildReport([
+      result({
+        findings: [
+          finding({ detail: 'd1' }),
+          finding({ detail: 'd1' }),
+          finding({ detail: '' }),
+          finding({ detail: 'd2' }),
+        ],
+      }),
+      result({ screen: 'b', findings: [finding({ detail: 'd3' }), finding({ detail: 'd4' })] }),
+    ]);
+
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]?.details).toEqual(['d1', 'd2', 'd3']);
+    expect(report.groups[0]?.screens).toEqual(['b (desktop)', 'login (desktop)']);
+  });
+
+  it('gives a group without any detail an empty list', () => {
+    expect(buildReport([result({ findings: [finding()] })]).groups[0]?.details).toEqual([]);
   });
 
   it('keeps the worst impact whichever screen comes first', () => {
@@ -346,6 +423,34 @@ describe('accessibility report: output', () => {
     );
   });
 
+  it('adds a detail line after the table and a last csv column for a group with details', () => {
+    const withDetail = buildReport([
+      result({
+        findings: [
+          finding({ detail: 'contrast of 3.1:1 | low' }),
+          finding({ target: '#b', detail: 'second, one' }),
+        ],
+      }),
+    ]);
+
+    expect(toMarkdown(withDetail)).toContain(
+      [
+        '| --- | --- | --- | --- |',
+        '| [color-contrast](https://rules.test/contrast): Contrast | serious | `#a` | login (desktop) |',
+        '| [color-contrast](https://rules.test/contrast): Contrast | serious | `#b` | login (desktop) |',
+        '',
+        '- `#a` (color-contrast): contrast of 3.1:1 \\| low',
+        '- `#b` (color-contrast): second, one',
+        '',
+        '## To judge',
+      ].join('\n'),
+    );
+    expect(toCsv(withDetail).split('\n').slice(1, 3)).toEqual([
+      'error,color-contrast,serious,#a,login (desktop),Contrast,https://rules.test/contrast,"contrast of 3.1:1 | low"',
+      'error,color-contrast,serious,#b,login (desktop),Contrast,https://rules.test/contrast,"second, one"',
+    ]);
+  });
+
   it('keeps the backslashes of a selector and escapes those of an error', () => {
     const markdown = toMarkdown(
       buildReport([
@@ -408,9 +513,9 @@ describe('accessibility report: output', () => {
   it('renders the csv for a fixed input, escaping quotes and separators', () => {
     expect(toCsv(report)).toBe(
       [
-        'classification,rule,impact,target,screens,help,help_url',
-        'error,color-contrast,serious,"a[title=""x|y""]",login (desktop),"Say ""hi"", ok",https://rules.test/contrast',
-        'to-judge,region,,html,login (desktop),,',
+        'classification,rule,impact,target,screens,help,help_url,details',
+        'error,color-contrast,serious,"a[title=""x|y""]",login (desktop),"Say ""hi"", ok",https://rules.test/contrast,',
+        'to-judge,region,,html,login (desktop),,,',
         '',
       ].join('\n'),
     );
@@ -558,5 +663,58 @@ describe('accessibility overlays', () => {
         }
       }
     }
+  });
+});
+
+describe('accessibility report: blocking', () => {
+  const screens = ['a [desktop-light]', 'a [desktop-dark]', 'b [desktop-light]'];
+  const run = (...findings: Finding[]) =>
+    buildReport(
+      screens.map((screen) =>
+        result({ screen, findings: screen === 'a [desktop-dark]' ? findings : [] }),
+      ),
+      screens,
+    );
+
+  it('carries the screen names, the expected names and the full flag', () => {
+    const report = run();
+
+    expect(report.screens).toEqual([...screens].sort());
+    expect(report.expected).toEqual([...screens].sort());
+    expect(report.full).toBe(true);
+    expect(buildReport([result()]).full).toBe(false);
+    expect(buildReport([result()]).expected).toBeNull();
+  });
+
+  it('fails an error on a blocked screen only', () => {
+    expect(blockingErrors(run(finding()), ['a']).failed).toBe(true);
+    expect(blockingErrors(run(finding()), ['b']).failed).toBe(false);
+    expect(blockingErrors(run(finding()), 'all').failed).toBe(true);
+    expect(blockingErrors(run(finding({ classification: 'to-judge' })), 'all').failed).toBe(false);
+  });
+
+  it('names the screens after the last suffix only', () => {
+    expect(baseName('login [phone-dark]')).toBe('login');
+    expect(baseName('login (phone)')).toBe('login');
+    expect(baseName('odd (name) [phone-dark]')).toBe('odd (name)');
+    expect(baseName('login')).toBe('login');
+  });
+
+  it('reports names that are no screen', () => {
+    expect(unknownBlocking(['a', 'typo'], screens)).toEqual(['typo']);
+  });
+
+  it('is not empty, fails on an error on a listed screen, and names only real screens', () => {
+    expect(BLOCKING === 'all' || BLOCKING.length > 0).toBe(true);
+    expect(blockingErrors(run(), BLOCKING).failed).toBe(false);
+    expect(blockingErrors(run(finding()), BLOCKING).failed).toBe(
+      BLOCKING === 'all' || BLOCKING.includes('a'),
+    );
+    expect(
+      unknownBlocking(
+        BLOCKING,
+        buildScreens().map((screen) => screen.name),
+      ),
+    ).toEqual([]);
   });
 });

@@ -39,18 +39,20 @@
     </div>
   </header>
 
-  @if (helpOpen()) {
-    @if (helpTopic(); as topic) {
-      <div #helpRegion class="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
-        <app-help-panel [topic]="topic" [panelId]="helpPanelId" (closed)="closeHelp()" />
-      </div>
+  <main id="main">
+    @if (helpOpen()) {
+      @if (helpTopic(); as topic) {
+        <div #helpRegion class="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
+          <app-help-panel [topic]="topic" [panelId]="helpPanelId" (closed)="closeHelp()" />
+        </div>
+      }
     }
-  }
 
-  <!-- On phones, room below the page for the fixed tab bar (about 57px tall). -->
-  <div class="max-sm:pb-20">
-    <router-outlet (activate)="onActivate()" />
-  </div>
+    <!-- On phones, room below the page for the fixed tab bar (about 57px tall). -->
+    <div class="max-sm:pb-20">
+      <router-outlet (activate)="onActivate()" />
+    </div>
+  </main>
 
   @if (showTabBar()) {
     <app-tab-bar />

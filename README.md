@@ -157,10 +157,6 @@ in real time.
 
 ### Platform
 
-- [ ] Automatic accessibility check: axe-core opens every page, dialog and Keycloak screen with demo data
-      in light and dark theme on desktop and phone, runs on pull requests and reports the findings
-      (`task test:a11y`; see [Accessibility check](docs/frontend/accessibility.md) and
-      [its design](docs/frontend/analysis/accessibility-check.md))
 - [x] Keycloak authentication, token lifecycle, and role-based routing by Keycloak group: only
       `buddy-guardian` members see the guardian pages and only `buddy-child` members the child
       board; an account in neither group can't use Buddy
@@ -186,6 +182,11 @@ in real time.
 - [x] Read-only MCP server so a guardian can read family data from an LLM client (Claude,
       VS Code, ChatGPT) with their own Keycloak sign-in — see
       [Connecting an AI app](docs/mcp-setup.md)
+- [x] Automatic accessibility check: axe-core opens every page, dialog and Keycloak screen with demo data
+      in light and dark theme on desktop and phone, runs on pull requests, reports the findings and
+      fails on an error on any screen (`task test:a11y`; see
+      [Accessibility check](docs/frontend/accessibility.md) and
+      [its design](docs/frontend/analysis/accessibility-check.md))
 
 ## Repository structure
 

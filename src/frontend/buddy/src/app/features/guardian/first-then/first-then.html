@@ -9,7 +9,7 @@
       <h2 class="mt-2 text-3xl font-semibold tracking-normal">
         {{ 'firstThen.title' | translate }}
       </h2>
-      <p class="mt-2 max-w-2xl text-sm text-slate-500 dark:text-slate-400">
+      <p class="mt-2 max-w-2xl text-sm text-slate-600 dark:text-slate-400">
         {{ 'firstThen.guardian.intro' | translate }}
       </p>
     </div>
@@ -82,7 +82,8 @@
               [class.dark:border-emerald-700]="!unlocked"
               [class.border-slate-200]="unlocked"
               [class.dark:border-slate-700]="unlocked"
-              [class.opacity-60]="unlocked"
+              [class.text-slate-600]="unlocked"
+              [class.dark:text-slate-400]="unlocked"
             >
               <span
                 class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400"
@@ -146,7 +147,7 @@
             } @else {
               <button
                 type="button"
-                class="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                class="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-50"
                 [disabled]="busy()"
                 (click)="markDone()"
               >

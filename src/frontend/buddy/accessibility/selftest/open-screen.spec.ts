@@ -1,13 +1,23 @@
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { expect, test } from '@playwright/test';
 
 import type { OverlayViewport } from '../overlays';
-import { openAndCheck, overlaySkipReason, verifyVariant } from '../open-screen';
+import {
+  SCREENSHOT_DIR,
+  openAndCheck,
+  overlaySkipReason,
+  screenshotDir,
+  verifyVariant,
+} from '../open-screen';
 import {
   BROKEN,
   CLEAN,
   CLEAN_DARK,
   DEAD_TRIGGER,
   DEMO,
+  HOVER_OVERLAY,
   ORIGIN,
   SLOW_OVERLAY,
   WITH_OVERLAY,
@@ -268,4 +278,48 @@ test('an overlay is checked once it has loaded, without the page behind it', asy
 
   expect(rules).toContain('label');
   expect(rules).not.toContain('color-contrast');
+});
+
+test('no element of the overlay is hovered while axe runs', async ({ page }, testInfo) => {
+  await serve(page, HOVER_OVERLAY);
+  const steps = [{ name: 'Open the menu', role: 'button', target: 'Menu' }] as const;
+  let hovered = true;
+
+  await openAndCheck(
+    page,
+    overlayScreen('/', { steps: { desktop: steps, phone: steps } }),
+    options(testInfo.project.name, {
+      analyze: async (target) => {
+        hovered = await target.locator('#item').evaluate((item) => item.matches(':hover'));
+        return {};
+      },
+    }),
+  );
+
+  expect(hovered).toBe(false);
+});
+
+test('a screenshot is taken only when asked for, named after screen, project and theme', async ({
+  page,
+}, testInfo) => {
+  await serve(page, CLEAN);
+  const directory = testInfo.outputPath('shots');
+  const screen = pageScreen('/', { name: 'guardian dashboard' });
+
+  await openAndCheck(page, screen, options(testInfo.project.name, { screenshotDir: null }));
+  expect(existsSync(directory)).toBe(false);
+
+  await openAndCheck(page, screen, options(testInfo.project.name, { screenshotDir: directory }));
+
+  const file = `guardian-dashboard-${viewport(testInfo.project.name)}-light.png`;
+
+  expect(readdirSync(directory)).toEqual([file]);
+  expect(statSync(join(directory, file)).size).toBeGreaterThan(0);
+});
+
+test('A11Y_SCREENSHOTS=1 turns the screenshots on, anything else leaves them off', () => {
+  expect(screenshotDir({ A11Y_SCREENSHOTS: '1' })).toBe(SCREENSHOT_DIR);
+  expect(screenshotDir({ A11Y_SCREENSHOTS: '' })).toBeNull();
+  expect(screenshotDir({ A11Y_SCREENSHOTS: 'true' })).toBeNull();
+  expect(screenshotDir({})).toBeNull();
 });

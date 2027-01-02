@@ -12,9 +12,19 @@ export type Impact = 'minor' | 'moderate' | 'serious' | 'critical';
 export type ScreenStatus = 'passed' | 'failed' | 'timedOut' | 'skipped' | 'interrupted';
 
 // The parts of an axe-core rule result this module reads.
+// One check of a node; `message` says what was measured (a contrast ratio, a label mismatch).
+export interface AxeCheck {
+  message?: string;
+}
+
 export interface AxeNode {
   // Selector per element; an element in an iframe or shadow root is a list of selectors.
   target: readonly (string | readonly string[])[];
+  any?: readonly AxeCheck[];
+  all?: readonly AxeCheck[];
+  none?: readonly AxeCheck[];
+  // axe's own summary of the checks, e.g. "Fix any of the following:\n  Element has ...".
+  failureSummary?: string;
 }
 
 export interface AxeRule {
@@ -45,6 +55,9 @@ export interface Finding {
   help: string;
   // axe's page explaining the rule.
   helpUrl: string;
+  // What axe measured for this element (the contrast ratio, the name that does not match), on one
+  // line of at most DETAIL_MAX_LENGTH characters; empty when axe gave nothing.
+  detail: string;
 }
 
 export interface ScreenResult {
@@ -68,6 +81,8 @@ export interface GroupedFinding {
   target: string;
   help: string;
   helpUrl: string;
+  // The distinct details of the elements in the group, first seen first, at most MAX_DETAILS.
+  details: readonly string[];
   // `screen [variant]`, or `screen (project)` for a screen without a variant; sorted.
   screens: readonly string[];
 }
@@ -93,7 +108,17 @@ export interface Report {
   failed: readonly FailedScreen[];
   // Expected screens no result exists for, sorted.
   missing: readonly string[];
+  // Every screen name (`screen [variant]`) that produced a result, failed and skipped ones
+  // included, sorted. A clean screen is in no group, so this is how the gate knows it was checked.
+  screens: readonly string[];
+  // The screen names a full run reports (sorted), or null on a partial run.
+  expected: readonly string[] | null;
+  // True for a full run (`expected` is set): only then are absent and missing screens judged.
+  full: boolean;
 }
+
+// The screens the check fails on: all of them, or the names (without variant) of the clean ones.
+export type Blocking = 'all' | readonly string[];
 
 // ---- Classification ----------------------------------------------------------------------------
 
@@ -121,6 +146,37 @@ export function classify(
   return tags.some((tag) => /^wcag\d/.test(tag)) ? 'error' : 'to-judge';
 }
 
+export const DETAIL_MAX_LENGTH = 240;
+export const MAX_DETAILS = 3;
+
+const SUMMARY_HEADER = /^fix (any|all) of the following:$/i;
+
+function oneLine(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+
+  return line.length > DETAIL_MAX_LENGTH
+    ? `${line.slice(0, DETAIL_MAX_LENGTH - 1).trimEnd()}…`
+    : line;
+}
+
+// The messages of the node's checks, or else the lines of axe's failure summary; one line.
+export function detailOf(node: AxeNode): string {
+  const messages = [...(node.any ?? []), ...(node.all ?? []), ...(node.none ?? [])]
+    .map((check) => check.message?.trim() ?? '')
+    .filter((message) => message.length > 0);
+
+  if (messages.length > 0) {
+    return oneLine(messages.join('; '));
+  }
+
+  const lines = (node.failureSummary ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !SUMMARY_HEADER.test(line));
+
+  return oneLine(lines.join('; '));
+}
+
 export function targetToString(target: AxeNode['target']): string {
   return target.map((part) => (typeof part === 'string' ? part : part.join(' '))).join(' >> ');
 }
@@ -140,6 +196,7 @@ export function findingsFromAxe(results: AxeResults): Finding[] {
           target: targetToString(node.target),
           help: rule.help ?? '',
           helpUrl: rule.helpUrl ?? '',
+          detail: detailOf(node),
         });
       }
     }
@@ -269,6 +326,7 @@ function label(screen: string, project: string): string {
 interface Group {
   group: GroupedFinding;
   screens: Set<string>;
+  details: Set<string>;
 }
 
 function addFindings(groups: Map<string, Group>, result: ScreenResult): void {
@@ -279,11 +337,21 @@ function addFindings(groups: Map<string, Group>, result: ScreenResult): void {
     const entry = groups.get(key);
 
     if (!entry) {
-      groups.set(key, { group: { ...finding, screens: [] }, screens: new Set([screen]) });
+      const { detail, ...rest } = finding;
+
+      groups.set(key, {
+        group: { ...rest, details: [], screens: [] },
+        screens: new Set([screen]),
+        details: new Set(detail ? [detail] : []),
+      });
       continue;
     }
 
     entry.screens.add(screen);
+
+    if (finding.detail) {
+      entry.details.add(finding.detail);
+    }
 
     if (impactRank(finding.impact) > impactRank(entry.group.impact)) {
       entry.group = { ...entry.group, impact: finding.impact };
@@ -341,7 +409,11 @@ export function buildReport(
   }
 
   const grouped = [...groups.values()]
-    .map(({ group, screens }) => ({ ...group, screens: [...screens].sort(compare) }))
+    .map(({ group, screens, details }) => ({
+      ...group,
+      details: [...details].slice(0, MAX_DETAILS),
+      screens: [...screens].sort(compare),
+    }))
     .sort(
       (a, b) =>
         compare(a.classification, b.classification) ||
@@ -353,6 +425,7 @@ export function buildReport(
   failed.sort(byScreen);
 
   const seen = new Set(results.map((result) => result.screen));
+  const reported = new Set(results.map((result) => label(result.screen, result.project)));
 
   return {
     axeVersion: [...versions].sort(compare).join(', ') || 'unknown',
@@ -361,7 +434,200 @@ export function buildReport(
     skipped,
     failed,
     missing: (expected ?? []).filter((screen) => !seen.has(screen)).sort(compare),
+    screens: [...reported].sort(compare),
+    expected: expected ? [...new Set(expected)].sort(compare) : null,
+    full: expected !== undefined,
   };
+}
+
+// ---- Blocking ----------------------------------------------------------------------------------
+
+// Screens (by name) that may be skipped without failing a blocked check: the two Keycloak screens
+// the login form has no link to (EXPECTED_SKIPS in screens.ts, which a unit spec keeps in step).
+export const KNOWN_SKIPS: readonly string[] = ['keycloak-register', 'keycloak-reset-password'];
+
+// `login [desktop-dark]` and `login (phone)` -> `login`; a name without either stays as it is. Only
+// the last suffix counts, so a screen name that itself contains " (" or " [" survives.
+export function baseName(screenLabel: string): string {
+  const open = screenLabel.endsWith(']') ? ' [' : screenLabel.endsWith(')') ? ' (' : null;
+  const at = open === null ? -1 : screenLabel.lastIndexOf(open);
+
+  return at > 0 ? screenLabel.slice(0, at) : screenLabel;
+}
+
+function isBlocked(blocking: Blocking, screen: string): boolean {
+  return blocking === 'all' || blocking.includes(baseName(screen));
+}
+
+// The names in the list that no screen goes by: a typo or a renamed screen must not silently stop
+// blocking. `screenNames` are screen names with or without variant.
+export function unknownBlocking(blocking: Blocking, screenNames: readonly string[]): string[] {
+  if (blocking === 'all') {
+    return [];
+  }
+
+  const known = new Set(screenNames.map(baseName));
+
+  return blocking.filter((name) => !known.has(name));
+}
+
+export interface BlockingResult {
+  // Error groups with a screen that must stay clean.
+  failing: GroupedFinding[];
+  // The other error groups: on screens that are not clean yet.
+  reported: GroupedFinding[];
+  // Blocked screens (with variant) that failed, are missing or were skipped, with why; sorted.
+  unchecked: string[];
+  // Names in the list that are no screen; only judged on a full run.
+  unknown: string[];
+  // True when anything above makes the check fail.
+  failed: boolean;
+}
+
+// The screens of a group that the check blocks on.
+export function blockedScreensOf(group: GroupedFinding, blocking: Blocking): string[] {
+  return group.screens.filter((screen) => isBlocked(blocking, screen));
+}
+
+export function blockingErrors(report: Report, blocking: Blocking): BlockingResult {
+  const failing: GroupedFinding[] = [];
+  const reported: GroupedFinding[] = [];
+
+  for (const group of report.groups) {
+    if (group.classification !== 'error') {
+      continue;
+    }
+
+    (blockedScreensOf(group, blocking).length > 0 ? failing : reported).push(group);
+  }
+
+  const unchecked = new Map<string, string>();
+
+  for (const item of report.failed) {
+    const screen = label(item.screen, item.project);
+
+    if (isBlocked(blocking, screen)) {
+      unchecked.set(screen, `${item.status}: ${item.error}`);
+    }
+  }
+
+  // A partial run (one screen, one project) is judged on what it checked.
+  if (report.full) {
+    for (const item of report.skipped) {
+      const screen = label(item.screen, item.project);
+
+      if (isBlocked(blocking, screen) && !KNOWN_SKIPS.includes(baseName(screen))) {
+        unchecked.set(screen, `skipped: ${item.reason}`);
+      }
+    }
+
+    const checked = new Set(report.screens);
+
+    for (const screen of [...report.missing, ...(report.expected ?? [])]) {
+      if (isBlocked(blocking, screen) && !checked.has(screen)) {
+        unchecked.set(screen, 'missing: no result');
+      }
+    }
+  }
+
+  const unknown = report.full ? unknownBlocking(blocking, report.expected ?? report.screens) : [];
+  const uncheckedList = [...unchecked].map(([screen, why]) => `${screen}: ${why}`).sort(compare);
+
+  return {
+    failing,
+    reported,
+    unchecked: uncheckedList,
+    unknown,
+    failed: failing.length > 0 || uncheckedList.length > 0 || unknown.length > 0,
+  };
+}
+
+// How many screens are held to zero errors, for the "Blocking:" line.
+function blockedCount(report: Report, blocking: Blocking): number {
+  return blocking === 'all'
+    ? new Set((report.expected ?? report.screens).map(baseName)).size
+    : blocking.length;
+}
+
+// The lines the gate prints and the report shows; the first is fixed.
+export function blockingLines(report: Report, blocking: Blocking): string[] {
+  const result = blockingErrors(report, blocking);
+  const lines = [
+    `Blocking: ${blockedCount(report, blocking)} clean screens, ${result.failing.length} failing groups`,
+  ];
+
+  if (!report.full) {
+    lines.push('Partial run: screens that are absent, missing or skipped are not judged.');
+  }
+
+  for (const group of result.failing) {
+    const detail = group.details.length > 0 ? ` (${group.details.join(' / ')})` : '';
+
+    lines.push(
+      `- ${group.rule} ${group.target} on ${collapseVariants(blockedScreensOf(group, blocking)).join(', ')}${detail}`,
+    );
+  }
+
+  for (const item of result.unchecked) {
+    lines.push(`- not checked: ${item}`);
+  }
+
+  for (const name of result.unknown) {
+    lines.push(`- unknown screen name in the blocking list: ${name}`);
+  }
+
+  lines.push(`Errors on screens that are not clean yet: ${result.reported.length} groups`);
+
+  return lines;
+}
+
+export const HOW_TO_FIX =
+  'How to fix: open the screen, run `task test:a11y`, see docs/frontend/accessibility.md#blocking';
+
+// Why a parsed `report.json` cannot be judged, or null when it has the shape the gate needs.
+export function reportProblem(data: unknown): string | null {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    return 'report.json is not an object';
+  }
+
+  const report = data as Record<string, unknown>;
+
+  for (const field of ['groups', 'skipped', 'missing', 'screens'] as const) {
+    if (!Array.isArray(report[field])) {
+      return `report.json has no "${field}" list; regenerate the report with the current check`;
+    }
+  }
+
+  if (typeof report['full'] !== 'boolean') {
+    return 'report.json has no "full" flag; regenerate the report with the current check';
+  }
+
+  if (
+    !('expected' in report) ||
+    (report['expected'] !== null && !Array.isArray(report['expected']))
+  ) {
+    return 'report.json has no "expected" list; regenerate the report with the current check';
+  }
+
+  if (report['full'] && report['expected'] === null) {
+    return 'report.json is a full run without an "expected" list';
+  }
+
+  const groups = report['groups'] as unknown[];
+
+  if (
+    !groups.every(
+      (group) =>
+        typeof group === 'object' &&
+        group !== null &&
+        typeof (group as Record<string, unknown>)['classification'] === 'string' &&
+        Array.isArray((group as Record<string, unknown>)['screens']),
+    )
+  ) {
+    return 'report.json has a group without "classification" or "screens"';
+  }
+
+  return null;
 }
 
 // ---- Output ------------------------------------------------------------------------------------
@@ -410,7 +676,8 @@ export function collapseVariants(screens: readonly string[]): string[] {
   return collapsed;
 }
 
-export function toMarkdown(report: Report): string {
+// `blocking` adds the "Blocking" section; left out, the report says nothing about it.
+export function toMarkdown(report: Report, blocking?: Blocking): string {
   const errors = report.groups.filter((group) => group.classification === 'error');
   const toJudge = report.groups.filter((group) => group.classification === 'to-judge');
   const lines: string[] = [
@@ -420,6 +687,24 @@ export function toMarkdown(report: Report): string {
     '',
   ];
 
+  if (blocking !== undefined) {
+    lines.push('## Blocking', '');
+
+    // Paragraphs are separated by a blank line; the "- " lines stay one list.
+    let previous = '';
+
+    for (const line of blockingLines(report, blocking)) {
+      if (previous !== '' && !(previous.startsWith('- ') && line.startsWith('- '))) {
+        lines.push('');
+      }
+
+      lines.push(line);
+      previous = line;
+    }
+
+    lines.push('');
+  }
+
   const table = (title: string, groups: readonly GroupedFinding[]): void => {
     lines.push(`## ${title}`, '');
 
@@ -428,15 +713,28 @@ export function toMarkdown(report: Report): string {
       return;
     }
 
+    const details: string[] = [];
+
     lines.push('| Rule | Impact | Target | Screens |', '| --- | --- | --- | --- |');
 
     for (const group of groups) {
       lines.push(
         `| ${ruleCell(group)} | ${group.impact ?? ''} | ${codeCell(group.target)} | ${cell(collapseVariants(group.screens).join(', '))} |`,
       );
+
+      if (group.details.length > 0) {
+        details.push(
+          `- ${codeCell(group.target)} (${group.rule}): ${cell(group.details.join(' / '))}`,
+        );
+      }
     }
 
     lines.push('');
+
+    // A table cell is no place for a sentence, so what axe measured follows the table.
+    if (details.length > 0) {
+      lines.push(...details, '');
+    }
   };
 
   table('Errors', errors);
@@ -478,7 +776,7 @@ function csvField(value: string): string {
 
 export function toCsv(report: Report): string {
   const rows = [
-    ['classification', 'rule', 'impact', 'target', 'screens', 'help', 'help_url'],
+    ['classification', 'rule', 'impact', 'target', 'screens', 'help', 'help_url', 'details'],
     ...report.groups.map((group) => [
       group.classification,
       group.rule,
@@ -487,6 +785,7 @@ export function toCsv(report: Report): string {
       group.screens.join('; '),
       group.help,
       group.helpUrl,
+      group.details.join(' / '),
     ]),
   ];
 

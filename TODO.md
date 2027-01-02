@@ -6,6 +6,20 @@
 
 ## Open
 
+### Accessibility check: fix the findings and block (2027-01-01)
+
+Issue #380. The check has 0 errors on every screen and fails on a new one; what is left is the
+follow-up below. See [Accessibility check](docs/frontend/accessibility.md).
+
+- [ ] Look at the screenshots of a `screenshots=true` run of the accessibility workflow and judge the
+      616 "to judge" findings that need an eye (icon contrast, label against text, overlapped text);
+      they are listed by kind in [docs/frontend/accessibility.md](docs/frontend/accessibility.md#to-judge).
+- [ ] Keycloak login form: copy `login.ftl` into `themes/buddy/login` and remove the `tabindex` above
+      0, the empty `aria-invalid` and add a `main` landmark (11 findings, all `keycloak-login`).
+- [ ] Make the "Accessibility check" status required in the branch protection of `master`.
+- [ ] Run `task test:a11y` once against the local devcontainer stack (the CI runs are green, the local
+      run was never done).
+
 ### Backend mutation survivors after #366 (2026-12-30)
 
 Measured with `coverage-analysis: off` and the filter `FullyQualifiedName~buddy.IntegrationTests.Features.Calendars.CreateCalendar.`,
@@ -1008,3 +1022,10 @@ assigned to, across all their children, so the slots show up in their own calend
 - [x] Feed kind per token, filter, create/list/revoke per user, auto-revoke and feed backstop (backend)
 - [x] Kind picker and labels in manage calendars, Subscribe action on the guardian calendar (frontend, en + da)
 - [x] Demo seed, Playwright Contributor scenario, analysis doc, README, deploy notes
+
+### Accessibility check: fix the findings and block (2027-01-01)
+
+- [x] Fix the 199 accessibility errors of the first full run (contrast, labels, scroll regions,
+      target sizes, landmarks and headings)
+- [x] Make the check fail on an error on any screen (`BLOCKING = 'all'`), with a self-tested gate
+- [x] Explain every kind of "to judge" finding in `docs/frontend/accessibility.md`

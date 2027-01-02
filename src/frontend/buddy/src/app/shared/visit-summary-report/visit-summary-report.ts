@@ -119,7 +119,7 @@ export class VisitSummaryReport {
 
   protected sleepClass(day: OverviewDay): string {
     return day.sleepMinutes === null
-      ? 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
+      ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
       : sleepShade(day.sleepMinutes);
   }
 

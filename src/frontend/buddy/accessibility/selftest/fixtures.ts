@@ -106,3 +106,12 @@ export function overlayScreen(
     },
   };
 }
+
+// A trigger that opens a panel right over itself, with an item that turns grey on hover: the
+// pointer the click left behind would hover that item while axe reads its colour.
+export const HOVER_OVERLAY = doc(
+  `<style>#item:hover { color: #ccc; background: #fff } #dlg { position: fixed; top: 0; left: 0 } #menu { position: fixed; top: 0; left: 0; width: 100px; height: 40px }</style>
+   <h1 style="margin-top:80px">Fixture</h1>
+   <button id="menu" onclick="document.getElementById('dlg').hidden = false">Menu</button>
+   <div id="dlg" role="dialog" aria-label="Fixture dialog" hidden><button id="item" style="width:100px;height:40px;color:#222;background:#fff">Item</button></div>`,
+);

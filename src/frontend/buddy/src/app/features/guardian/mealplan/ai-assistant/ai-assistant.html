@@ -31,7 +31,7 @@
           </p>
           <a
             routerLink="/guardian/admin"
-            class="mt-3 inline-block rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+            class="mt-3 inline-block rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800"
           >
             {{ 'mealplan.aiAssistant.goToSettings' | translate }}
           </a>
@@ -89,7 +89,7 @@
                       class="mt-1 inline-block max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm"
                       [class.bg-slate-950]="entry.role === 'User'"
                       [class.text-white]="entry.role === 'User'"
-                      [class.dark:bg-emerald-600]="entry.role === 'User'"
+                      [class.dark:bg-emerald-700]="entry.role === 'User'"
                       [class.bg-slate-100]="entry.role !== 'User'"
                       [class.dark:bg-slate-800]="entry.role !== 'User'"
                     >
@@ -116,7 +116,7 @@
               />
               <button
                 type="submit"
-                class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
                 [disabled]="sending.busy() || !messageInput().trim()"
               >
                 {{
@@ -164,7 +164,7 @@
             <div class="mt-4 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
                 [disabled]="applying.busy() || current.draft.length === 0"
                 (click)="applyDraft()"
               >
@@ -235,7 +235,7 @@
           </p>
           <button
             type="button"
-            class="mt-3 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+            class="mt-3 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800"
             (click)="startNewSession()"
           >
             {{ 'mealplan.aiAssistant.session.startNewButton' | translate }}
@@ -291,7 +291,7 @@
                     type="button"
                     class="rounded-full px-3 py-1.5 text-xs font-semibold transition"
                     [class.bg-slate-950]="isSlotSelected(slot)"
-                    [class.dark:bg-emerald-600]="isSlotSelected(slot)"
+                    [class.dark:bg-emerald-700]="isSlotSelected(slot)"
                     [class.text-white]="isSlotSelected(slot)"
                     [class.bg-slate-100]="!isSlotSelected(slot)"
                     [class.dark:bg-slate-800]="!isSlotSelected(slot)"
@@ -355,7 +355,7 @@
 
             <button
               type="submit"
-              class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+              class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
               [disabled]="starting.busy() || selectedSlots().size === 0"
             >
               {{

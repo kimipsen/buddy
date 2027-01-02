@@ -88,6 +88,18 @@ describe('GuardianShell', () => {
     expect(root().textContent).toContain('page');
   });
 
+  it('wraps the page and the help panel in one main landmark, with the header and tab bar outside', async () => {
+    const { harness, root } = await setup('/calendar');
+
+    const mains = root().querySelectorAll('main#main');
+    expect(mains).toHaveLength(1);
+    expect(mains[0].querySelector('router-outlet')).not.toBeNull();
+    expect(mains[0].querySelector('header')).toBeNull();
+    helpButton(root())!.click();
+    harness.detectChanges();
+    expect(mains[0].querySelector('#page-help')).not.toBeNull();
+  });
+
   it('shows no help button on a page without a help topic', async () => {
     const { root } = await setup('/plain');
 

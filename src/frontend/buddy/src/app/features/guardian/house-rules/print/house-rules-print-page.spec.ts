@@ -172,10 +172,11 @@ describe('HouseRulesPrintPage', () => {
     expect(houseRules.listRules).toHaveBeenCalledWith({ kind: 'Group', id: 'mum' });
     expect(groups.getGroup).toHaveBeenCalledWith('mum');
     expect(compiled.querySelector('h1')?.textContent?.trim()).toBe('Mum’s');
-    expect(compiled.querySelector('h2')).toBeNull();
-    expect(compiled.querySelector('h3')?.textContent?.trim()).toBe('1. Shoes off');
+    // No section heading on the group page, so the rule titles are h2 and no level is skipped.
+    expect(compiled.querySelector('h2')?.textContent?.trim()).toBe('1. Shoes off');
+    expect(compiled.querySelector('h3')).toBeNull();
     // A draft the children can't see yet stays off the fridge copy.
-    expect(compiled.querySelectorAll('h3')).toHaveLength(1);
+    expect(compiled.querySelectorAll('h2')).toHaveLength(1);
     expect(compiled.textContent).not.toContain('Sleepovers');
   });
 

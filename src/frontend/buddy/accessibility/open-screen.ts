@@ -5,6 +5,9 @@
 // Playwright code, so it is not imported by the unit spec. It is a module, not a spec, because
 // the self-tests and the per-screen spec (check.spec.ts) share it.
 
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
 import type { Page, Response } from '@playwright/test';
 
 import { KEYCLOAK_URL } from '../screenshots/demo-family';
@@ -26,6 +29,9 @@ export interface OpenAndCheckOptions {
   project: OverlayViewport;
   // Only the self-tests inject this.
   analyze?: Analyze;
+  // Where a screenshot of the checked screen goes. Without it, the directory is picked up from
+  // A11Y_SCREENSHOTS (see screenshotDir); a screenshot is only taken when that says so.
+  screenshotDir?: string | null;
   // Per wait (the waitFor text, a spinner, an overlay trigger). Defaults to 15 s.
   timeout?: number;
 }
@@ -36,10 +42,26 @@ export interface OpenAndCheckResult {
 }
 
 const DEFAULT_TIMEOUT = 15_000;
+export const SCREENSHOT_DIR = 'test-results/a11y-screenshots';
 // The phone project is an iPhone 15 (393 px wide), the desktop one 1280 px. A width between
 // means the project's device profile was lost.
 const PHONE_MAX_WIDTH = 600;
 const DESKTOP_MIN_WIDTH = 1024;
+
+// A11Y_SCREENSHOTS=1 (the workflow's `screenshots` input) saves a picture of every checked
+// screen, so a finding can be judged by eye. Off by default: the images are large.
+export function screenshotDir(env: NodeJS.ProcessEnv = process.env): string | null {
+  return env['A11Y_SCREENSHOTS'] === '1' ? SCREENSHOT_DIR : null;
+}
+
+// `<screen>-<project>-<theme>.png`, with nothing but letters, digits, dots and dashes in it.
+export function screenshotFile(
+  screen: Pick<Screen, 'name'>,
+  project: string,
+  theme: Theme,
+): string {
+  return `${`${screen.name}-${project}-${theme}`.replace(/[^A-Za-z0-9.-]+/g, '-')}.png`;
+}
 
 // Steps whose accessible name reads as destructive need `allowDestructiveName`, checked by the
 // unit spec; here a step only ever opens something.
@@ -144,7 +166,20 @@ async function openOverlay(
     await panel.getByText(overlay.loadingText).waitFor({ state: 'detached', timeout });
   }
 
+  await leaveHover(page);
+
   return overlay.panel;
+}
+
+// The click that opened the overlay leaves the pointer where it was, often on an item of the panel
+// that opened under it, and axe would read that item's hover colours. The bottom-right corner is
+// clear of the panels (they open from the top or are centred, over a backdrop).
+async function leaveHover(page: Page): Promise<void> {
+  const size = page.viewportSize();
+
+  if (size !== null) {
+    await page.mouse.move(size.width - 1, size.height - 1);
+  }
 }
 
 // The variant the test asked for has to be the one on screen, or the "dark" result would be a
@@ -242,6 +277,17 @@ export async function openAndCheck(
       analyze: options.analyze,
       include,
     });
+
+    const directory = options.screenshotDir === undefined ? screenshotDir() : options.screenshotDir;
+
+    if (directory !== null) {
+      mkdirSync(directory, { recursive: true });
+      // An overlay is fixed to the viewport, so only a page is taken whole.
+      await page.screenshot({
+        path: join(directory, screenshotFile(screen, options.project, options.theme)),
+        fullPage: screen.overlay === undefined,
+      });
+    }
 
     const problems = [
       ...(await verifyVariant(page, screen, options.theme, options.project)),

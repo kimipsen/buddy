@@ -28,7 +28,7 @@ interface ToolbarButton {
 const TOOLBAR: readonly ToolbarButton[] = [
   { action: 'bold', labelKey: 'common.markdown.bold', symbol: 'B' },
   { action: 'bulletList', labelKey: 'common.markdown.bulletList', symbol: '•' },
-  { action: 'numberedList', labelKey: 'common.markdown.numberedList', symbol: '1.' },
+  { action: 'numberedList', labelKey: 'common.markdown.numberedList', symbol: '①' },
   { action: 'checkList', labelKey: 'common.markdown.checkList', symbol: '☐' },
   { action: 'table', labelKey: 'common.markdown.table', symbol: '▦' },
   { action: 'link', labelKey: 'common.markdown.link', symbol: '🔗' },

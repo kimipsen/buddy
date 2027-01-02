@@ -72,8 +72,9 @@ tasks:
     desc: >-
       Run the automatic accessibility check (axe-core, WCAG 2.2 AA) of every page and overlay,
       desktop and phone. Writes report.json, report.csv and report.md to
-      src/frontend/buddy/test-results/a11y/. Findings never fail the run; a page or overlay that
-      can't be opened does. Needs Postgres, Keycloak and Mailpit running (already true in the
+      src/frontend/buddy/test-results/a11y/. An error on a screen listed in
+      accessibility/blocking.ts fails the run, and so does a page or overlay that can't be opened;
+      other findings only report. Needs Postgres, Keycloak and Mailpit running (already true in the
       devcontainer); starts the API and Angular dev server itself. Only one of the dev servers,
       e2e, docs:screenshots and this check may use ports 4300, 5193, 7076 and the database at a time.
     dir: src/frontend/buddy

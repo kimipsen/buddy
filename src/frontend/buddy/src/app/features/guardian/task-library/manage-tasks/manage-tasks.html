@@ -110,7 +110,7 @@
                 <div class="flex items-center gap-2">
                   <button
                     type="submit"
-                    class="rounded-lg bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                    class="rounded-lg bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
                     [disabled]="
                       savingTemplate.isBusy(template.id) ||
                       !editTemplateName().trim() ||
@@ -246,7 +246,7 @@
                 </select>
                 <button
                   type="button"
-                  class="rounded-lg bg-slate-950 px-3 py-1 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                  class="rounded-lg bg-slate-950 px-3 py-1 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
                   [disabled]="copying.isBusy(template.id) || !copyTargetId()"
                   (click)="copyTemplate(template)"
                 >
@@ -318,7 +318,9 @@
                   }
                 }
 
-                <h4 class="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                <h4
+                  class="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                >
                   {{
                     (isChecklist(template)
                       ? 'taskLibrary.manageTasks.items.title'
@@ -391,7 +393,7 @@
                             }
                             <button
                               type="button"
-                              class="rounded-lg bg-slate-950 px-3 py-1 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500 pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5"
+                              class="rounded-lg bg-slate-950 px-3 py-1 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800 pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5"
                               [disabled]="
                                 subtasks.isBusy('save:' + subtask.id) || !editSubtaskTitle().trim()
                               "
@@ -415,7 +417,7 @@
                               }
                               {{ subtask.title }}
                               @if (isChecklist(template)) {
-                                <span class="text-xs text-slate-400"
+                                <span class="text-xs text-slate-500 dark:text-slate-400"
                                   >·
                                   @if (subtask.weekdays.length === 0) {
                                     {{ 'taskLibrary.manageTasks.items.everyDay' | translate }}
@@ -426,7 +428,7 @@
                                   }
                                 </span>
                               } @else {
-                                <span class="text-xs text-slate-400"
+                                <span class="text-xs text-slate-500 dark:text-slate-400"
                                   >· {{ formatDuration(subtask.durationMinutes) }}</span
                                 >
                               }
@@ -435,7 +437,7 @@
                             <div class="flex items-center gap-2">
                               <button
                                 type="button"
-                                class="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-30 pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5"
+                                class="inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-30 pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5"
                                 [attr.aria-label]="
                                   'taskLibrary.manageTasks.subtasks.moveUp' | translate
                                 "
@@ -448,7 +450,7 @@
                               </button>
                               <button
                                 type="button"
-                                class="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-30 pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5"
+                                class="inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-30 pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5"
                                 [attr.aria-label]="
                                   'taskLibrary.manageTasks.subtasks.moveDown' | translate
                                 "
@@ -462,14 +464,14 @@
                               </button>
                               <button
                                 type="button"
-                                class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5"
+                                class="inline-flex min-h-6 min-w-6 items-center justify-center text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5"
                                 (click)="startEditSubtask(subtask)"
                               >
                                 {{ 'taskLibrary.manageTasks.subtasks.edit' | translate }}
                               </button>
                               <button
                                 type="button"
-                                class="text-xs font-semibold text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-400 disabled:opacity-50 pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5"
+                                class="inline-flex min-h-6 min-w-6 items-center justify-center text-xs font-semibold text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-400 disabled:opacity-50 pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5"
                                 [disabled]="subtasks.isBusy('remove:' + subtask.id)"
                                 (click)="removeSubtask(template.id, subtask.id)"
                               >
@@ -523,7 +525,7 @@
                   }
                   <button
                     type="submit"
-                    class="rounded-lg bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                    class="rounded-lg bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
                     [disabled]="
                       subtasks.isBusy('add') ||
                       !newSubtaskTitle().trim() ||
@@ -597,7 +599,7 @@
       </div>
       <button
         type="submit"
-        class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+        class="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50 dark:bg-emerald-700 dark:hover:bg-emerald-800"
         [disabled]="creating.busy() || !newTemplateName().trim() || !newTemplateIcon().trim()"
       >
         {{ 'taskLibrary.manageTasks.form.submit' | translate }}

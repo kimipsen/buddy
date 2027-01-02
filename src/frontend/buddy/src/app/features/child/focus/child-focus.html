@@ -22,7 +22,7 @@
       <p class="text-2xl font-bold">{{ 'child.focus.allDone' | translate }}</p>
       <a
         routerLink="/child"
-        class="inline-flex min-h-11 items-center rounded-xl bg-emerald-500 px-5 text-lg font-semibold text-white transition hover:bg-emerald-600 focus:outline-none focus:ring-4 focus:ring-emerald-300 dark:focus:ring-emerald-700"
+        class="inline-flex min-h-11 items-center rounded-xl bg-emerald-700 px-5 text-lg font-semibold text-white transition hover:bg-emerald-800 focus:outline-none focus:ring-4 focus:ring-emerald-300 dark:focus:ring-emerald-700"
       >
         {{ 'child.focus.back' | translate }}
       </a>
@@ -62,7 +62,7 @@
             <div class="flex flex-wrap justify-center gap-3">
               <button
                 type="button"
-                class="min-h-14 min-w-14 rounded-2xl bg-emerald-500 px-6 text-xl font-bold text-white transition hover:bg-emerald-600 focus:outline-none focus:ring-4 focus:ring-emerald-300 disabled:opacity-50 dark:focus:ring-emerald-700"
+                class="min-h-14 min-w-14 rounded-2xl bg-emerald-600 px-6 text-xl font-bold text-white transition hover:bg-emerald-700 focus:outline-none focus:ring-4 focus:ring-emerald-300 disabled:opacity-50 dark:focus:ring-emerald-700"
                 [disabled]="saving.isBusy(keyFor(current))"
                 (click)="markDone(current)"
               >

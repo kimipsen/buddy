@@ -49,7 +49,7 @@ describe('SegmentedControl', () => {
     expect(group.classList).not.toContain('overflow-hidden');
     expect(buttons[0].classList).toContain('rounded-md');
     expect(buttons[0].classList).toContain('border-slate-300');
-    expect(buttons[1].classList).toContain('border-emerald-500');
+    expect(buttons[1].classList).toContain('border-emerald-700');
   });
 
   // jsdom has no pointer media, so this checks the classes: compact with a mouse, 44px on touch.

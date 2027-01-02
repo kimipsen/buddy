@@ -90,7 +90,7 @@ describe('ChildSuggestions', () => {
     const { fixture, compiled, stub, changed } = await setup();
 
     await fillAndSend(fixture, compiled, '  Recorder ');
-    compiled.querySelector<HTMLButtonElement>('button[aria-label="Friday"]')!.click();
+    compiled.querySelector<HTMLButtonElement>('button[aria-label="Fri, Friday"]')!.click();
     await settle(fixture);
     buttonByText(compiled, 'Send to a grown-up')!.click();
     await settle(fixture);
